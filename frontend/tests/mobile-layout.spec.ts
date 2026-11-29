@@ -463,4 +463,80 @@ test.describe("mobile layout", () => {
     expect(m.overflow, "expanded dossier outgrows the 78dvh sheet").toBeGreaterThan(0);
     expect(m.lastBottom, `last row (${m.lastLabel}) bottom vs sheet bottom`).toBeLessThanOrEqual(m.sheetBottom + 0.5);
   });
+
+  test("expanding the sheet keeps the attribution clear of the FAB column, and the buttons the sheet covers are gone rather than half-tappable (#421)", async ({ page }) => {
+    await page.setViewportSize(MOBILE_VIEWPORT);
+    await mockFlightApi(page);
+    // A known route, so the sheet is content-sized and genuinely tall: that is
+    // when its top edge crosses the FAB column.
+    await page.route("**/api/aircraft/4aad15*", (route) =>
+      route.fulfill({
+        json: {
+          icao24: "4aad15",
+          registration: "TC-RSC",
+          model: "Bombardier Learjet 45 XR",
+          operator: "Redstar Aviation",
+          originAirport: "LEAL",
+          originAirportName: "Alicante-Elche Miguel Hernández Airport",
+          originAirportIata: "ALC",
+          destinationAirport: "ESSA",
+          destinationAirportName: "Stockholm Arlanda Airport",
+          destinationAirportIata: "ARN",
+          flightMinutes: 135,
+          etaMinutes: 20,
+          cruisingAltitudeM: 13106,
+          flightPhase: "DESCENDING",
+          staleExplanation: null,
+          legStartAt: null,
+        },
+      }),
+    );
+    await page.goto("/");
+    await waitForMapReady(page);
+
+    const target = LIVE_FIXTURE.find((p) => p.icao24 === "4aad15")!;
+    await page.locator(".flight-search-fab").click();
+    const flightBox = page.getByRole("combobox", { name: "Search for a flight by number" });
+    await flightBox.fill(target.callsign!);
+    await page.locator(".flight-search-option", { hasText: target.callsign! }).waitFor();
+    await flightBox.press("Enter");
+    await expect(page.locator(".details-panel-title")).toHaveText(target.callsign!);
+
+    await page.locator(".details-panel-expand-toggle").click();
+    await expect(page.locator(".details-panel")).toHaveClass(/details-panel--expanded/);
+    // Past the sheet's 250ms height transition, so the clip has settled.
+    await page.waitForTimeout(800);
+
+    const hit = (sel: string) => `(() => {
+      const b = document.querySelector(${JSON.stringify(sel)}).getBoundingClientRect();
+      const el = document.elementFromPoint(b.x + b.width / 2, b.y + b.height / 2);
+      return !!el && !!el.closest(".left-overlay-stack > *");
+    })()`;
+
+    const geo = await page.evaluate(() => {
+      const r = (sel: string) => document.querySelector(sel)!.getBoundingClientRect();
+      const attrib = r(".maplibregl-ctrl-attrib");
+      return {
+        attribLeft: attrib.left,
+        attribRight: attrib.right,
+        attribDisplay: getComputedStyle(document.querySelector(".maplibregl-ctrl-attrib")!).display,
+        stackRight: r(".left-overlay-stack").right,
+        stackBottom: r(".left-overlay-stack").bottom,
+        sheetTop: r(".details-panel").top,
+      };
+    });
+    // The licence stays on screen — moved clear of the buttons, not removed.
+    expect(geo.attribDisplay).not.toBe("none");
+    expect(geo.attribRight).toBeLessThanOrEqual(MOBILE_VIEWPORT.width + 1);
+    expect(geo.attribLeft, "attribution clears the FAB column").toBeGreaterThanOrEqual(geo.stackRight);
+    expect(geo.stackBottom, "column clipped to the sheet's top").toBeLessThanOrEqual(geo.sheetTop + 1);
+    // The bottom button the sheet covers is gone, not half-usable.
+    expect(await page.evaluate(hit(".map-locate"))).toBe(false);
+
+    // Collapsing gives the whole column back.
+    await page.locator(".details-panel-expand-toggle").click();
+    await expect(page.locator(".details-panel")).not.toHaveClass(/details-panel--expanded/);
+    await page.waitForTimeout(400);
+    expect(await page.evaluate(hit(".map-locate"))).toBe(true);
+  });
 });

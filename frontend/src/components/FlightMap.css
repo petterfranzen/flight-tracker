@@ -1044,6 +1044,31 @@ html.standalone .app-shell {
     display: none;
   }
 
+  /* The bottom-right attribution lands in the same trap: anchored to the
+     map's bottom edge, which while expanded is the top of the sheet, right
+     across .left-overlay-stack's column. MapLibre's compact "i" is no fix
+     here — on a canvas narrower than 640px it forces the full text back
+     open (maplibregl-compact-show), so capping the width, keeping the
+     licence where it is, is what actually clears the controls. Clears the
+     stack's own 16px offset + 220px width, plus a gap. */
+  .app-shell:has(.details-panel--expanded) .maplibregl-ctrl.maplibregl-ctrl-attrib {
+    max-width: calc(100vw - 260px);
+  }
+
+  /* And the FAB column itself: its five 48px buttons are anchored to the
+     viewport, while the expanded sheet covers the map from its own top down,
+     so the lower buttons ended up half under the sheet — visible but only
+     half tappable. Clip the column to the sheet's top (main.ts sets
+     --sheet-top while the sheet is expanded) so a covered button is gone
+     rather than half-usable. Collapsed — and desktop, which never expands the
+     sheet — leaves the column alone. The column's own -> * children are in
+     normal flow and do get clipped; the fixed-position drawers beside it are
+     not, by their containing block. */
+  .app-shell:has(.details-panel--expanded) .left-overlay-stack {
+    max-height: calc(var(--sheet-top, 100vh) - var(--safe-top));
+    overflow: hidden;
+  }
+
 
   /* The actual scrolling element (see .details-panel's overflow: hidden
      above) — capped like the sheet, and scrolls its own content when it

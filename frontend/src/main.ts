@@ -1014,6 +1014,24 @@ function boot(): void {
   }
   store.subscribeMany(["selectedId", "selectedPos", "selectedPosFresh", "dossierExpanded", "focusRequest"], syncFollowSelected);
 
+  // While the phone sheet is expanded the map (and the FAB column beside it)
+  // is squeezed into the strip above it: the sheet's top edge crossed the
+  // column's lower buttons, leaving a control visible but only half tappable
+  // (#421). Publish the sheet's top as --sheet-top for the column's clip
+  // (FlightMap.css); recomputed on every position update too, so it tracks the
+  // sheet's height transition and any later change of its content. Desktop
+  // never sets dossierExpanded, so this is a no-op there.
+  function syncStackClip(): void {
+    const panel = document.querySelector(".details-panel");
+    if (panel && store.get("dossierExpanded")) {
+      document.documentElement.style.setProperty("--sheet-top", `${panel.getBoundingClientRect().top}px`);
+    } else {
+      document.documentElement.style.removeProperty("--sheet-top");
+    }
+  }
+  store.subscribeMany(["dossierExpanded", "selectedPos", "selectedPosFresh"], syncStackClip);
+  window.addEventListener("resize", syncStackClip);
+
   // ---- per-selection effect wiring ----
   store.subscribe("selectedId", onSelectedIdChanged);
   store.subscribe("selectedPos", trail.draw); // the trail ends at the marker, wherever it moves
