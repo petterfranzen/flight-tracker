@@ -64,7 +64,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
                 "server.servlet.session.cookie.secure=false",
                 "flighttracker.oauth.google.client-id=test-client-id",
                 "flighttracker.oauth.google.client-secret=test-client-secret",
-                "flighttracker.profile.public-base-url=https://flight.pastabake.cloud"
+                "flighttracker.profile.public-base-url=https://flight.pastabake.cloud",
+                "flighttracker.profile.subject-pepper=profile-favorite-write-test-pepper"
         })
 @AutoConfigureMockMvc
 class ProfileFavoriteWriteMockMvcTest {
@@ -79,7 +80,7 @@ class ProfileFavoriteWriteMockMvcTest {
     @EnableAutoConfiguration(exclude = DataSourceAutoConfiguration.class)
     @EnableConfigurationProperties({ProfileProperties.class, OAuthClientProperties.class})
     @Import({ProfileSecurityConfig.class, OAuthClientConfig.class, ProfileDataController.class,
-            ProfileResolver.class, ProfileRepository.class, FavoriteRepository.class})
+            ProfileResolver.class, SubjectHash.class, ProfileRepository.class, FavoriteRepository.class})
     static class MinimalApp {
 
         /** A throwaway SQLite file; the app's own schema.sql runs against it at startup. */
@@ -123,6 +124,9 @@ class ProfileFavoriteWriteMockMvcTest {
     @Autowired
     private FavoriteRepository favorites;
 
+    @Autowired
+    private SubjectHash subjectHash;
+
     private Cookie csrfToken;
 
     /**
@@ -165,7 +169,7 @@ class ProfileFavoriteWriteMockMvcTest {
 
     /** The profile the write resolved for {@link #subject}; its id is never exposed by the API. */
     private String profileId() {
-        return profiles.findByProviderAndSubjectHash("google", SubjectHash.of("google", subject))
+        return profiles.findByProviderAndSubjectHash("google", subjectHash.of("google", subject))
                 .orElseThrow(() -> new AssertionError("the write must have created a profile row"))
                 .id();
     }
