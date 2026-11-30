@@ -1,6 +1,7 @@
 package com.flighttracker.config;
 
 import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.boot.web.servlet.FilterRegistrationBean;
 import org.springframework.context.annotation.Bean;
@@ -16,13 +17,21 @@ import org.springframework.security.oauth2.client.registration.ClientRegistratio
 import org.springframework.security.oauth2.client.userinfo.OAuth2UserRequest;
 import org.springframework.security.oauth2.client.userinfo.OAuth2UserService;
 import org.springframework.security.oauth2.core.user.OAuth2User;
+import org.springframework.security.web.RedirectStrategy;
 import org.springframework.security.web.authentication.SimpleUrlAuthenticationFailureHandler;
+import org.springframework.security.web.authentication.SimpleUrlAuthenticationSuccessHandler;
 import org.springframework.security.web.csrf.CookieCsrfTokenRepository;
 import org.springframework.security.web.firewall.DefaultHttpFirewall;
-import org.springframework.util.AntPathMatcher;
+import org.springframework.security.web.servlet.util.matcher.PathPatternRequestMatcher;
+import org.springframework.security.web.util.matcher.AndRequestMatcher;
+import org.springframework.security.web.util.matcher.OrRequestMatcher;
+import org.springframework.security.web.util.matcher.RequestMatcher;
+
+import jakarta.servlet.http.HttpServletRequest;
 
 import java.time.Clock;
 import java.util.List;
+import java.util.Set;
 
 /**
  * The one thing optional social login changes in the request pipeline
@@ -83,20 +92,30 @@ import java.util.List;
  *       (section9-hq #326, optional).</li>
  *   <li>The CSRF matcher is the authorize matcher: both rules are built from
  *       {@link #AUTHENTICATED_PATHS} and {@link #CSRF_PROTECTED_PATHS}, so a
- *       write to {@code /api/profileX} is no longer token-checked.</li>
+ *       write to {@code /api/profileX} is no longer token-checked. It matches the
+ *       <em>decoded</em> path MVC routes on (a
+ *       {@link PathPatternRequestMatcher}), so an encoded spelling of a protected
+ *       path is token-checked too, where the old raw-URI
+ *       {@code AntPathMatcher} let it through.</li>
+ *   <li>No anonymous path creates a session (section9-hq #404). The chain disables the
+ *       request cache, so the 401 the entry point writes is not saved into a fresh
+ *       session, a pending OAuth authorization request is held in the bounded
+ *       {@link BoundedAuthorizationRequestRepository} instead of the session, and
+ *       {@link #loginFailureRedirect()} keeps a failed login from stashing its exception
+ *       in one — so a bare {@code /oauth2/authorization/*}, a refused callback and an
+ *       anonymous profile read all set no session. A session appears only once a login
+ *       succeeds.</li>
+ *   <li>A successful login redirects to a <b>relative</b> {@code /}, like a failed one,
+ *       never to an absolute URL built from the request's scheme and host.</li>
+ *   <li>The provider's access token is not kept: the login hands it to
+ *       {@link DiscardingAuthorizedClientRepository}, because the app never calls a
+ *       provider API after sign-in.</li>
+ *   <li>The readable {@code XSRF-TOKEN} cookie is {@code SameSite=Strict}, and
+ *       {@code Secure} whenever the session cookie is.</li>
  * </ul>
  *
  * <p><b>Still open before the flag is enabled</b> (not part of this slice):
- *
- * <ul>
- *   <li>No test drives a WebSocket handshake or an {@code Origin} rejection
- *       with the flag on.</li>
- *   <li>Cross-PR: the service worker (#182) answers every same-origin
- *       navigation from its cached {@code index.html} except {@code /api} and
- *       {@code /ws}; {@code /oauth2/authorization/*} and
- *       {@code /login/oauth2/code/*} are navigations, so they must be added to
- *       the worker's bypass list before the flag is enabled.</li>
- * </ul>
+ * no test drives a WebSocket handshake or an {@code Origin} rejection with the flag on.
  */
 @Configuration
 public class ProfileSecurityConfig {
@@ -131,28 +150,47 @@ public class ProfileSecurityConfig {
      */
     static final String LOGIN_PAGE = "/";
 
-    /** Path-pattern semantics, the same the authorize rule's string patterns are matched with. */
-    private static final AntPathMatcher PATH_MATCHER = new AntPathMatcher();
+    /** The methods a state-changing request can use; every other method is safe. */
+    private static final Set<String> UNSAFE_METHODS = Set.of("POST", "PUT", "DELETE", "PATCH");
+
+    /**
+     * The CSRF rule's matcher: {@link #CSRF_PROTECTED_PATHS} matched with Spring Security's
+     * {@link PathPatternRequestMatcher} — the <em>same</em> mechanism, on the <em>same</em>
+     * patterns, the authorize rule's {@code requestMatchers} uses — ANDed with "the method is
+     * unsafe".
+     *
+     * <p>{@code PathPatternRequestMatcher} reads the decoded path (what MVC routes on), where
+     * the old code matched the raw {@code request.getRequestURI()}: a request whose URI spells
+     * a protected path with an encoded letter matched neither pattern, so the CSRF check was
+     * skipped while authentication still applied. Matching the decoded path closes that gap and
+     * keeps the two rules from drifting, because both are now built from the same constants.
+     * Built once; the matcher is immutable and thread-safe.
+     */
+    private static final RequestMatcher CSRF_PROTECTED_WRITE = csrfProtectedWriteMatcher();
+
+    private static RequestMatcher csrfProtectedWriteMatcher() {
+        PathPatternRequestMatcher.Builder paths = PathPatternRequestMatcher.withDefaults();
+        List<PathPatternRequestMatcher> pathMatchers = CSRF_PROTECTED_PATHS.stream()
+                .map(paths::matcher)
+                .toList();
+        return new AndRequestMatcher(new OrRequestMatcher(pathMatchers), ProfileSecurityConfig::isUnsafeMethod);
+    }
+
+    private static boolean isUnsafeMethod(HttpServletRequest request) {
+        return UNSAFE_METHODS.contains(request.getMethod());
+    }
 
     /**
      * True only for a state-changing request the feature owns: a profile write, or
      * {@code POST /api/auth/logout}. A safe method is never token-checked (so a
      * {@code GET /api/profile} still reads), and no other path is touched, so CSRF
      * on cannot 403 an endpoint that works today (notably {@code POST /api/health},
-     * which must keep its 405 rather than become a 403).
+     * which must keep its 405 rather than become a 403). The verdict comes from
+     * {@link #CSRF_PROTECTED_WRITE}, the very matcher the chain is configured with, so a
+     * test of this method and the runtime rule cannot disagree.
      */
-    static boolean isCsrfProtectedWrite(jakarta.servlet.http.HttpServletRequest request) {
-        String method = request.getMethod();
-        boolean unsafe = "POST".equals(method) || "PUT".equals(method)
-                || "DELETE".equals(method) || "PATCH".equals(method);
-        if (!unsafe) {
-            return false;
-        }
-        String uri = request.getRequestURI();
-        // The same path patterns the authorize rule protects — a write to /api/profileX is
-        // no longer token-checked — plus the sign-out POST.
-        return uri != null && CSRF_PROTECTED_PATHS.stream()
-                .anyMatch(pattern -> PATH_MATCHER.match(pattern, uri));
+    static boolean isCsrfProtectedWrite(HttpServletRequest request) {
+        return CSRF_PROTECTED_WRITE.matches(request);
     }
 
     @Bean
@@ -160,7 +198,8 @@ public class ProfileSecurityConfig {
     SecurityFilterChain profileSecurityFilterChain(
             HttpSecurity http,
             ObjectProvider<ClientRegistrationRepository> registrations,
-            ObjectProvider<OAuth2UserService<OAuth2UserRequest, OAuth2User>> oauth2UserService)
+            ObjectProvider<OAuth2UserService<OAuth2UserRequest, OAuth2User>> oauth2UserService,
+            @Value("${server.servlet.session.cookie.secure:true}") boolean secureCookies)
             throws Exception {
         http
                 // One owner for the response headers: the app's own SecurityHeadersFilter.
@@ -176,15 +215,21 @@ public class ProfileSecurityConfig {
                 // changing request under /api/profile, so /api/agents/** and every other
                 // existing route behave exactly as before. `.spa()` is Spring Security 7's
                 // built-in SPA handler (readable XSRF-TOKEN cookie the frontend echoes).
+                // .spa() installs its own plain cookie repository, so the hardened one
+                // must be set after it.
                 .csrf(csrf -> csrf
-                        .csrfTokenRepository(CookieCsrfTokenRepository.withHttpOnlyFalse())
                         .spa()
-                        .requireCsrfProtectionMatcher(ProfileSecurityConfig::isCsrfProtectedWrite))
+                        .csrfTokenRepository(csrfCookie(secureCookies))
+                        .requireCsrfProtectionMatcher(CSRF_PROTECTED_WRITE))
                 .authorizeHttpRequests(auth -> auth
                         .requestMatchers(AUTHENTICATED_PATHS.toArray(String[]::new)).authenticated()
                         .anyRequest().permitAll())
-                // A session is created only when the login flow (or a profile write) asks
-                // for one, so a map-only visit still sets no cookie at all.
+                // No request cache (section9-hq #404): saving the 401's request would need a
+                // session, and a request that only reads /api/profile must not get one.
+                .requestCache(AbstractHttpConfigurer::disable)
+                // With the request cache off and the OAuth store below outside the session, a
+                // session is created only when a login succeeds, so neither a map-only visit
+                // nor a bare /oauth2/authorization/* start sets a cookie at all.
                 .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.IF_REQUIRED))
                 // No login page and no redirect for the API: an anonymous profile read is a
                 // plain 401 (design §5, account enumeration).
@@ -198,23 +243,61 @@ public class ProfileSecurityConfig {
         // the login filter is simply not installed — no sign-in offered, not a broken app.
         if (registrations.getIfAvailable() != null) {
             OAuth2UserService<OAuth2UserRequest, OAuth2User> idOnly = oauth2UserService.getIfAvailable();
-            SimpleUrlAuthenticationFailureHandler loginFailure = loginFailureRedirect();
-            if (idOnly != null) {
+            // The pending authorization request lives here, not in a session (section9-hq
+            // #404): the redirect and the callback that returns read the same instance.
+            BoundedAuthorizationRequestRepository authorizationRequests = new BoundedAuthorizationRequestRepository();
+            http.oauth2Login(oauth2 -> {
+                oauth2.loginPage(LOGIN_PAGE)
+                        .authorizationEndpoint(endpoint ->
+                                endpoint.authorizationRequestRepository(authorizationRequests))
+                        .authorizedClientRepository(new DiscardingAuthorizedClientRepository())
+                        .successHandler(loginSuccessRedirect())
+                        .failureHandler(loginFailureRedirect());
                 // GitHub is plain OAuth2 and its /user returns a login, a name, an avatar
                 // and an email even at no scope; keep only the account id (design §1.5).
-                // Google is OIDC and reads its id_token, so this never runs for it.
-                http.oauth2Login(oauth2 -> oauth2
-                        .loginPage(LOGIN_PAGE)
-                        .failureHandler(loginFailure)
-                        .userInfoEndpoint(userInfo -> userInfo.userService(idOnly)));
-            } else {
-                // No user service supplied (a test context): still no generated login page.
-                http.oauth2Login(oauth2 -> oauth2
-                        .loginPage(LOGIN_PAGE)
-                        .failureHandler(loginFailure));
-            }
+                // Google is OIDC and reads its id_token, so this never runs for it. A test
+                // context may supply no user service.
+                if (idOnly != null) {
+                    oauth2.userInfoEndpoint(userInfo -> userInfo.userService(idOnly));
+                }
+            });
         }
         return http.build();
+    }
+
+    /**
+     * The readable CSRF cookie the SPA echoes, {@code SameSite=Strict} (only the app's own
+     * pages ever need to send it) and {@code Secure} whenever the session cookie is, so local
+     * http dev and the http test harness keep working exactly as the session cookie does.
+     */
+    static CookieCsrfTokenRepository csrfCookie(boolean secure) {
+        CookieCsrfTokenRepository tokens = CookieCsrfTokenRepository.withHttpOnlyFalse();
+        tokens.setCookieCustomizer(cookie -> cookie.secure(secure).sameSite("Strict"));
+        return tokens;
+    }
+
+    /**
+     * A {@code 302} with the URL as given: a root-relative {@code Location} stays relative,
+     * where the container would otherwise make it absolute from the request's own scheme and
+     * host ({@code http} behind the tunnel).
+     */
+    private static RedirectStrategy relativeRedirect() {
+        return (request, response, url) -> {
+            response.setStatus(HttpStatus.FOUND.value());
+            response.setHeader(org.springframework.http.HttpHeaders.LOCATION, url);
+        };
+    }
+
+    /**
+     * A completed login always lands on the SPA at a relative {@code /}: there is no saved
+     * request to return to (the request cache is off) and no {@code continue} parameter is
+     * honoured, so the only redirect target is the map itself.
+     */
+    private static SimpleUrlAuthenticationSuccessHandler loginSuccessRedirect() {
+        SimpleUrlAuthenticationSuccessHandler success = new SimpleUrlAuthenticationSuccessHandler(LOGIN_PAGE);
+        success.setAlwaysUseDefaultTargetUrl(true);
+        success.setRedirectStrategy(relativeRedirect());
+        return success;
     }
 
     /**
@@ -228,10 +311,12 @@ public class ProfileSecurityConfig {
     private static SimpleUrlAuthenticationFailureHandler loginFailureRedirect() {
         SimpleUrlAuthenticationFailureHandler failure =
                 new SimpleUrlAuthenticationFailureHandler(LOGIN_PAGE + "?error");
-        failure.setRedirectStrategy((request, response, url) -> {
-            response.setStatus(HttpStatus.FOUND.value());
-            response.setHeader(org.springframework.http.HttpHeaders.LOCATION, url);
-        });
+        failure.setRedirectStrategy(relativeRedirect());
+        // A failed login must not stash its exception in a fresh session (section9-hq
+        // #404): with the request cache off, that would be the last way an anonymous
+        // request creates one, and nothing reads it back — there is no server-rendered
+        // login page (the SPA shows its own error from the ?error it is sent to).
+        failure.setAllowSessionCreation(false);
         return failure;
     }
 
@@ -252,6 +337,24 @@ public class ProfileSecurityConfig {
         FilterRegistrationBean<AbsoluteSessionFilter> registration = new FilterRegistrationBean<>(filter);
         registration.addUrlPatterns("/*");
         registration.setOrder(-110);
+        return registration;
+    }
+
+    /**
+     * The request-body cap for the feature's own writes (finding M4, section9-hq #403):
+     * a profile write or the sign-out POST may not carry more than
+     * {@link ProfileWriteBodyLimitFilter#MAX_BODY_BYTES}. Ordered ahead of the security
+     * chain, so an oversized body is answered {@code 413} before the firewall or the CSRF
+     * check sees it, and installed only with the flag on — the flag-off path has no such
+     * route and stays untouched.
+     */
+    @Bean
+    @ConditionalOnProperty(prefix = "flighttracker.profile", name = "enabled", havingValue = "true")
+    FilterRegistrationBean<ProfileWriteBodyLimitFilter> profileWriteBodyLimitFilter() {
+        FilterRegistrationBean<ProfileWriteBodyLimitFilter> registration =
+                new FilterRegistrationBean<>(new ProfileWriteBodyLimitFilter());
+        registration.addUrlPatterns("/*");
+        registration.setOrder(-105);
         return registration;
     }
 
