@@ -75,6 +75,19 @@ class ProfileFlagOffMockMvcTest {
     }
 
     @Test
+    void theWatchedWritePathsDoNotExistWithTheFlagOff() throws Exception {
+        // The watched twin of the favourite check above: no mapping with the flag off,
+        // so the flag-off build answers the same 404, never a write.
+        mvc.perform(put("/api/profile/watched")
+                        .contentType(org.springframework.http.MediaType.APPLICATION_JSON)
+                        .content("{\"flightNumber\":\"BA123\",\"flightDate\":\"2026-10-01\",\"airport\":\"ESSA\"}"))
+                .andExpect(status().isNotFound());
+        mvc.perform(delete("/api/profile/watched").param("flightNumber", "BA123")
+                        .param("flightDate", "2026-10-01").param("airport", "ESSA"))
+                .andExpect(status().isNotFound());
+    }
+
+    @Test
     void noProfileDataControllerIsWiredWithTheFlagOff() {
         assertThat(context.getBeanProvider(ProfileDataController.class).getIfAvailable())
                 .as("the favourite write controller is gated on the flag")

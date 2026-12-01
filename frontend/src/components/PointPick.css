@@ -1,0 +1,160 @@
+/* "Point at a plane" (ui/pointPick.ts, section9-hq#462 MVP). The entry button
+   sits at the foot of the flight search panel, desktop card and phone panel
+   alike, at least 44px tall. The overlay is a
+   full-screen viewfinder with a bottom sheet listing the candidates. Tokens
+   only — no new colours. */
+.point-pick {
+  margin-top: 8px;
+}
+
+.point-pick-button {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 44px;
+  box-sizing: border-box;
+  background: var(--color-panel);
+  color: var(--color-text);
+  border: 1px solid var(--color-panel-border);
+  border-radius: 8px;
+  padding: 8px 12px;
+  font-size: 13px;
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+}
+
+.point-pick-button:hover {
+  background: var(--color-panel-border);
+}
+
+.point-pick-icon {
+  width: 18px;
+  height: 18px;
+  flex: none;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.6;
+}
+
+.point-pick-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 2000;
+  background: var(--color-bg);
+  color: var(--color-text);
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+}
+
+.point-pick-video {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.point-pick-video[hidden] {
+  display: none;
+}
+
+/* Where the phone points: the centre of the view. */
+.point-pick-reticle {
+  position: absolute;
+  left: 50%;
+  top: 35%;
+  width: 56px;
+  height: 56px;
+  margin: -28px 0 0 -28px;
+  border: 2px solid var(--color-accent);
+  border-radius: 50%;
+  pointer-events: none;
+}
+
+.point-pick-sheet {
+  position: relative;
+  max-height: 60%;
+  overflow-y: auto;
+  box-sizing: border-box;
+  padding: 12px 16px calc(16px + env(safe-area-inset-bottom, 0px));
+  background: var(--color-panel);
+  border-top: 1px solid var(--color-panel-border);
+}
+
+.point-pick-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.point-pick-heading {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 700;
+  color: var(--color-accent);
+  font-variant-numeric: tabular-nums;
+}
+
+.point-pick-close {
+  min-width: 44px;
+  min-height: 44px;
+  background: none;
+  border: 1px solid var(--color-panel-border);
+  border-radius: 8px;
+  color: var(--color-text);
+  font-size: 18px;
+  cursor: pointer;
+}
+
+.point-pick-status,
+.point-pick-note {
+  margin: 8px 0;
+  font-size: 13px;
+  color: var(--color-text-muted);
+}
+
+.point-pick-status:empty {
+  display: none;
+}
+
+.point-pick-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.point-pick-candidate {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  width: 100%;
+  min-height: 44px;
+  box-sizing: border-box;
+  padding: 8px 12px;
+  background: var(--color-bg);
+  color: var(--color-text);
+  border: 1px solid var(--color-panel-border);
+  border-radius: 8px;
+  font-size: 15px;
+  cursor: pointer;
+}
+
+.point-pick-candidate:hover {
+  border-color: var(--color-accent);
+}
+
+.point-pick-callsign {
+  font-weight: 700;
+}
+
+.point-pick-distance {
+  color: var(--color-text-muted);
+  font-variant-numeric: tabular-nums;
+}
