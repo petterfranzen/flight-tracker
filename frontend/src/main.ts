@@ -10,7 +10,6 @@ import {
   fetchAirportInfo,
   fetchFlightLive,
   fetchFlightStatus,
-  fetchHistory,
   fetchLiveClusters,
   fetchLiveOverview,
   fetchGeo,
@@ -38,11 +37,9 @@ import { clampInitialZoom, loadSavedView, mountSavedView } from "./map/savedView
 import { getMockPlaneCount } from "./api/mockFleet";
 import { agedIds, findShadowedIds, isActiveTraffic, OVERLAP_MIN_ZOOM } from "./map/staleness";
 import { hiddenLandedIds } from "./map/landed";
-import { newerReport, notOlderReport } from "./map/reportOrder";
 import { frameAdvances, inBounds, newerOf, padBounds, stamp, type AsOfMarker, type AsOfOverview } from "./map/asOf";
-import { createRouteLayer, type RoutePoint } from "./map/route";
-import { lastContinuousRun, TRAIL_FALLBACK_WINDOW_MS } from "./map/trailWindow";
-import { displayedPosition, trailPointsFor } from "./map/gatePlacement";
+import { createRouteLayer } from "./map/route";
+import { displayedPosition } from "./map/gatePlacement";
 import { createUncertaintyLayer } from "./map/uncertainty";
 import { keepCellWinners } from "./map/cellWinners";
 import { snapBounds, ViewCache, type CachedView } from "./map/viewCache";
@@ -55,6 +52,7 @@ import * as watchPanel from "./ui/watchPanel";
 import * as watchToast from "./ui/watchToast";
 import * as legend from "./ui/legend";
 import * as locate from "./ui/locate";
+import * as pointPick from "./ui/pointPick";
 import * as installPrompt from "./ui/installPrompt";
 import * as dossierPanel from "./ui/dossierPanel";
 import * as bootScreen from "./ui/bootScreen";
@@ -65,6 +63,7 @@ import { createFavoriteActions } from "./ui/favoriteActions";
 import { createWatchFollow } from "./watchFollow";
 import { createFetchCycle } from "./fetchCycle";
 import { createGateTracker } from "./selection/gate";
+import { createTrail } from "./selection/trail";
 // Self-hosted cyberpunk face (latin subset).
 import "@fontsource/jetbrains-mono/latin-500.css";
 import "@fontsource/jetbrains-mono/latin-600.css";
@@ -263,65 +262,10 @@ function boot(): void {
   const pendingWs = new Map<string, FlightPosition>();
   let wsFlushTimer: ReturnType<typeof setTimeout> | null = null;
 
-  let route: RoutePoint[] = [];
-  let lastRouteObservedAt: string | null = null;
-  let routePoints: { lat: number; lon: number; observedAt: string }[] = [];
-  let legStartAt: string | null = null;
   let selectionEffectSeq = 0;
-  // Whether this selection's own history has landed: until it has, there is no
-  // trail to draw — no tip-only stub, and no untrimmed 6 h track.
-  let trailReady = false;
 
   let nowMsTimer: ReturnType<typeof setInterval> | null = null;
   let priorityPollTimer: ReturnType<typeof setInterval> | null = null;
-
-  // ---- route ----
-  // The trail is the real reports (routePoints) and ends at the marker
-  // (selectedPos), so the two can never disagree. The server dead-reckons a
-  // position forward from the last real report and sends it with that
-  // report's own observedAt, so a point with an unchanged observedAt is an
-  // estimate, not a new fix: it only moves the end of the trail. Baking each
-  // one into the trail (as this used to) made it run past the real track
-  // whenever only polls were arriving (zoomed out, no live pushes), then
-  // zigzag back when the next real report landed. Likewise reports newer
-  // than the marker's position (a history fetched after the plane was
-  // selected from an older list) wait until the marker gets there: drawn
-  // straight away, they ran the trail ahead of the plane.
-  function drawRoute(): void {
-    // Nothing of a fresh selection is drawn before its own history lands
-    // (onSelectedIdChanged): a lone dead-reckoned tip then, or even a moment
-    // of the untrimmed 6 h track, is a trail that corrects itself in front of
-    // the user — the ghost trail this selection is meant to prevent.
-    if (!trailReady) {
-      route = [];
-      routeLayer.update(route);
-      return;
-    }
-    const pos = store.get("selectedPos");
-    const tip = pos && pos.icao24 === store.get("selectedId") ? pos : null;
-    // With each report's time, so the trail layer can break the line across a
-    // real gap in the feed (map/route.ts), instead of dashing the whole path.
-    route = trailPointsFor(routePoints, tip, gate.currentGateDisplay(), Date.now()).map(
-      (p): RoutePoint => ({ lat: p.lat, lon: p.lon, observedAtMs: Date.parse(p.observedAt) }),
-    );
-    routeLayer.update(route);
-  }
-
-  function appendRoutePoint(p: LiveMarker): void {
-    // The trail starts with this selection's own history: appended to an empty
-    // route first, a live report drew a single-point trail that then jumped
-    // when the real track arrived.
-    if (!trailReady) return;
-    if (lastRouteObservedAt == null || newerReport(p.observedAt, lastRouteObservedAt)) {
-      // A new real report: it joins the trail.
-      lastRouteObservedAt = p.observedAt;
-      const last = routePoints[routePoints.length - 1];
-      if (!(last && last.lat === p.latitude && last.lon === p.longitude)) {
-        routePoints = [...routePoints, { lat: p.latitude, lon: p.longitude, observedAt: p.observedAt }];
-      }
-    }
-    drawRoute();
-  }
 
   // ---- aircraft rendering ----
   // Which planes were drawn last time, so a pan keeps them (see pickNonOverlapping).
@@ -451,7 +395,7 @@ function boot(): void {
     if (current) {
       const prev = store.get("selectedPos");
       store.set("selectedPos", prev ? { ...prev, ...current } : { ...current, altitudeM: null, velocityMs: null, verticalRateMs: null });
-      appendRoutePoint(current);
+      trail.append(current);
     }
   }
 
@@ -722,7 +666,7 @@ function boot(): void {
       const update = Object.fromEntries(Object.entries(selectedUpdate).filter(([, v]) => v !== undefined));
       store.set("selectedPos", prev && prev.icao24 === selectedUpdate.icao24 ? { ...prev, ...update } : selectedUpdate);
       store.set("selectedPosFresh", true);
-      appendRoutePoint(selectedUpdate);
+      trail.append(selectedUpdate);
     }
   }
 
@@ -767,7 +711,7 @@ function boot(): void {
     // pull the marker back to the raw position.
     if (known && moved.asOf >= known.asOf) positions.set(icao24, { ...known, latitude: est.lat, longitude: est.lon, asOf: moved.asOf });
     store.set("selectedPos", moved);
-    if (lastRouteObservedAt != null) appendRoutePoint(moved);
+    if (trail.hasReports()) trail.append(moved);
     renderAircraftLayer();
   }
   function refreshStatus(icao24: string): void {
@@ -808,7 +752,7 @@ function boot(): void {
           const prev = store.get("selectedPos");
           store.set("selectedPos", prev && prev.icao24 === best.icao24 ? { ...prev, ...best } : { ...best, altitudeM: null, velocityMs: null, verticalRateMs: null });
           store.set("selectedPosFresh", true);
-          appendRoutePoint(best);
+          trail.append(best);
           renderAircraftLayer();
         })
         .catch(() => {})
@@ -842,12 +786,7 @@ function boot(): void {
     // Cleared unconditionally: switching directly from aircraft A to B
     // never passes through "selected = null".
     gate.reset();
-    route = [];
-    lastRouteObservedAt = null;
-    routePoints = [];
-    legStartAt = null;
-    trailReady = false;
-    routeLayer.update(route);
+    trail.reset();
 
     const selectedId = store.get("selectedId");
     if (!selectedId) {
@@ -879,45 +818,12 @@ function boot(): void {
     dossier.then((d) => {
       if (seq !== selectionEffectSeq) return; // superseded by a newer selection
       store.set("dossier", d);
-      const start = d?.legStartAt ?? null;
-      // A dossier slower than the wait above still trims what was drawn.
-      if (start && start !== legStartAt) {
-        legStartAt = start;
-        const trimmed = routePoints.filter((pt) => notOlderReport(pt.observedAt, start));
-        if (trimmed.length !== routePoints.length) {
-          routePoints = trimmed;
-          drawRoute();
-        }
-      }
+      trail.onLegStart(d?.legStartAt ?? null);
     });
 
     legStart.then((start) => {
       if (seq !== selectionEffectSeq) return; // superseded by a newer selection
-      legStartAt = start ?? legStartAt;
-      // With a leg start, ask for that leg alone: a smaller payload than 6 h,
-      // and nothing left to trim. Without one — the dossier failed, or was too
-      // slow to wait on — a short window instead of 6 h, and of that only the
-      // last continuous run of reports.
-      const to = new Date().toISOString();
-      const from = start ?? new Date(Date.now() - TRAIL_FALLBACK_WINDOW_MS).toISOString();
-      fetchHistory(selectedId, from, to)
-        .then((track) => {
-          if (seq !== selectionEffectSeq) return; // superseded by a newer selection
-          const points = start ? track.filter((p) => notOlderReport(p.observedAt, start)) : lastContinuousRun(track);
-          if (points.length > 0) lastRouteObservedAt = points[points.length - 1].observedAt;
-          routePoints = points.map((p) => ({ lat: p.latitude, lon: p.longitude, observedAt: p.observedAt }));
-          trailReady = true; // from here the trail is this selection's own leg
-          drawRoute();
-          const currentSelectedPos = store.get("selectedPos");
-          if (currentSelectedPos) appendRoutePoint(currentSelectedPos);
-        })
-        .catch(() => {
-          if (seq !== selectionEffectSeq) return;
-          // No history: an empty trail, which the live reports (the priority
-          // poll, the push feed) then build from here — never a 6 h guess.
-          trailReady = true;
-          drawRoute();
-        });
+      trail.loadLeg(selectedId, start, () => seq === selectionEffectSeq);
     });
   }
 
@@ -1010,7 +916,7 @@ function boot(): void {
     store,
     map,
     renderAircraftLayer: () => renderAircraftLayer(),
-    drawRoute: () => drawRoute(),
+    drawRoute: () => trail.draw(),
     GATE_TILE_ZOOM,
     GATE_LOOKUP_ZOOM,
     STAND_SNAP_M,
@@ -1022,6 +928,9 @@ function boot(): void {
   if (new URLSearchParams(location.search).has("debug")) import("./ui/debugOverlay").then((m) => m.mountDebugOverlay(map)).catch(() => {});
   const planeLayer = createPlaneLayer(map, handleSelectAircraft);
   const routeLayer = createRouteLayer(map);
+  // ---- trail (src/selection/trail.ts) ----
+  // Inert at construction: the trail draws nothing until its first call.
+  const trail = createTrail({ store, routeLayer, currentGateDisplay: () => gate.currentGateDisplay() });
   const uncertaintyLayer = createUncertaintyLayer(map);
   const followSelected = createFollowSelected(map, (offScreen) => store.set("planeOffScreen", offScreen));
 
@@ -1051,6 +960,8 @@ function boot(): void {
   import("./ui/watchedAirports").then((mod) => mod.mount(map, store));
 
   flightSearch.mount(leftOverlayStack, store);
+  // "Point at a plane" (section9-hq#462): its button goes in the search panel (so after it); ranks these planes by compass bearing.
+  pointPick.mount(leftOverlayStack, store, () => [...positions.values(), ...overviewPlanes]);
   favoritesPanel.mount(leftOverlayStack, store);
   watchPanel.mount(leftOverlayStack, store);
   legend.mount(leftOverlayStack); // no store slots — its open/closed state is purely local (see ui/legend.ts)
@@ -1104,7 +1015,7 @@ function boot(): void {
 
   // ---- per-selection effect wiring ----
   store.subscribe("selectedId", onSelectedIdChanged);
-  store.subscribe("selectedPos", drawRoute); // the trail ends at the marker, wherever it moves
+  store.subscribe("selectedPos", trail.draw); // the trail ends at the marker, wherever it moves
   map.on("sourcedata", gate.resolveGate); // the gate's tile may arrive after the status
 
   // The gate index is a chunk of its own (gateIndex.ts): start fetching it with
