@@ -99,6 +99,37 @@ To clear them: remove the site's cookies and site data in the browser
 > Clear site data). Favorites have their own ✕ controls in the Favorites
 panel; watched flights, in the Watch panel.
 
+## Optional sign-in
+
+Off by default. With `FLIGHTTRACKER_PROFILE_ENABLED` unset or `false` no
+profile endpoint is wired and the app behaves exactly as before. Turned on, a
+visitor can sign in with Google or GitHub to keep favorites and watched
+flights across devices. Anonymous use is unchanged.
+
+**What is stored:** the provider, a keyed hash (HMAC-SHA256 with
+`FLIGHTTRACKER_SUBJECT_PEPPER`) of the provider's subject id, and the two
+lists. Only the `openid` scope is requested, so no email, name or avatar ever
+reaches the server. Sessions live in memory (cookie `FT_SESSION`), so a deploy
+signs everyone out.
+
+| Endpoint | Does |
+|---|---|
+| `GET /api/profile` | provider, favorites, watched (503 when the flag is off, 401 when signed out) |
+| `PUT`/`DELETE /api/profile/favorite` | add or remove a favorite |
+| `PUT`/`DELETE /api/profile/watched` | add or remove a watched flight |
+| `POST /api/profile/merge` | first-sign-in union of the browser lists and the server lists |
+| `GET /api/profile/export` | download everything stored, as JSON |
+| `DELETE /api/profile` | delete the profile and end the session |
+| `POST /api/auth/logout` | sign out |
+
+Writes need the CSRF token (`X-XSRF-TOKEN`).
+
+**Limits:** 200 favorites, 50 watched flights, 2048 bytes per favorite (see
+above); 120 writes per minute per profile; sign-in paths 20 per minute and 300
+per day per client IP. Over a cap the API answers 409, over a rate limit 429.
+
+Operators: the one-time setup is in `deploy/hetzner/README.md`.
+
 ## Health and monitoring
 
 Two endpoints answer "is the box okay". Neither one touches OpenSky, so a
