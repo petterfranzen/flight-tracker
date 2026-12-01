@@ -8,6 +8,7 @@ import com.flighttracker.profile.SubjectHash;
 import com.flighttracker.repository.FavoriteRepository;
 import com.flighttracker.repository.ProfileRepository;
 import com.flighttracker.repository.WatchedFlightRepository;
+import com.flighttracker.repository.WatchedFlightRepository.Key;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.SpringBootConfiguration;
@@ -58,7 +59,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
                 "server.servlet.session.cookie.secure=false",
                 "flighttracker.oauth.google.client-id=test-client-id",
                 "flighttracker.oauth.google.client-secret=test-client-secret",
-                "flighttracker.profile.public-base-url=https://flight.pastabake.cloud"
+                "flighttracker.profile.public-base-url=https://flight.pastabake.cloud",
+                "flighttracker.profile.subject-pepper=profile-read-test-pepper"
         })
 @AutoConfigureMockMvc
 class ProfileReadMockMvcTest {
@@ -70,7 +72,7 @@ class ProfileReadMockMvcTest {
     @EnableAutoConfiguration(exclude = DataSourceAutoConfiguration.class)
     @EnableConfigurationProperties({ProfileProperties.class, OAuthClientProperties.class})
     @Import({ProfileSecurityConfig.class, OAuthClientConfig.class, ProfileController.class,
-            ProfileResolver.class, ProfileReader.class,
+            ProfileResolver.class, SubjectHash.class, ProfileReader.class,
             ProfileRepository.class, FavoriteRepository.class, WatchedFlightRepository.class})
     static class MinimalApp {
 
@@ -101,6 +103,9 @@ class ProfileReadMockMvcTest {
     private ClientRegistrationRepository registrations;
 
     @Autowired
+    private SubjectHash subjectHash;
+
+    @Autowired
     private ProfileRepository profiles;
 
     @Autowired
@@ -120,7 +125,7 @@ class ProfileReadMockMvcTest {
 
     /** The profile the read resolved/created for {@link #SUBJECT}. */
     private String profileId() {
-        return profiles.findByProviderAndSubjectHash("google", SubjectHash.of("google", SUBJECT))
+        return profiles.findByProviderAndSubjectHash("google", subjectHash.of("google", SUBJECT))
                 .orElseThrow(() -> new AssertionError("the read must have created a profile row"))
                 .id();
     }
@@ -140,7 +145,7 @@ class ProfileReadMockMvcTest {
                 .andExpect(jsonPath("$.email").doesNotExist())
                 .andExpect(jsonPath("$.name").doesNotExist());
 
-        assertThat(profiles.findByProviderAndSubjectHash("google", SubjectHash.of("google", SUBJECT)))
+        assertThat(profiles.findByProviderAndSubjectHash("google", subjectHash.of("google", SUBJECT)))
                 .as("a first read resolves the profile, creating the row")
                 .isPresent();
     }
@@ -149,12 +154,12 @@ class ProfileReadMockMvcTest {
     void aSignedInReadReturnsTheProfilesOwnFavoritesAndWatchedFlights() throws Exception {
         String id = profileIdAfter((signedInRead()));
 
-        favorites.upsert(id, "route", "ESSA-ESGG",
+        favorites.upsert(new FavoriteRepository.Key(id, "route", "ESSA-ESGG"),
                 "{\"origin\":\"ESSA\",\"originName\":\"Stockholm-Arlanda\",\"originIata\":\"ARN\","
                         + "\"destination\":\"ESGG\",\"destinationName\":\"Goteborg-Landvetter\",\"destinationIata\":\"GOT\"}");
-        favorites.upsert(id, "aircraft", "48415e",
+        favorites.upsert(new FavoriteRepository.Key(id, "aircraft", "48415e"),
                 "{\"icao24\":\"48415e\",\"registration\":\"PH-BXA\",\"callsign\":\"KL1234\"}");
-        watched.upsert(id, "SK123", "2026-10-02", "ESSA", "to Gothenburg");
+        watched.upsert(new Key(id, "SK123", "2026-10-02", "ESSA"), "to Gothenburg");
 
         mvc.perform(signedInRead())
                 .andExpect(status().isOk())

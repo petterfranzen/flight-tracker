@@ -10,7 +10,6 @@ import {
   fetchAirportInfo,
   fetchFlightLive,
   fetchFlightStatus,
-  fetchHistory,
   fetchLiveClusters,
   fetchLiveOverview,
   fetchGeo,
@@ -34,15 +33,13 @@ import { declutterCellDeg, newDeclutterMemory, pickNonOverlapping, spacingKey, s
 import { perf, resetPerf } from "./map/perf";
 import { isSmallScreen } from "./map/screen";
 import { pickInitialView } from "./map/initialView";
+import { clampInitialZoom, loadSavedView, mountSavedView } from "./map/savedView";
 import { getMockPlaneCount } from "./api/mockFleet";
 import { agedIds, findShadowedIds, isActiveTraffic, OVERLAP_MIN_ZOOM } from "./map/staleness";
 import { hiddenLandedIds } from "./map/landed";
-import { newerReport, notOlderReport } from "./map/reportOrder";
 import { frameAdvances, inBounds, newerOf, padBounds, stamp, type AsOfMarker, type AsOfOverview } from "./map/asOf";
-import { createRouteLayer, type RoutePoint } from "./map/route";
-import { lastContinuousRun, TRAIL_FALLBACK_WINDOW_MS } from "./map/trailWindow";
-import { confirmedGate, displayedPosition, gateDisplay, trailPointsFor, GATE_MAX_DISTANCE_M, type GateDisplay } from "./map/gatePlacement";
-import { loadGateIndex, nearestGateOrStandFromIndex, nearestStandFromIndex } from "./map/gateIndex";
+import { createRouteLayer } from "./map/route";
+import { displayedPosition } from "./map/gatePlacement";
 import { createUncertaintyLayer } from "./map/uncertainty";
 import { keepCellWinners } from "./map/cellWinners";
 import { snapBounds, ViewCache, type CachedView } from "./map/viewCache";
@@ -64,6 +61,8 @@ import { createTrackedChip } from "./ui/trackedChip";
 import { createFavoriteActions } from "./ui/favoriteActions";
 import { createWatchFollow } from "./watchFollow";
 import { createFetchCycle } from "./fetchCycle";
+import { createGateTracker } from "./selection/gate";
+import { createTrail } from "./selection/trail";
 // Self-hosted cyberpunk face (latin subset).
 import "@fontsource/jetbrains-mono/latin-500.css";
 import "@fontsource/jetbrains-mono/latin-600.css";
@@ -262,218 +261,10 @@ function boot(): void {
   const pendingWs = new Map<string, FlightPosition>();
   let wsFlushTimer: ReturnType<typeof setTimeout> | null = null;
 
-  let route: RoutePoint[] = [];
-  let lastRouteObservedAt: string | null = null;
-  let routePoints: { lat: number; lon: number; observedAt: string }[] = [];
-  let legStartAt: string | null = null;
   let selectionEffectSeq = 0;
-  // Whether this selection's own history has landed: until it has, there is no
-  // trail to draw — no tip-only stub, and no untrimmed 6 h track.
-  let trailReady = false;
 
   let nowMsTimer: ReturnType<typeof setInterval> | null = null;
   let priorityPollTimer: ReturnType<typeof setInterval> | null = null;
-
-  // ---- route ----
-  // The trail is the real reports (routePoints) and ends at the marker
-  // (selectedPos), so the two can never disagree. The server dead-reckons a
-  // position forward from the last real report and sends it with that
-  // report's own observedAt, so a point with an unchanged observedAt is an
-  // estimate, not a new fix: it only moves the end of the trail. Baking each
-  // one into the trail (as this used to) made it run past the real track
-  // whenever only polls were arriving (zoomed out, no live pushes), then
-  // zigzag back when the next real report landed. Likewise reports newer
-  // than the marker's position (a history fetched after the plane was
-  // selected from an older list) wait until the marker gets there: drawn
-  // straight away, they ran the trail ahead of the plane.
-  function drawRoute(): void {
-    // Nothing of a fresh selection is drawn before its own history lands
-    // (onSelectedIdChanged): a lone dead-reckoned tip then, or even a moment
-    // of the untrimmed 6 h track, is a trail that corrects itself in front of
-    // the user — the ghost trail this selection is meant to prevent.
-    if (!trailReady) {
-      route = [];
-      routeLayer.update(route);
-      return;
-    }
-    const pos = store.get("selectedPos");
-    const tip = pos && pos.icao24 === store.get("selectedId") ? pos : null;
-    // With each report's time, so the trail layer can break the line across a
-    // real gap in the feed (map/route.ts), instead of dashing the whole path.
-    route = trailPointsFor(routePoints, tip, currentGateDisplay(), Date.now()).map(
-      (p): RoutePoint => ({ lat: p.lat, lon: p.lon, observedAtMs: Date.parse(p.observedAt) }),
-    );
-    routeLayer.update(route);
-  }
-
-  // ---- confirmed gate ----
-  // A plane whose gate a provider confirmed is drawn at the gate once its last
-  // report is old (map/gatePlacement.ts). The gate's coordinate comes from the
-  // static OSM index (gateIndex.ts), keyed by the landing airport, so it needs
-  // no tile and resolves at any zoom; the basemap's own vector-tile gate points
-  // are the fallback (map.ts findGate), looked up again whenever tiles load.
-  let gatePoint: { icao24: string; gate: string; lat: number; lon: number } | null = null;
-  // A guessed point for a gate the index and the tiles cannot place.
-  // Deliberately not `gatePoint`: it never blocks a real gate, the tile lookup
-  // or the one-time fly-to, and it is dropped the moment one of those answers.
-  //  - `approximate: false`: a plane on the ground at the airport parked at a
-  //    stand within STAND_SNAP_M. The label stays the provider's own ref: the
-  //    dossier shows that ref, and a guessed stand name would contradict it.
-  //  - `approximate: true`: the provider named a gate the index does not carry
-  //    (87, F58 and F62 at ARN are in neither OSM's gate layer nor the index),
-  //    so the nearest indexed gate or stand within GATE_MAX_DISTANCE_M stands
-  //    in for it and the label says "Gate <ref>".
-  let fallbackPoint: { icao24: string; lat: number; lon: number; approximate: boolean } | null = null;
-  function currentGateDisplay(): GateDisplay | null {
-    const pos = store.get("selectedPos");
-    const status = store.get("trackStatus");
-    const gate = confirmedGate(pos, status);
-    const point =
-      gate && gatePoint && gatePoint.icao24 === pos?.icao24 && gatePoint.gate === gate
-        ? gatePoint
-        : fallbackPoint && fallbackPoint.icao24 === pos?.icao24
-          ? fallbackPoint
-          : null;
-    return gateDisplay(pos, status, Date.now(), point);
-  }
-  // Once per selection, if the gate's tile is not loaded: go where it is. Never against
-  // the user: not after they moved the map since selecting, nor while it is moving.
-  let gateZoomDone = false;
-  let userMovedMap = false; // set by the map's user-move listener (below, once `map` exists)
-  function onGateStatus(status: TrackStatus | null): void {
-    // The index chunk may still be in flight, so decide the fly-to only after
-    // the lookup has had its answer: an index hit must never drag the camera in.
-    void resolveGate().then(() => {
-      const pos = store.get("selectedPos");
-      const gate = confirmedGate(pos, status);
-      if (gate && status && !gateZoomDone && !(gatePoint && gatePoint.gate === gate && gatePoint.icao24 === pos?.icao24)) {
-        gateZoomDone = true;
-        flyToGate(store.get("selectedId"), status.lastSeenLat, status.lastSeenLon);
-      }
-      renderAircraftLayer(); // the status can also stop qualifying (a gate that changed)
-      // ...and it can move the marker to its gate: bring it back if that left the view.
-      keepSelectedInView(store.get("selectedId"));
-      drawRoute();
-    });
-  }
-  // The selection's own camera move is usually still running when the status arrives: wait
-  // for it to end, then decide. Whatever the user did meanwhile (or the gate resolving) wins.
-  function flyToGate(selectedId: string | null, lat: number, lon: number): void {
-    if (map.isMoving()) {
-      const retry = () => {
-        map.off("moveend", retry);
-        flyToGate(selectedId, lat, lon);
-      };
-      map.on("moveend", retry);
-      return;
-    }
-    if (store.get("selectedId") !== selectedId || userMovedMap || gatePoint) return;
-    // The gate tiles are already in reach (zoom, and the plane in view): the gate is not in
-    // the basemap, and no camera move can change that.
-    if (map.getZoom() >= GATE_TILE_ZOOM && map.contains(lat, lon)) return;
-    map.flyTo([lat, lon], GATE_LOOKUP_ZOOM, 800);
-  }
-  // The status moves the marker from its last report to its gate, which can put it
-  // outside the view the selection just flew to (the two are not the same point).
-  // Bring the camera to the drawn point so the selected plane is on screen — a pan,
-  // not a fly, so the zoom the selection chose is kept.
-  //
-  // Only when a gate display actually applies: without one the marker is where its
-  // last report says, and an ordinary position tick must not recentre the map (see
-  // createFollowSelected). And only once per selection or gate change: the status
-  // is refreshed every 15 s while coverage is lost and every 60 s for a landed
-  // plane, and none of those later polls may move the camera again. Never against
-  // the user: not after they moved the map, nor for a selection that changed while
-  // the map was still moving.
-  let gatePanKey: string | null = null; // "<selectedId>|<gate>" already brought into view
-  function keepSelectedInView(selectedId: string | null): void {
-    if (map.isMoving()) {
-      const retry = () => {
-        map.off("moveend", retry);
-        keepSelectedInView(selectedId);
-      };
-      map.on("moveend", retry);
-      return;
-    }
-    // The id is the caller's, not a fresh read: `selectedId` here is what this call
-    // was made for, so the comparison can actually fail while the map was moving.
-    if (store.get("selectedId") !== selectedId || userMovedMap || !selectedId) return;
-    const gate = currentGateDisplay();
-    if (!gate) return; // no gate display: nothing moved the marker, so nothing to bring back
-    const key = `${selectedId}|${gate.gate}`;
-    if (gatePanKey === key) return; // already handled for this selection and gate
-    const pos = store.get("selectedPos");
-    if (!pos) return;
-    gatePanKey = key;
-    const drawn = displayedPosition(pos, gate);
-    if (!map.contains(drawn.latitude, drawn.longitude)) map.panTo([drawn.latitude, drawn.longitude], 500);
-  }
-  /**
-   * The dossier's gate line says when the marker is at a guess rather than the
-   * gate itself. Set wherever the display can change; the store set is a no-op
-   * unless it flips, so the panel is not rebuilt on every tile event.
-   */
-  function syncGateApproximate(): void {
-    const approximate = currentGateDisplay()?.approximate === true;
-    if (store.get("gateApproximate") !== approximate) store.set("gateApproximate", approximate);
-  }
-  async function resolveGate(): Promise<void> {
-    await loadGateIndex(); // a no-op once the chunk has landed
-    const pos = store.get("selectedPos");
-    const status = store.get("trackStatus");
-    const gate = confirmedGate(pos, status);
-    if (!pos || !status || !gate) {
-      // The status stopped qualifying (the plane moved on, the provider dropped
-      // the gate): a guess from before is no longer about this plane.
-      fallbackPoint = null;
-      syncGateApproximate();
-      return;
-    }
-    if (!(gatePoint && gatePoint.icao24 === pos.icao24 && gatePoint.gate === gate)) {
-      const near = { lat: status.lastSeenLat, lon: status.lastSeenLon };
-      const icao = status.landing?.airportIcao;
-      const found = map.findGate(gate, near, icao);
-      if (found) {
-        gatePoint = { icao24: pos.icao24, gate, lat: found.lat, lon: found.lon };
-        fallbackPoint = null;
-      } else {
-        // The ref is in neither the index nor a loaded tile. Two guesses, both
-        // dropped the moment a real gate answers:
-        //  - an on-ground plane may be parked at a stand within STAND_SNAP_M (the
-        //    label stays the provider's ref). The index needs no tile, so this
-        //    does not wait for the view to reach the airport;
-        //  - otherwise the plane is somewhere in the airport's terminal area, so
-        //    the nearest indexed gate or stand within GATE_MAX_DISTANCE_M stands
-        //    in for the unmapped gate, labelled "Gate <ref>".
-        // Re-guessed on every resolve, never once per selection: a plane that
-        // taxis after the first status moves to another stand, and the marker
-        // must follow it. Both lookups are in-memory scans of the loaded index.
-        const stand = pos.onGround === true ? nearestStandFromIndex(icao, near, STAND_SNAP_M) : null;
-        const area = stand ? null : nearestGateOrStandFromIndex(icao, near, GATE_MAX_DISTANCE_M);
-        if (stand) fallbackPoint = { icao24: pos.icao24, lat: stand.lat, lon: stand.lon, approximate: false };
-        else if (area) fallbackPoint = { icao24: pos.icao24, lat: area.lat, lon: area.lon, approximate: true };
-        else fallbackPoint = null;
-      }
-    }
-    syncGateApproximate();
-    renderAircraftLayer();
-    drawRoute();
-  }
-  function appendRoutePoint(p: LiveMarker): void {
-    // The trail starts with this selection's own history: appended to an empty
-    // route first, a live report drew a single-point trail that then jumped
-    // when the real track arrived.
-    if (!trailReady) return;
-    if (lastRouteObservedAt == null || newerReport(p.observedAt, lastRouteObservedAt)) {
-      // A new real report: it joins the trail.
-      lastRouteObservedAt = p.observedAt;
-      const last = routePoints[routePoints.length - 1];
-      if (!(last && last.lat === p.latitude && last.lon === p.longitude)) {
-        routePoints = [...routePoints, { lat: p.latitude, lon: p.longitude, observedAt: p.observedAt }];
-      }
-    }
-    drawRoute();
-  }
 
   // ---- aircraft rendering ----
   // Which planes were drawn last time, so a pan keeps them (see pickNonOverlapping).
@@ -483,7 +274,7 @@ function boot(): void {
     const selectedId = store.get("selectedId");
     const reportedPos = store.get("selectedPos");
     // At its confirmed gate, not at its last (old) report: a display state only.
-    const selectedPos = reportedPos ? displayedPosition(reportedPos, currentGateDisplay()) : null;
+    const selectedPos = reportedPos ? displayedPosition(reportedPos, gate.currentGateDisplay()) : null;
     const nowMs = Date.now();
     // Only what's on screen (plus a margin, so a short drag doesn't reveal
     // empty edges before moveend re-renders). `positions` can hold a wider
@@ -603,7 +394,7 @@ function boot(): void {
     if (current) {
       const prev = store.get("selectedPos");
       store.set("selectedPos", prev ? { ...prev, ...current } : { ...current, altitudeM: null, velocityMs: null, verticalRateMs: null });
-      appendRoutePoint(current);
+      trail.append(current);
     }
   }
 
@@ -874,7 +665,7 @@ function boot(): void {
       const update = Object.fromEntries(Object.entries(selectedUpdate).filter(([, v]) => v !== undefined));
       store.set("selectedPos", prev && prev.icao24 === selectedUpdate.icao24 ? { ...prev, ...update } : selectedUpdate);
       store.set("selectedPosFresh", true);
-      appendRoutePoint(selectedUpdate);
+      trail.append(selectedUpdate);
     }
   }
 
@@ -919,7 +710,7 @@ function boot(): void {
     // pull the marker back to the raw position.
     if (known && moved.asOf >= known.asOf) positions.set(icao24, { ...known, latitude: est.lat, longitude: est.lon, asOf: moved.asOf });
     store.set("selectedPos", moved);
-    if (lastRouteObservedAt != null) appendRoutePoint(moved);
+    if (trail.hasReports()) trail.append(moved);
     renderAircraftLayer();
   }
   function refreshStatus(icao24: string): void {
@@ -929,7 +720,7 @@ function boot(): void {
       store.set("trackStatus", status);
       uncertaintyLayer.update(status);
       if (status?.estimate) moveSelectedToEstimate(icao24, status);
-      onGateStatus(status);
+      gate.onGateStatus(status);
       const landed = status?.state === "LANDED_INFERRED" || status?.state === "LANDED_CONFIRMED";
       const wantedMs = status?.state === "COVERAGE_LOST" ? COVERAGE_LOST_REFETCH_MS : landed ? LANDED_REFETCH_MS : 0;
       if (statusTimer && statusTimerMs !== wantedMs) {
@@ -960,7 +751,7 @@ function boot(): void {
           const prev = store.get("selectedPos");
           store.set("selectedPos", prev && prev.icao24 === best.icao24 ? { ...prev, ...best } : { ...best, altitudeM: null, velocityMs: null, verticalRateMs: null });
           store.set("selectedPosFresh", true);
-          appendRoutePoint(best);
+          trail.append(best);
           renderAircraftLayer();
         })
         .catch(() => {})
@@ -993,17 +784,8 @@ function boot(): void {
 
     // Cleared unconditionally: switching directly from aircraft A to B
     // never passes through "selected = null".
-    gatePoint = null;
-    fallbackPoint = null;
-    gateZoomDone = false;
-    gatePanKey = null;
-    userMovedMap = false;
-    route = [];
-    lastRouteObservedAt = null;
-    routePoints = [];
-    legStartAt = null;
-    trailReady = false;
-    routeLayer.update(route);
+    gate.reset();
+    trail.reset();
 
     const selectedId = store.get("selectedId");
     if (!selectedId) {
@@ -1035,45 +817,12 @@ function boot(): void {
     dossier.then((d) => {
       if (seq !== selectionEffectSeq) return; // superseded by a newer selection
       store.set("dossier", d);
-      const start = d?.legStartAt ?? null;
-      // A dossier slower than the wait above still trims what was drawn.
-      if (start && start !== legStartAt) {
-        legStartAt = start;
-        const trimmed = routePoints.filter((pt) => notOlderReport(pt.observedAt, start));
-        if (trimmed.length !== routePoints.length) {
-          routePoints = trimmed;
-          drawRoute();
-        }
-      }
+      trail.onLegStart(d?.legStartAt ?? null);
     });
 
     legStart.then((start) => {
       if (seq !== selectionEffectSeq) return; // superseded by a newer selection
-      legStartAt = start ?? legStartAt;
-      // With a leg start, ask for that leg alone: a smaller payload than 6 h,
-      // and nothing left to trim. Without one — the dossier failed, or was too
-      // slow to wait on — a short window instead of 6 h, and of that only the
-      // last continuous run of reports.
-      const to = new Date().toISOString();
-      const from = start ?? new Date(Date.now() - TRAIL_FALLBACK_WINDOW_MS).toISOString();
-      fetchHistory(selectedId, from, to)
-        .then((track) => {
-          if (seq !== selectionEffectSeq) return; // superseded by a newer selection
-          const points = start ? track.filter((p) => notOlderReport(p.observedAt, start)) : lastContinuousRun(track);
-          if (points.length > 0) lastRouteObservedAt = points[points.length - 1].observedAt;
-          routePoints = points.map((p) => ({ lat: p.latitude, lon: p.longitude, observedAt: p.observedAt }));
-          trailReady = true; // from here the trail is this selection's own leg
-          drawRoute();
-          const currentSelectedPos = store.get("selectedPos");
-          if (currentSelectedPos) appendRoutePoint(currentSelectedPos);
-        })
-        .catch(() => {
-          if (seq !== selectionEffectSeq) return;
-          // No history: an empty trail, which the live reports (the priority
-          // poll, the push feed) then build from here — never a 6 h guess.
-          trailReady = true;
-          drawRoute();
-        });
+      trail.loadLeg(selectedId, start, () => seq === selectionEffectSeq);
     });
   }
 
@@ -1159,13 +908,28 @@ function boot(): void {
   // planes, the selected plane (each module adds its layers below the next).
   const mapController = createMap(mapRoot, handleViewportChange, (ready) => store.set("basemapReady", ready));
   const map = mapController.map;
+
+  // ---- gate tracker (src/selection/gate.ts) ----
+  // Inert at construction: the tracker reads nothing until its first call.
+  const gate = createGateTracker({
+    store,
+    map,
+    renderAircraftLayer: () => renderAircraftLayer(),
+    drawRoute: () => trail.draw(),
+    GATE_TILE_ZOOM,
+    GATE_LOOKUP_ZOOM,
+    STAND_SNAP_M,
+  });
   map.onUserMoveStart(() => {
-    userMovedMap = true;
+    gate.onUserMove();
   });
   // ?debug: a read-only diagnostics panel for a misbehaving device (ui/debugOverlay.ts).
   if (new URLSearchParams(location.search).has("debug")) import("./ui/debugOverlay").then((m) => m.mountDebugOverlay(map)).catch(() => {});
   const planeLayer = createPlaneLayer(map, handleSelectAircraft);
   const routeLayer = createRouteLayer(map);
+  // ---- trail (src/selection/trail.ts) ----
+  // Inert at construction: the trail draws nothing until its first call.
+  const trail = createTrail({ store, routeLayer, currentGateDisplay: () => gate.currentGateDisplay() });
   const uncertaintyLayer = createUncertaintyLayer(map);
   const followSelected = createFollowSelected(map, (offScreen) => store.set("planeOffScreen", offScreen));
 
@@ -1231,7 +995,7 @@ function boot(): void {
     // renderAircraftLayer below), so the camera must follow the drawn point, not
     // the raw report: centring on the report leaves the marker off screen the
     // moment the status moves it to the gate.
-    const drawn = selectedPos ? displayedPosition(selectedPos, currentGateDisplay()) : null;
+    const drawn = selectedPos ? displayedPosition(selectedPos, gate.currentGateDisplay()) : null;
     followSelected.update({
       selectedId: store.get("selectedId"),
       positionId: selectedPos?.icao24 ?? null,
@@ -1248,12 +1012,12 @@ function boot(): void {
 
   // ---- per-selection effect wiring ----
   store.subscribe("selectedId", onSelectedIdChanged);
-  store.subscribe("selectedPos", drawRoute); // the trail ends at the marker, wherever it moves
-  map.on("sourcedata", resolveGate); // the gate's tile may arrive after the status
+  store.subscribe("selectedPos", trail.draw); // the trail ends at the marker, wherever it moves
+  map.on("sourcedata", gate.resolveGate); // the gate's tile may arrive after the status
 
   // The gate index is a chunk of its own (gateIndex.ts): start fetching it with
   // the app, and answer whatever the selection asked for while it was in flight.
-  void loadGateIndex().then(() => resolveGate());
+  gate.loadIndex();
   onSelectedIdChanged(); // selectedId starts null — harmless initial reset
 
   // ---- mount-only effects ----
@@ -1284,13 +1048,26 @@ function boot(): void {
     window.addEventListener("pagehide", startHourlyPrune(), { once: true });
   }
 
-  // Opening view: move the map to where the traffic is, at a zoom that draws
-  // individual aircraft, before the first viewport report (see
-  // map/initialView.ts). One coarse world summary, at most
-  // INITIAL_VIEW_TIMEOUT_MS; anything going wrong keeps the default view.
-  // The boot screen is still up meanwhile (it waits on the first load).
+  // Opening view, before the first viewport report: where the user last
+  // settled (a saved view, see map/savedView.ts), else the visitor's
+  // approximate location, else the default centre. Only with no saved view
+  // does it also move to where the traffic is, at a zoom that draws individual
+  // aircraft (map/initialView.ts). The boot screen is still up meanwhile (it
+  // waits on the first load).
   function applyInitialView(): Promise<void> {
     if (getMockPlaneCount() != null) return Promise.resolve(); // the ?mockPlanes dev tool frames its own view
+    const saved = loadSavedView();
+    if (!saved) return pickViewFromTraffic();
+    // The user chose this place: open exactly there, lifting only a zoom that
+    // would draw nothing but aggregated bubbles.
+    map.setView([saved.lat, saved.lon], clampInitialZoom(saved.zoom));
+    return Promise.resolve();
+  }
+
+  // No saved view: move the map to where the traffic is, at a zoom that draws
+  // individual aircraft. One coarse world summary, at most
+  // INITIAL_VIEW_TIMEOUT_MS; anything going wrong keeps the default view.
+  function pickViewFromTraffic(): Promise<void> {
     const startCenter = map.getCenter();
     const startZoom = map.getZoom();
     const controller = new AbortController();
@@ -1314,6 +1091,11 @@ function boot(): void {
       .catch(() => {})
       .finally(() => clearTimeout(timer));
   }
+
+  // Remember the view the user settles on, so the next visit opens there
+  // (map/savedView.ts). Only a user move counts, so a flyTo or the dev tool's
+  // framing never overwrites it.
+  mountSavedView(map);
 
   // Initial viewport report — equivalent to the original ViewportReporter's
   // own mount-time call, fired only now that every layer it can cascade
