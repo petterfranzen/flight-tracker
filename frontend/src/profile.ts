@@ -1,6 +1,6 @@
 /**
- * Optional sign-in, the sync core (section9-hq #261 step 6a, design #84 §3).
- * No UI here (step 7) and no offline queue (step 6b).
+ * Optional sign-in, the sync core (section9-hq #261 steps 6a and 6b, design
+ * #84 §3). No UI here (step 7).
  *
  * - Signed out (no session, the profile flag off, the endpoints absent): the
  *   app works exactly as before, from localStorage and its cookie copy
@@ -12,11 +12,17 @@
  *   browser the local lists are union-merged with the profile through
  *   POST /api/profile/merge, and the merged lists replace the local ones.
  *   After that the server is the source of truth: each load adopts its lists.
+ *   A merge the server refuses (400, 409 at a cap, 413) keeps the session
+ *   and the local lists, sets no marker, and is tried again on the next load.
  * - Write-through: while signed in, every favourite or watched add/remove is
  *   also sent as PUT/DELETE /api/profile/favorite|watched with the
  *   X-XSRF-TOKEN header. localStorage stays the cache the UI renders from.
- *   A 401 (session gone) switches back to signed out; other failures are
- *   dropped for now (step 6b queues and replays them).
+ * - Offline queue: every write goes through a queue in localStorage, sent one
+ *   at a time in order. Ops on the same item (kind + itemKey) coalesce to the
+ *   last one. A network error or 5xx leaves the queue as it is, to replay on
+ *   the `online` event or the next initProfile(). A 401 (session gone)
+ *   switches back to signed out and clears the queue; any other 4xx drops
+ *   that one op.
  */
 import { AIRCRAFT_KEY, ROUTES_KEY, routeKey, type FavoriteAircraft, type FavoriteRoute } from "./favorites";
 import { loadList, saveList, setSaveListener } from "./persist";
@@ -46,8 +52,28 @@ export interface ProfileSnapshot {
 
 /** Set once this browser's lists have been merged into the signed-in profile; cleared on sign-out. */
 const MERGED_KEY = "flighttracker:profileMerged";
+/** Writes not yet accepted by the server, oldest first. */
+const QUEUE_KEY = "flighttracker:profileQueue";
+
+/** A merge answered with one of these keeps the session; the merge is retried on the next load. */
+const MERGE_REFUSED = [400, 409, 413];
+
+/** One queued write. `item` is "favorite|<kind>|<itemKey>" or "watched|<watchKey>": the coalescing key. */
+interface QueuedWrite {
+  item: string;
+  method: "PUT" | "DELETE";
+  url: string;
+  body?: unknown;
+  /** Tells a newer op on the same item from the one being sent. */
+  seq: number;
+}
 
 let signedIn = false;
+let flushing = false;
+/** A flush was asked for while one was running: run again when it ends. */
+let flushAgain = false;
+let listening = false;
+let lastSeq = 0;
 
 export function isSignedIn(): boolean {
   return signedIn;
@@ -62,17 +88,29 @@ export async function initProfile(): Promise<boolean> {
   setSignedOut();
   const profile = await requestSnapshot("GET", "/api/profile");
   if (!profile) return false;
-  let lists = profile;
+  let lists: ProfileSnapshot | null = profile;
   if (!hasMerged()) {
-    // The merge endpoint (step 5b-3) may not exist yet: a 404 is "not signed in".
-    const merged = await requestSnapshot("POST", "/api/profile/merge", localSnapshot());
-    if (!merged) return false;
-    lists = merged;
-    writeMarker(true);
+    const res = await send("POST", "/api/profile/merge", localSnapshot());
+    if (res && MERGE_REFUSED.includes(res.status)) {
+      // Signed in, but the server would not take the local lists (a 409 is a
+      // size cap): keep them as the cache and merge again next load.
+      lists = null;
+    } else {
+      // Anything else that is not a snapshot, the endpoint missing (404)
+      // included, is "not signed in".
+      lists = await snapshotOf(res);
+      if (!lists) return false;
+      writeMarker(true);
+    }
   }
-  adopt(lists);
+  if (lists) adopt(lists);
   signedIn = true;
   setSaveListener(writeThrough);
+  if (!listening) {
+    listening = true;
+    window.addEventListener("online", () => void flush());
+  }
+  void flush();
   return true;
 }
 
@@ -85,6 +123,64 @@ function setSignedOut(): void {
 function signOut(): void {
   setSignedOut();
   writeMarker(false);
+  saveQueue([]);
+}
+
+function loadQueue(): QueuedWrite[] {
+  try {
+    const parsed = JSON.parse(localStorage.getItem(QUEUE_KEY) ?? "[]");
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+function saveQueue(queue: QueuedWrite[]): void {
+  try {
+    if (queue.length) localStorage.setItem(QUEUE_KEY, JSON.stringify(queue));
+    else localStorage.removeItem(QUEUE_KEY);
+  } catch {
+    // best-effort, like persist.ts
+  }
+}
+
+/** Queues one write, replacing any queued op on the same item, then sends what is queued. */
+function enqueue(item: string, method: "PUT" | "DELETE", url: string, body?: unknown): void {
+  const queue = loadQueue().filter((w) => w.item !== item);
+  // Never reuse the seq of an op still in flight, even when the queue was emptied meanwhile.
+  lastSeq = queue.reduce((max, w) => Math.max(max, w.seq), lastSeq) + 1;
+  queue.push({ item, method, url, body, seq: lastSeq });
+  saveQueue(queue);
+  void flush();
+}
+
+/** Sends the queued writes one at a time, oldest first, until the queue is empty or the network fails. */
+async function flush(): Promise<void> {
+  if (flushing) {
+    flushAgain = true;
+    return;
+  }
+  flushing = true;
+  try {
+    while (signedIn) {
+      const op = loadQueue()[0];
+      if (!op) return;
+      const res = await send(op.method, op.url, op.body);
+      // Offline or a server error: keep it for the `online` event or the next load.
+      if (!res || res.status >= 500) return;
+      // send() handled a 401 (signed out, queue cleared).
+      if (res.status === 401) return;
+      if (!res.ok) console.warn(`profile: ${op.method} ${op.url} answered ${res.status}; dropped`);
+      // Remove the op just sent, unless a newer op on the same item replaced it meanwhile.
+      saveQueue(loadQueue().filter((w) => w.seq !== op.seq));
+    }
+  } finally {
+    flushing = false;
+    if (flushAgain) {
+      flushAgain = false;
+      void flush();
+    }
+  }
 }
 
 function hasMerged(): boolean {
@@ -146,20 +242,23 @@ function writeThrough(key: string, prev: unknown[], next: unknown[]): void {
     syncFavorites(prev as FavoriteAircraft[], next as FavoriteAircraft[], aircraftFavorite);
   } else if (key === WATCHED_KEY) {
     const { added, removed } = diff(prev as WatchedFlight[], next as WatchedFlight[], watchKey);
-    for (const w of added) void send("PUT", "/api/profile/watched", toProfileWatched(w));
+    for (const w of added) enqueue(`watched|${watchKey(w)}`, "PUT", "/api/profile/watched", toProfileWatched(w));
     for (const w of removed) {
       const q = new URLSearchParams({ flightNumber: w.flightNumber, flightDate: w.date, airport: w.airport });
-      void send("DELETE", `/api/profile/watched?${q}`);
+      enqueue(`watched|${watchKey(w)}`, "DELETE", `/api/profile/watched?${q}`);
     }
   }
 }
 
 function syncFavorites<T>(prev: T[], next: T[], toProfile: (item: T) => ProfileFavorite): void {
   const { added, removed } = diff(prev, next, (item) => toProfile(item).itemKey);
-  for (const item of added) void send("PUT", "/api/profile/favorite", toProfile(item));
+  for (const item of added) {
+    const fav = toProfile(item);
+    enqueue(`favorite|${fav.kind}|${fav.itemKey}`, "PUT", "/api/profile/favorite", fav);
+  }
   for (const item of removed) {
     const { kind, itemKey } = toProfile(item);
-    void send("DELETE", `/api/profile/favorite?${new URLSearchParams({ kind, itemKey })}`);
+    enqueue(`favorite|${kind}|${itemKey}`, "DELETE", `/api/profile/favorite?${new URLSearchParams({ kind, itemKey })}`);
   }
 }
 
@@ -175,7 +274,10 @@ function diff<T>(prev: T[], next: T[], key: (item: T) => string): { added: T[]; 
 
 /** A profile request, parsed; null for anything but a 2xx whose body holds the two lists. */
 async function requestSnapshot(method: string, url: string, body?: unknown): Promise<ProfileSnapshot | null> {
-  const res = await send(method, url, body);
+  return snapshotOf(await send(method, url, body));
+}
+
+async function snapshotOf(res: Response | null): Promise<ProfileSnapshot | null> {
   if (!res?.ok) return null;
   try {
     const json = (await res.json()) as ProfileSnapshot;
