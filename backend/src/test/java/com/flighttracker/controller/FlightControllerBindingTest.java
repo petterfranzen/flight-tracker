@@ -53,6 +53,10 @@ class FlightControllerBindingTest {
                 .param("lonMin", "-180").param("lonMax", "180");
     }
 
+    private static MockHttpServletRequestBuilder bbox(String path, String latMin, String latMax, String lonMin, String lonMax) {
+        return get(path).param("latMin", latMin).param("latMax", latMax).param("lonMin", lonMin).param("lonMax", lonMax);
+    }
+
     @Test
     void clusters_bindsTheBboxAndDefaultsGridDeg() throws Exception {
         when(liveStateStore.clustered(any(), anyDouble())).thenReturn(List.of());
@@ -138,6 +142,23 @@ class FlightControllerBindingTest {
                 .andExpect(status().isBadRequest());
 
         verifyNoInteractions(liveStateStore, viewportService);
+    }
+
+    @Test
+    void aBboxEdgeOffTheMapIsABadRequest() throws Exception {
+        mvc.perform(bbox("/api/flights/live/clusters", "-90.5", "90", "-180", "180")).andExpect(status().isBadRequest());
+        mvc.perform(bbox("/api/flights/live/overview", "-90", "91", "-180", "180")).andExpect(status().isBadRequest());
+        mvc.perform(bbox("/api/flights/live/overview", "-90", "90", "-180.01", "180")).andExpect(status().isBadRequest());
+        mvc.perform(bbox("/api/flights/live", "-90", "90", "-180", "540")).andExpect(status().isBadRequest());
+
+        verifyNoInteractions(liveStateStore, viewportService);
+    }
+
+    @Test
+    void aBboxOnTheMapEdgesIsAnswered() throws Exception {
+        mvc.perform(world("/api/flights/live/clusters")).andExpect(status().isOk());
+        mvc.perform(world("/api/flights/live/overview")).andExpect(status().isOk());
+        mvc.perform(world("/api/flights/live")).andExpect(status().isOk());
     }
 
     @Test
