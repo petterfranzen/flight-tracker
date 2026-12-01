@@ -78,6 +78,15 @@ public class ProfileResolver {
         return profiles.findById(existing.id()).orElse(existing);
     }
 
+    /**
+     * The profile for this login if one exists, without creating it or touching
+     * {@code last_seen_at}: the account delete (5c-2) must not insert a row just
+     * to remove it.
+     */
+    public Optional<Profile> find(String provider, String subject) {
+        return profiles.findByProviderAndSubjectHash(provider, subjectHash.of(provider, subject));
+    }
+
     private static boolean isTouchDue(Profile profile, Instant now) {
         return !now.isBefore(profile.lastSeenAt().plus(TOUCH_AFTER));
     }

@@ -1,6 +1,7 @@
 package com.flighttracker.config;
 
 import com.flighttracker.controller.ProfileDataController;
+import com.flighttracker.controller.SessionSignOut;
 import com.flighttracker.model.Profile;
 import com.flighttracker.profile.ProfileProperties;
 import com.flighttracker.profile.ProfileReader;
@@ -82,7 +83,7 @@ class ProfileMergeIntegrationTest {
     @SpringBootConfiguration
     @EnableAutoConfiguration(exclude = DataSourceAutoConfiguration.class)
     @EnableConfigurationProperties({ProfileProperties.class, OAuthClientProperties.class})
-    @Import({ProfileSecurityConfig.class, OAuthClientConfig.class, ProfileDataController.class,
+    @Import({ProfileSecurityConfig.class, OAuthClientConfig.class, ProfileDataController.class, SessionSignOut.class,
             ProfileResolver.class, SubjectHash.class, ProfileRepository.class, FavoriteRepository.class,
             WatchedFlightRepository.class, ProfileService.class, ProfileReader.class})
     static class MinimalApp {
