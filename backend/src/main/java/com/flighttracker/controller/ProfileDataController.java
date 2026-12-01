@@ -4,6 +4,7 @@ import com.flighttracker.profile.ProfileLimitException;
 import com.flighttracker.profile.ProfileLimits;
 import com.flighttracker.profile.ProfileResolver;
 import com.flighttracker.repository.FavoriteRepository;
+import com.flighttracker.repository.WatchedFlightRepository;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -22,9 +23,10 @@ import tools.jackson.databind.ObjectMapper;
 import java.util.Map;
 
 /**
- * The favourite half of the profile write API (design section9-hq #84, step
- * 5b-1, D4): {@code PUT /api/profile/favorite} upserts one favourite and
- * {@code DELETE /api/profile/favorite} removes one.
+ * The write half of the profile API (design section9-hq #84, step 5b-1 and
+ * 5b-2, D4): {@code PUT}/{@code DELETE /api/profile/favorite} upserts and
+ * removes one favourite, and {@code PUT}/{@code DELETE /api/profile/watched}
+ * does the same for one watched flight.
  *
  * <p>The profile is resolved through {@link ProfileResolver} — the same
  * first-sight insert the read uses ({@code ProfileReader}) — so a write to a
@@ -56,11 +58,16 @@ public class ProfileDataController {
 
     private final ProfileResolver resolver;
     private final FavoriteRepository favorites;
+    private final WatchedFlightRepository watchedFlights;
     private final ObjectMapper json;
 
-    public ProfileDataController(ProfileResolver resolver, FavoriteRepository favorites, ObjectMapper json) {
+    public ProfileDataController(ProfileResolver resolver,
+                                 FavoriteRepository favorites,
+                                 WatchedFlightRepository watchedFlights,
+                                 ObjectMapper json) {
         this.resolver = resolver;
         this.favorites = favorites;
+        this.watchedFlights = watchedFlights;
         this.json = json;
     }
 
@@ -94,6 +101,44 @@ public class ProfileDataController {
         requireKey(kind, itemKey);
         favorites.delete(new FavoriteRepository.Key(profileId(authentication), kind, itemKey));
         return ResponseEntity.noContent().build();
+    }
+
+    /**
+     * Upserts one watched flight: {@code {flightNumber, flightDate, airport,
+     * label}} (5b-2, D4), the watched twin of {@link #putFavorite}. The row is
+     * validated in full ({@code ProfileLimits.checkWatchedFlight}) before the
+     * profile is resolved, so a bad body is a {@code 400} and leaves no
+     * first-sight profile behind; a full profile is the repository's {@code 409},
+     * both through the handler below.
+     */
+    @PutMapping("/watched")
+    public ResponseEntity<Void> putWatched(@RequestBody WatchedWriteRequest body, Authentication authentication) {
+        ProfileLimits.checkWatchedFlight(body.flightNumber(), body.flightDate(), body.airport(), body.label());
+        watchedFlights.upsert(watchedKey(authentication, body.flightNumber(), body.flightDate(), body.airport()),
+                body.label());
+        return ResponseEntity.ok().build();
+    }
+
+    /**
+     * Removes one watched flight: {@code flightNumber}, {@code flightDate} and
+     * {@code airport} as query parameters. Answers {@code 204} whether the row
+     * existed or not; a missing, blank or malformed key is a {@code 400}, checked
+     * before the resolve so a rejected delete creates no profile.
+     */
+    @DeleteMapping("/watched")
+    public ResponseEntity<Void> deleteWatched(@RequestParam(required = false) String flightNumber,
+                                              @RequestParam(required = false) String flightDate,
+                                              @RequestParam(required = false) String airport,
+                                              Authentication authentication) {
+        ProfileLimits.checkWatchedFlight(flightNumber, flightDate, airport, null);
+        watchedFlights.delete(watchedKey(authentication, flightNumber, flightDate, airport));
+        return ResponseEntity.noContent().build();
+    }
+
+    /** The watched-flight row key for the signed-in profile, resolved on first sight. */
+    private WatchedFlightRepository.Key watchedKey(Authentication authentication, String flightNumber,
+                                                   String flightDate, String airport) {
+        return new WatchedFlightRepository.Key(profileId(authentication), flightNumber, flightDate, airport);
     }
 
     /** The signed-in user's profile id, resolved on first sight and never exposed. */
@@ -137,5 +182,9 @@ public class ProfileDataController {
 
     /** The body of a favourite write (D4): {@code {kind, itemKey, data}}. */
     public record FavoriteWriteRequest(String kind, String itemKey, JsonNode data) {
+    }
+
+    /** The body of a watched-flight write (5b-2, D4): {@code {flightNumber, flightDate, airport, label}}. */
+    public record WatchedWriteRequest(String flightNumber, String flightDate, String airport, String label) {
     }
 }
