@@ -39,7 +39,8 @@ public class ProfileService {
     /**
      * The first-sign-in merge (step 5b-3, D4): adds every posted row whose key the
      * profile does not hold yet, in one transaction. A row the server already has
-     * wins and is left untouched. The repositories' own cap check throws
+     * wins and is left untouched. Every statement is an insert-if-absent, so the
+     * transaction takes the write lock with its first statement. The cap check throws
      * {@link ProfileLimitException} ({@code TOO_MANY_ROWS}) once the union passes
      * a cap, which rolls the whole merge back, so a rejected merge writes nothing.
      *
@@ -49,16 +50,11 @@ public class ProfileService {
     public void merge(Map<FavoriteRepository.Key, String> favoriteRows,
                       Map<WatchedFlightRepository.Key, String> watchedRows) {
         transactionTemplate.executeWithoutResult(status -> {
-            favoriteRows.forEach((key, data) -> {
-                if (favorites.find(key).isEmpty()) {
-                    favorites.upsert(key, data);
-                }
-            });
-            watchedRows.forEach((key, label) -> {
-                if (watchedFlights.find(key).isEmpty()) {
-                    watchedFlights.upsert(key, label);
-                }
-            });
+            // Writes only, never a read first: a deferred SQLite transaction that
+            // reads and then writes fails with SQLITE_BUSY_SNAPSHOT when another
+            // connection (the pollers) commits in between.
+            favoriteRows.forEach(favorites::insertIfAbsent);
+            watchedRows.forEach(watchedFlights::insertIfAbsent);
         });
     }
 
