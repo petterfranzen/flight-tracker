@@ -13,4 +13,9 @@ public record Bounds(double latMin, double latMax, double lonMin, double lonMax)
     public boolean isFinite() {
         return DoubleStream.of(latMin, latMax, lonMin, lonMax).allMatch(Double::isFinite);
     }
+
+    /** True when every edge is a real latitude (±90) or longitude (±180). */
+    public boolean isInRange() {
+        return Math.abs(latMin) <= 90 && Math.abs(latMax) <= 90 && Math.abs(lonMin) <= 180 && Math.abs(lonMax) <= 180;
+    }
 }
