@@ -30,6 +30,7 @@ import { perf, resetPerf } from "./map/perf";
 import { isSmallScreen } from "./map/screen";
 import { mountSavedView } from "./map/savedView";
 import { applyOpeningView } from "./map/openingView";
+import { createTrafficState, setOverviewPlanes } from "./map/traffic";
 import { agedIds, findShadowedIds, isActiveTraffic, OVERLAP_MIN_ZOOM } from "./map/staleness";
 import { hiddenLandedIds } from "./map/landed";
 import { frameAdvances, inBounds, newerOf, padBounds, stamp, type AsOfMarker, type AsOfOverview } from "./map/asOf";
@@ -205,22 +206,8 @@ function boot(): void {
   window.__flightPerfReset = resetPerf;
 
   // ---- local mutable state (the original's useRef/useState-outside-store) ----
-  // Only ever holds the aircraft in the current individual-marker viewport
-  // (zoom >= CLUSTER_FETCH_MAX_ZOOM) plus the selected one — never "every
-  // aircraft we've heard about". Mutated in place: copying it per update
-  // was O(n) per WebSocket frame.
-  const positions = new Map<string, AsOfMarker>();
-  // Zoomed out: the thinned-out set of active aircraft the server sent (see fetchLiveOverview).
-  let overviewPlanes: AsOfMarker[] = [];
-  const overviewIndex = new Map<string, number>(); // icao24 -> index in overviewPlanes
-  function setOverviewPlanes(list: AsOfMarker[]): void {
-    overviewPlanes = list;
-    overviewIndex.clear();
-    list.forEach((p, i) => overviewIndex.set(p.icao24, i));
-  }
-
-  let bounds: Bounds | null = null;
-  let zoom = 6;
+  // What the map draws, the view it draws it for and the fill window (src/map/traffic.ts).
+  const traffic = createTrafficState();
   let viewportAbort: AbortController | null = null;
 
   // Per zoom for the overview (its cell size depends on it); for individual aircraft
@@ -233,27 +220,15 @@ function boot(): void {
   // threshold, so a plane that lands or drops out of the cell thinning stays
   // on screen (see map/overviewHold.ts).
   const overviewHold = newOverviewHold<AsOfMarker>();
-  // Frames of aircraft the drawn set does not have yet, held while a changed
-  // view fills in (FILL_SETTLE_MS) and released together (see flushLivePushes).
-  const arrivals = new Map<string, { p: FlightPosition; asOf: number }>();
-  let fillUntil = 0;
-  let viewChanged = false; // a view change whose snapshot has not landed yet
-  let liveSnapshotSeen = false; // the opening view is never held
   let arrivalTimer: ReturnType<typeof setTimeout> | null = null;
-  // Which source the map is drawing from right now. A cached view from the
-  // other side is not this frame: drawing it would swap the whole set before
-  // the response for the new zoom arrives.
-  let drawnSource: "overview" | "live" | null = null;
-
   function sourceAt(): "overview" | "live" {
-    return zoom < CLUSTER_FETCH_MAX_ZOOM ? "overview" : "live";
+    return traffic.zoom < CLUSTER_FETCH_MAX_ZOOM ? "overview" : "live";
   }
 
   const pendingWs = new Map<string, FlightPosition>();
   let wsFlushTimer: ReturnType<typeof setTimeout> | null = null;
 
   let selectionEffectSeq = 0;
-  let priorityPollTimer: ReturnType<typeof setInterval> | null = null;
 
   // ---- aircraft rendering ----
   // Which planes were drawn last time, so a pan keeps them (see pickNonOverlapping).
@@ -268,13 +243,13 @@ function boot(): void {
     // Only what's on screen (plus a margin, so a short drag doesn't reveal
     // empty edges before moveend re-renders). `positions` can hold a wider
     // area than the view — a cached parent view when zooming in.
-    const view = bounds ? padBounds(bounds, RENDER_MARGIN) : null;
+    const view = traffic.bounds ? padBounds(traffic.bounds, RENDER_MARGIN) : null;
     // Zoomed out the server's thinned-out overview is the source; zoomed in,
     // the viewport's /live snapshot. Each stands in for the other until its
     // own data arrives, so a zoom never blanks the map.
-    const zoomedOut = zoom < CLUSTER_FETCH_MAX_ZOOM;
-    const useOverview = overviewPlanes.length > 0 && (zoomedOut || positions.size === 0);
-    const source = useOverview ? overviewPlanes : Array.from(positions.values());
+    const zoomedOut = traffic.zoom < CLUSTER_FETCH_MAX_ZOOM;
+    const useOverview = traffic.overviewPlanes.length > 0 && (zoomedOut || traffic.positions.size === 0);
+    const source = useOverview ? traffic.overviewPlanes : Array.from(traffic.positions.values());
     // Watched flights' own live positions (see pollWatched): a watched plane may
     // sit outside the current viewport's data, and it is drawn either way.
     const watchedIds = watchFollow.watchedIcao24s();
@@ -294,7 +269,7 @@ function boot(): void {
     const hidden = hiddenLandedIds(inView, nowMs);
     const shown = hidden.size > 0 ? inView.filter((p) => !hidden.has(p.icao24) || watchedIds.has(p.icao24)) : inView;
     const shadowStart = performance.now();
-    const shadowed = zoom >= OVERLAP_MIN_ZOOM ? findShadowedIds(shown) : null;
+    const shadowed = traffic.zoom >= OVERLAP_MIN_ZOOM ? findShadowedIds(shown) : null;
     const candidates = shadowed && shadowed.size > 0 ? shown.filter((p) => !shadowed.has(p.icao24) || watchedIds.has(p.icao24)) : shown;
     perf.parts.shadowed += performance.now() - shadowStart;
 
@@ -322,8 +297,8 @@ function boot(): void {
     // also names the source actually being picked. Test hook: tests read what
     // this render used (tests/helpers.ts declutterSpacing) -- the wiring itself
     // is what those specs guard, so a reverted call site fails them.
-    const spacingBox = planeBoxSize(spacingLevel(zoom));
-    const spacingKeyFor = spacingKey(useOverview ? "overview" : "live", zoom, maxDrawn);
+    const spacingBox = planeBoxSize(spacingLevel(traffic.zoom));
+    const spacingKeyFor = spacingKey(useOverview ? "overview" : "live", traffic.zoom, maxDrawn);
     const declutterStart = performance.now();
     const keep = pickNonOverlapping(points, fixed, spacingBox, maxDrawn, declutterMemory, spacingKeyFor);
     map.declutterSpacing = { box: spacingBox, key: spacingKeyFor, spacing: declutterMemory.spacing };
@@ -362,24 +337,24 @@ function boot(): void {
     // real set; the opening view, and an empty or sparse snapshot, never hold
     // anything back.
     clearArrivals();
-    fillUntil = liveSnapshotSeen && viewChanged && list.length >= FILL_MIN_SNAPSHOT ? Date.now() + FILL_SETTLE_MS : 0;
-    liveSnapshotSeen = true;
-    viewChanged = false;
-    if (overviewPlanes.length > 0) setOverviewPlanes([]); // the snapshot is the source from here on
-    drawnSource = "live";
+    traffic.fillUntil = traffic.liveSnapshotSeen && traffic.viewChanged && list.length >= FILL_MIN_SNAPSHOT ? Date.now() + FILL_SETTLE_MS : 0;
+    traffic.liveSnapshotSeen = true;
+    traffic.viewChanged = false;
+    if (traffic.overviewPlanes.length > 0) setOverviewPlanes(traffic, []); // the snapshot is the source from here on
+    traffic.drawnSource = "live";
     const selectedId = store.get("selectedId");
-    const selectedKept = selectedId ? positions.get(selectedId) : undefined;
-    const previous = new Map(positions);
-    positions.clear();
+    const selectedKept = selectedId ? traffic.positions.get(selectedId) : undefined;
+    const previous = new Map(traffic.positions);
+    traffic.positions.clear();
     for (const p of list) {
       const existing = previous.get(p.icao24);
-      positions.set(p.icao24, newerOf(existing, p));
+      traffic.positions.set(p.icao24, newerOf(existing, p));
     }
     // The selected aircraft stays even if it just left the viewport — its
     // own priority poll keeps it current.
-    if (selectedKept && !positions.has(selectedKept.icao24)) positions.set(selectedKept.icao24, selectedKept);
+    if (selectedKept && !traffic.positions.has(selectedKept.icao24)) traffic.positions.set(selectedKept.icao24, selectedKept);
     renderAircraftLayer();
-    const current = selectedId ? positions.get(selectedId) : null;
+    const current = selectedId ? traffic.positions.get(selectedId) : null;
     if (current) {
       const prev = store.get("selectedPos");
       store.set("selectedPos", prev ? { ...prev, ...current } : { ...current, altitudeM: null, velocityMs: null, verticalRateMs: null });
@@ -388,10 +363,10 @@ function boot(): void {
   }
 
   function findCachedView(now: number): CachedView<AsOfOverview> | CachedView<AsOfMarker[]> | null {
-    if (!bounds) return null;
-    return zoom < CLUSTER_FETCH_MAX_ZOOM
-      ? clusterCache.find(bounds, (z) => z === overviewZoom(zoom), now)
-      : liveCache.find(bounds, (z) => z >= CLUSTER_FETCH_MAX_ZOOM, now);
+    if (!traffic.bounds) return null;
+    return traffic.zoom < CLUSTER_FETCH_MAX_ZOOM
+      ? clusterCache.find(traffic.bounds, (z) => z === overviewZoom(traffic.zoom), now)
+      : liveCache.find(traffic.bounds, (z) => z >= CLUSTER_FETCH_MAX_ZOOM, now);
   }
 
   // The overview replaces the zoomed-in snapshot: its aircraft are what is
@@ -401,11 +376,11 @@ function boot(): void {
   // whole when the map crosses back down from CLUSTER_FETCH_MAX_ZOOM.
   function applyOverview(planes: AsOfMarker[]): void {
     const selectedId = store.get("selectedId");
-    const drawn = overviewPlanes.concat(Array.from(positions.values()).filter((p) => p.icao24 !== selectedId));
-    const view = bounds ? padBounds(bounds, RENDER_MARGIN) : null;
-    setOverviewPlanes(holdOverviewFrame(overviewHold, planes, drawn, (p) => !view || inBounds(view, p.latitude, p.longitude), Date.now()));
-    for (const id of Array.from(positions.keys())) if (id !== selectedId) positions.delete(id);
-    drawnSource = "overview";
+    const drawn = traffic.overviewPlanes.concat(Array.from(traffic.positions.values()).filter((p) => p.icao24 !== selectedId));
+    const view = traffic.bounds ? padBounds(traffic.bounds, RENDER_MARGIN) : null;
+    setOverviewPlanes(traffic, holdOverviewFrame(overviewHold, planes, drawn, (p) => !view || inBounds(view, p.latitude, p.longitude), Date.now()));
+    for (const id of Array.from(traffic.positions.keys())) if (id !== selectedId) traffic.positions.delete(id);
+    traffic.drawnSource = "overview";
     renderAircraftLayer();
   }
 
@@ -417,9 +392,9 @@ function boot(): void {
     // threshold: it is a full frame of stale planes in place of the one on
     // screen, which the response then has to replace again. Hold what is
     // drawn until that response lands (fetchViewport below asks for it).
-    if (drawnSource && drawnSource !== sourceAt()) return null;
+    if (traffic.drawnSource && traffic.drawnSource !== sourceAt()) return null;
     lastAppliedView = hit;
-    if (zoom < CLUSTER_FETCH_MAX_ZOOM) {
+    if (traffic.zoom < CLUSTER_FETCH_MAX_ZOOM) {
       applyOverview((hit.data as AsOfOverview).planes);
     } else {
       applyLiveSnapshot(hit.data as AsOfMarker[]);
@@ -440,10 +415,10 @@ function boot(): void {
    */
   function fetchViewport(): void {
     fetchCycle.cancelViewportFetch();
-    if (!bounds) return;
+    if (!traffic.bounds) return;
     const now = Date.now();
     const hit = applyCachedView(now);
-    const freshFor = zoom < CLUSTER_FETCH_MAX_ZOOM ? VIEW_CACHE_FRESH_MS : LIVE_CACHE_FRESH_MS;
+    const freshFor = traffic.zoom < CLUSTER_FETCH_MAX_ZOOM ? VIEW_CACHE_FRESH_MS : LIVE_CACHE_FRESH_MS;
     if (hit && now - hit.fetchedAt < freshFor) {
       store.set("firstLoadDone", true);
       prefetchNeighbourOverviews();
@@ -452,14 +427,14 @@ function boot(): void {
     viewportAbort?.abort();
     const controller = new AbortController();
     viewportAbort = controller;
-    const requestZoom = zoom < CLUSTER_FETCH_MAX_ZOOM ? overviewZoom(zoom) : Math.round(zoom);
+    const requestZoom = traffic.zoom < CLUSTER_FETCH_MAX_ZOOM ? overviewZoom(traffic.zoom) : Math.round(traffic.zoom);
     const done = (): void => {
       if (viewportAbort === controller) viewportAbort = null;
       store.set("firstLoadDone", true);
     };
-    if (zoom < CLUSTER_FETCH_MAX_ZOOM) {
+    if (traffic.zoom < CLUSTER_FETCH_MAX_ZOOM) {
       const grid = declutterCellDeg(requestZoom, planeBoxSize(requestZoom));
-      const requestBounds = snapBounds(bounds, grid * 2);
+      const requestBounds = snapBounds(traffic.bounds, grid * 2);
       // The frame drawn for this zoom and bbox last time (see ViewCache): its
       // cells keep their winners until they are no longer live and in-cell.
       const previous = clusterCache.find(requestBounds, (z) => z === requestZoom, now)?.data.planes ?? [];
@@ -472,7 +447,7 @@ function boot(): void {
           const planes: AsOfMarker[] = keepCellWinners(previous, stamp(overview.planes, fetchedAt), grid, fetchedAt);
           const entry = { zoom: requestZoom, bbox: requestBounds, data: { ...overview, planes }, fetchedAt };
           clusterCache.put(entry);
-          if (controller.signal.aborted || zoom >= CLUSTER_FETCH_MAX_ZOOM || overviewZoom(zoom) !== requestZoom) return;
+          if (controller.signal.aborted || traffic.zoom >= CLUSTER_FETCH_MAX_ZOOM || overviewZoom(traffic.zoom) !== requestZoom) return;
           lastAppliedView = entry;
           applyOverview(planes);
           prefetchNeighbourOverviews();
@@ -481,13 +456,13 @@ function boot(): void {
         .finally(done);
       return;
     }
-    const requestBounds = bounds;
+    const requestBounds = traffic.bounds;
     fetchLivePositions(requestBounds, controller.signal)
       .then((list) => {
         const fetchedAt = Date.now();
         const entry = { zoom: requestZoom, bbox: requestBounds, data: stamp(list, fetchedAt), fetchedAt };
         liveCache.put(entry);
-        if (controller.signal.aborted || zoom < CLUSTER_FETCH_MAX_ZOOM) return;
+        if (controller.signal.aborted || traffic.zoom < CLUSTER_FETCH_MAX_ZOOM) return;
         lastAppliedView = entry;
         applyLiveSnapshot(entry.data);
         prefetchNeighbourOverviews();
@@ -512,11 +487,11 @@ function boot(): void {
     cancelPrefetch();
     prefetchTimer = setTimeout(() => {
       prefetchTimer = null;
-      if (!bounds || document.hidden) return;
+      if (!traffic.bounds || document.hidden) return;
       const controller = new AbortController();
       prefetchAbort = controller;
       for (const dz of [-1, 1]) {
-        const z = Math.round(zoom) + dz;
+        const z = Math.round(traffic.zoom) + dz;
         if (z < map.getMinZoom() || z >= CLUSTER_FETCH_MAX_ZOOM) continue;
         const view = map.boundsAt(z);
         const cached = clusterCache.find(view, (cz) => cz === z, Date.now());
@@ -536,12 +511,12 @@ function boot(): void {
   }
 
   function handleViewportChange(nextBounds: Bounds, nextZoom: number, immediate = false): void {
-    const wasZoomedOut = zoom < CLUSTER_FETCH_MAX_ZOOM;
-    bounds = nextBounds;
-    zoom = nextZoom;
+    const wasZoomedOut = traffic.zoom < CLUSTER_FETCH_MAX_ZOOM;
+    traffic.bounds = nextBounds;
+    traffic.zoom = nextZoom;
     store.set("zoom", nextZoom);
     if ((nextZoom < CLUSTER_FETCH_MAX_ZOOM) !== wasZoomedOut) lastAppliedView = null;
-    viewChanged = true;
+    traffic.viewChanged = true;
     // Frames held for the view we just left are stale: drop them and their timer
     // rather than let them release into the new view (see clearArrivals).
     clearArrivals();
@@ -562,8 +537,8 @@ function boot(): void {
   // margin frozen at their last snapshot, so a pan brought them on screen
   // at old positions.
   function inDrawnArea(p: LiveMarker): boolean {
-    if (zoom < CLUSTER_FETCH_MAX_ZOOM || !bounds) return false;
-    return inBounds(padBounds(bounds, RENDER_MARGIN), p.latitude, p.longitude);
+    if (traffic.zoom < CLUSTER_FETCH_MAX_ZOOM || !traffic.bounds) return false;
+    return inBounds(padBounds(traffic.bounds, RENDER_MARGIN), p.latitude, p.longitude);
   }
 
   function onLivePush(p: FlightPosition): void {
@@ -571,7 +546,7 @@ function boot(): void {
     // viewport, see ViewportService) — keep only what this map is showing
     // as individual markers, plus the selected aircraft.
     const isSelected = p.icao24 === store.get("selectedId");
-    if (!isSelected && !inDrawnArea(p) && !overviewIndex.has(p.icao24)) return;
+    if (!isSelected && !inDrawnArea(p) && !traffic.overviewIndex.has(p.icao24)) return;
     // Latest arrival wins: a LiveFrame is pushed the moment its report is
     // persisted, so the newest one is the truth, and two frames of the same
     // dead-reckoned report share observedAt (#53 / #97).
@@ -583,8 +558,8 @@ function boot(): void {
   // view fills in (FILL_SETTLE_MS) and released together.
   let firstArrivalAt = 0;
   function holdArrival(p: FlightPosition, at: number): void {
-    if (arrivals.size === 0) firstArrivalAt = at;
-    arrivals.set(p.icao24, { p, asOf: at });
+    if (traffic.arrivals.size === 0) firstArrivalAt = at;
+    traffic.arrivals.set(p.icao24, { p, asOf: at });
     if (arrivalTimer) clearTimeout(arrivalTimer);
     arrivalTimer = setTimeout(releaseArrivals, Math.max(0, Math.min(at + FILL_QUIET_MS, firstArrivalAt + FILL_MAX_MS) - at));
   }
@@ -592,21 +567,21 @@ function boot(): void {
   // snapshot, a view change, or a feed teardown (reconnect) drops them, so a timer
   // never outlives the view or the connection that armed it.
   function clearArrivals(): void {
-    arrivals.clear();
+    traffic.arrivals.clear();
     if (arrivalTimer) clearTimeout(arrivalTimer);
     arrivalTimer = null;
     firstArrivalAt = 0;
   }
   function releaseArrivals(): void {
     arrivalTimer = null;
-    if (arrivals.size === 0) return;
+    if (traffic.arrivals.size === 0) return;
     let added = false;
-    for (const { p, asOf } of arrivals.values()) {
-      if (positions.has(p.icao24) || !inDrawnArea(p)) continue; // a snapshot has them, or the view moved on
-      positions.set(p.icao24, { ...p, asOf });
+    for (const { p, asOf } of traffic.arrivals.values()) {
+      if (traffic.positions.has(p.icao24) || !inDrawnArea(p)) continue; // a snapshot has them, or the view moved on
+      traffic.positions.set(p.icao24, { ...p, asOf });
       added = true;
     }
-    arrivals.clear();
+    traffic.arrivals.clear();
     if (added) renderAircraftLayer();
   }
 
@@ -621,31 +596,31 @@ function boot(): void {
     // the array is shared with the view cache.
     let overviewNext: AsOfMarker[] | null = null;
     for (const p of pendingWs.values()) {
-      const overviewAt = overviewIndex.get(p.icao24);
-      const drawnOverview = overviewAt !== undefined ? overviewPlanes[overviewAt] : undefined;
-      if (drawnOverview !== undefined && zoom < CLUSTER_FETCH_MAX_ZOOM && frameAdvances(drawnOverview, p) && arrival > drawnOverview.asOf) {
-        overviewNext ??= overviewPlanes.slice();
+      const overviewAt = traffic.overviewIndex.get(p.icao24);
+      const drawnOverview = overviewAt !== undefined ? traffic.overviewPlanes[overviewAt] : undefined;
+      if (drawnOverview !== undefined && traffic.zoom < CLUSTER_FETCH_MAX_ZOOM && frameAdvances(drawnOverview, p) && arrival > drawnOverview.asOf) {
+        overviewNext ??= traffic.overviewPlanes.slice();
         overviewNext[overviewAt as number] = { ...p, asOf: arrival };
         changed = true;
       }
-      const existing = positions.get(p.icao24);
+      const existing = traffic.positions.get(p.icao24);
       // Superseded by a /live reconcile already, or by a snapshot that already
       // carries a position from this same report: the frame is the raw report,
       // the snapshot its dead-reckoned display (see frameAdvances).
       if (existing && (existing.asOf >= arrival || !frameAdvances(existing, p))) continue;
       if (p.icao24 !== selectedId && !inDrawnArea(p)) continue;
-      if (!existing && p.icao24 !== selectedId && (arrival < fillUntil || arrivals.size > 0)) {
+      if (!existing && p.icao24 !== selectedId && (arrival < traffic.fillUntil || traffic.arrivals.size > 0)) {
         // New to the drawn set while the view is still filling in: held, so the
         // fill is one update.
         holdArrival(p, arrival);
         continue;
       }
-      positions.set(p.icao24, { ...p, asOf: arrival });
+      traffic.positions.set(p.icao24, { ...p, asOf: arrival });
       changed = true;
       if (p.icao24 === selectedId) selectedUpdate = p;
     }
     pendingWs.clear();
-    if (overviewNext) overviewPlanes = overviewNext; // same ids and order, so overviewIndex still holds
+    if (overviewNext) traffic.overviewPlanes = overviewNext; // same ids and order, so overviewIndex still holds
     if (changed) renderAircraftLayer();
     if (selectedUpdate) {
       // A LiveFrame carries marker fields only: keep the altitude, speed and
@@ -722,7 +697,7 @@ function boot(): void {
     // fetched, which can be many seconds old; the map flies only once a
     // fresh one arrives (the priority poll starts on selection, or a live
     // push lands first) — or after FRESH_POSITION_WAIT_MS regardless.
-    const known = positions.get(selected.icao24);
+    const known = traffic.positions.get(selected.icao24);
     const p: LiveMarker = known ?? selected;
     if (p.icao24 !== store.get("selectedId")) {
       store.set("selectedPosFresh", false);
@@ -762,7 +737,7 @@ function boot(): void {
   // ---- watched flights: the background follow (src/watchFollow.ts) ----
   const watchFollow = createWatchFollow({
     store,
-    positions: () => positions,
+    positions: () => traffic.positions,
     renderAircraftLayer: () => renderAircraftLayer(),
     selectAircraft: (marker) => handleSelectAircraft(marker),
   });
@@ -779,7 +754,7 @@ function boot(): void {
     store,
     fetchViewport: () => fetchViewport(),
     viewportInFlight: () => viewportAbort !== null,
-    zoomedOut: () => zoom < CLUSTER_FETCH_MAX_ZOOM,
+    zoomedOut: () => traffic.zoom < CLUSTER_FETCH_MAX_ZOOM,
     restartPolling: () => restartPolling(),
     viewportDebounceMs: VIEWPORT_DEBOUNCE_MS,
     fetchIntervalMs: FETCH_INTERVAL_MS,
@@ -820,7 +795,7 @@ function boot(): void {
   // Inert at construction: no timer starts until onSelectedIdChanged calls start().
   const polls = createSelectionPolls({
     store,
-    positions,
+    positions: traffic.positions,
     uncertaintyLayer,
     renderAircraftLayer: () => renderAircraftLayer(),
     appendTrail: (p) => trail.append(p),
