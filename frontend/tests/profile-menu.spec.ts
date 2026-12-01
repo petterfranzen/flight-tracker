@@ -1,0 +1,165 @@
+import { expect, test, type Page, type Request } from "@playwright/test";
+import { mockFlightApi, waitForMapReady } from "./helpers";
+
+// The sign-in UI (src/ui/profileMenu.ts, section9-hq #261 step 7). Every
+// request is mocked; the sign-in links are checked, never followed.
+
+const TOKEN = "xsrf-test-token";
+const MERGED_KEY = "flighttracker:profileMerged";
+const DESKTOP = { width: 1280, height: 800 };
+const PHONE = { width: 390, height: 844 };
+
+/** Requests to /api/profile/** and /api/auth/**. */
+function profileRequests(page: Page): Request[] {
+  const seen: Request[] = [];
+  page.on("request", (r) => {
+    const path = new URL(r.url()).pathname;
+    if (path.startsWith("/api/profile") || path.startsWith("/api/auth") || path.startsWith("/oauth2")) seen.push(r);
+  });
+  return seen;
+}
+
+function described(seen: Request[]): string[] {
+  return seen.map((r) => `${r.method()} ${new URL(r.url()).pathname}`);
+}
+
+/** GET /api/profile answers `status`; signed in (200) has merged before, so no merge runs. */
+async function open(page: Page, status: 200 | 401 | 503, baseURL: string | undefined): Promise<void> {
+  await mockFlightApi(page);
+  await page.route("**/api/profile", (route) => {
+    const method = route.request().method();
+    if (method === "DELETE") return route.fulfill({ status: 204 });
+    if (status !== 200) return route.fulfill({ status });
+    return route.fulfill({ json: { provider: "google", favorites: [], watched: [] } });
+  });
+  await page.route("**/api/auth/logout", (route) => route.fulfill({ status: 204 }));
+  await page.route("**/api/profile/export", (route) =>
+    route.fulfill({ json: { provider: "google", favorites: [], watched: [] }, headers: { "Content-Disposition": 'attachment; filename="profile.json"' } }),
+  );
+  if (status === 200) {
+    await page.addInitScript((key) => localStorage.setItem(key, "1"), MERGED_KEY);
+    await page.context().addCookies([{ name: "XSRF-TOKEN", value: TOKEN, url: baseURL ?? "http://localhost:5174" }]);
+  }
+  await page.goto("/");
+  await waitForMapReady(page);
+}
+
+for (const viewport of [DESKTOP, PHONE]) {
+  test(`flag off at ${viewport.width}px: no sign-in UI and no further requests`, async ({ page, baseURL }) => {
+    await page.setViewportSize(viewport);
+    const seen = profileRequests(page);
+    await open(page, 503, baseURL);
+    await expect.poll(() => seen.length).toBe(1);
+    // Asserting that something did not happen: a short fixed wait is the right tool.
+    await page.waitForTimeout(500);
+    expect(described(seen)).toEqual(["GET /api/profile"]);
+    await expect(page.locator(".profile-header-button, .profile-fab, #profile-menu")).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "Sign in" })).toHaveCount(0);
+  });
+}
+
+test("signed out at 1280px: a header Sign in button opens the providers; Escape closes", async ({ page, baseURL }) => {
+  await page.setViewportSize(DESKTOP);
+  await open(page, 401, baseURL);
+  const button = page.locator(".app-header").getByRole("button", { name: "Sign in" });
+  await expect(button).toBeVisible();
+  await expect(page.locator(".profile-fab")).toBeHidden();
+
+  await button.click();
+  const menu = page.getByRole("dialog", { name: "Sign in" });
+  await expect(menu).toBeVisible();
+  await expect(button).toHaveAttribute("aria-expanded", "true");
+  await expect(menu.getByRole("link", { name: "Continue with Google" })).toHaveAttribute("href", "/oauth2/authorization/google");
+  await expect(menu.getByRole("link", { name: "Continue with GitHub" })).toHaveAttribute("href", "/oauth2/authorization/github");
+  await expect(menu).toContainText("We store only a hashed provider id plus your favourites and watched flights");
+  await expect(menu.getByRole("link", { name: "Continue with Google" })).toBeFocused();
+
+  await page.keyboard.press("Escape");
+  await expect(menu).toBeHidden();
+  await expect(button).toBeFocused();
+  await expect(button).toHaveAttribute("aria-expanded", "false");
+});
+
+test("signed out at 390px: a circle button opens a bottom sheet; tapping out closes it", async ({ page, baseURL }) => {
+  await page.setViewportSize(PHONE);
+  await open(page, 401, baseURL);
+  await expect(page.locator(".profile-header-button")).toBeHidden();
+  const fab = page.locator(".profile-fab");
+  await expect(fab).toBeVisible();
+  await expect(fab).toHaveAccessibleName("Sign in");
+  const fabBox = await fab.boundingBox();
+  expect(fabBox?.width).toBe(48);
+  expect(fabBox?.height).toBe(48);
+
+  await fab.click();
+  const sheet = page.getByRole("dialog", { name: "Sign in" });
+  await expect(sheet).toBeVisible();
+  await expect(sheet).toHaveAttribute("aria-modal", "true");
+  await expect(sheet.getByRole("link", { name: "Continue with GitHub" })).toBeVisible();
+  await expect
+    .poll(async () => {
+      const box = await sheet.boundingBox();
+      return box ? [Math.round(box.x), Math.round(box.width), Math.round(box.y + box.height)] : null;
+    })
+    .toEqual([0, PHONE.width, PHONE.height]);
+
+  await page.mouse.click(PHONE.width / 2, 200);
+  await expect(sheet).toBeHidden();
+
+  await fab.click();
+  await expect(sheet).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(sheet).toBeHidden();
+  await expect(fab).toBeFocused();
+});
+
+test("signed in: export and sign out call their endpoints, sign out with the CSRF header", async ({ page, baseURL }) => {
+  await page.setViewportSize(DESKTOP);
+  const seen = profileRequests(page);
+  await open(page, 200, baseURL);
+  const button = page.locator(".app-header").getByRole("button", { name: "Account: signed in with Google" });
+  await expect(button).toHaveText("Google");
+
+  await button.click();
+  const menu = page.getByRole("dialog", { name: "Signed in with Google" });
+  await expect(menu).toContainText("Synced to your Google account.");
+  await expect(menu).toContainText("We store only a hashed provider id");
+
+  const download = page.waitForEvent("download");
+  await menu.getByRole("link", { name: "Export my data" }).click();
+  expect(new URL((await download).url()).pathname).toBe("/api/profile/export");
+
+  await menu.getByRole("button", { name: "Sign out" }).click();
+  await expect(page.locator(".app-header").getByRole("button", { name: "Sign in" })).toBeVisible();
+  await expect(menu).toBeHidden();
+  const logout = seen.find((r) => new URL(r.url()).pathname === "/api/auth/logout");
+  expect(logout?.method()).toBe("POST");
+  expect(logout?.headers()["x-xsrf-token"]).toBe(TOKEN);
+});
+
+test("signed in: delete account asks to confirm, then sends DELETE /api/profile with the CSRF header", async ({ page, baseURL }) => {
+  await page.setViewportSize(PHONE);
+  const seen = profileRequests(page);
+  await open(page, 200, baseURL);
+  const fab = page.locator(".profile-fab");
+  await expect(fab).toHaveAccessibleName("Account: signed in with Google");
+  await fab.click();
+  const sheet = page.getByRole("dialog", { name: "Signed in with Google" });
+
+  await sheet.getByRole("button", { name: "Delete account" }).click();
+  await expect(sheet).toContainText("This cannot be undone. Your favourites saved in this browser stay.");
+  const confirm = sheet.getByRole("button", { name: "Yes, delete my account" });
+  await expect(confirm).toBeFocused();
+  await sheet.getByRole("button", { name: "Cancel" }).click();
+  // Asserting that something did not happen: a short fixed wait is the right tool.
+  await page.waitForTimeout(300);
+  expect(described(seen).filter((r) => r.startsWith("DELETE"))).toEqual([]);
+
+  await sheet.getByRole("button", { name: "Delete account" }).click();
+  await confirm.click();
+  await expect(fab).toHaveAccessibleName("Sign in");
+  await expect(sheet).toBeHidden();
+  const del = seen.find((r) => r.method() === "DELETE");
+  expect(new URL(del!.url()).pathname).toBe("/api/profile");
+  expect(del?.headers()["x-xsrf-token"]).toBe(TOKEN);
+});
