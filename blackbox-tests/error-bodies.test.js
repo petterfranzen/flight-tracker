@@ -154,6 +154,15 @@ test("400 for a request the app rejects is generic", async () => {
   assert.equal(error, "Bad Request");
 });
 
+test("400 for a bbox off the map is generic", async () => {
+  // The controller rejects it with a ResponseStatusException, which takes the
+  // same error-dispatch path.
+  const res = await fetch(apiUrl("/api/flights/live/clusters?latMin=-91&latMax=90&lonMin=-180&lonMax=180"));
+  assert.equal(res.status, 400);
+  const { error } = await assertGenericJson(res);
+  assert.equal(error, "Bad Request");
+});
+
 test("400 for a request the container itself rejects is empty, not a Tomcat page", async () => {
   const res = await rawGet("/%");
   assert.equal(res.status, 400);
