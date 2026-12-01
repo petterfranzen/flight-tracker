@@ -4,12 +4,10 @@ import type { AppState } from "./state/appState";
 import { h, clear } from "./ui/h";
 import { toggleFavoriteAircraft, toggleFavoriteRoute } from "./favorites";
 import { loadWatched, saveWatched, watchKey, type WatchedFlight } from "./watchlist";
-import type { AirportSelection, Bounds, FlightPosition, LiveMarker, LiveOverview, SelectedPosition, TrackStatus } from "./types/flight";
+import type { AirportSelection, Bounds, FlightPosition, LiveMarker, LiveOverview, SelectedPosition } from "./types/flight";
 import {
   fetchAircraftDossier,
   fetchAirportInfo,
-  fetchFlightLive,
-  fetchFlightStatus,
   fetchLiveClusters,
   fetchLiveOverview,
   fetchGeo,
@@ -64,6 +62,7 @@ import { createWatchFollow } from "./watchFollow";
 import { createFetchCycle } from "./fetchCycle";
 import { createGateTracker } from "./selection/gate";
 import { createTrail } from "./selection/trail";
+import { createSelectionPolls } from "./selection/polls";
 // Self-hosted cyberpunk face (latin subset).
 import "@fontsource/jetbrains-mono/latin-500.css";
 import "@fontsource/jetbrains-mono/latin-600.css";
@@ -264,8 +263,6 @@ function boot(): void {
   let wsFlushTimer: ReturnType<typeof setTimeout> | null = null;
 
   let selectionEffectSeq = 0;
-
-  let nowMsTimer: ReturnType<typeof setInterval> | null = null;
   let priorityPollTimer: ReturnType<typeof setInterval> | null = null;
 
   // ---- aircraft rendering ----
@@ -671,108 +668,7 @@ function boot(): void {
     }
   }
 
-  // ---- per-selection lifecycle (history/dossier fetch, priority poll, "now" ticker) ----
-  function stopPriorityPoll(): void {
-    if (priorityPollTimer) clearInterval(priorityPollTimer);
-    priorityPollTimer = null;
-  }
-  // ---- coverage-gap status of the selected plane ----
-  // Fetched with every priority poll; while coverage is lost it is also
-  // refetched on its own timer, so the uncertainty cone keeps growing, and
-  // while the landing is inferred more slowly, so a confirmation shows up
-  // without reselecting.
-  let statusTimer: ReturnType<typeof setInterval> | null = null;
-  let statusTimerMs = 0;
-  let statusSeq = 0;
-  function stopStatusPoll(): void {
-    if (statusTimer) clearInterval(statusTimer);
-    statusTimer = null;
-    statusSeq++; // anything still in flight is for a previous selection
-    store.set("trackStatus", null);
-    uncertaintyLayer.update(null);
-  }
-  /**
-   * The cone refreshes every 15 s while coverage is lost, but the /live poll
-   * (which also dead-reckons) only runs every 72 s, so without this the
-   * marker would trail the cone's centre by minutes of flight. The marker
-   * takes the estimate's position and keeps its heading; its observedAt is
-   * unchanged, so the trail treats it as a movable tip, not a new fix.
-   */
-  function moveSelectedToEstimate(icao24: string, status: TrackStatus): void {
-    const est = status.estimate;
-    const prev = store.get("selectedPos");
-    if (!est || !prev || prev.icao24 !== icao24) return;
-    // A real report newer than this status is already on screen: the status is the stale one.
-    if (Date.parse(prev.observedAt) > Date.parse(status.lastSeenAt)) return;
-    if (prev.latitude === est.lat && prev.longitude === est.lon) return;
-    const moved = { ...prev, latitude: est.lat, longitude: est.lon, asOf: Date.now() };
-    const known = positions.get(icao24);
-    // The estimate is the freshest position there is (dead-reckoned to now), so
-    // its as-of is now: a snapshot of the same report that lands later must not
-    // pull the marker back to the raw position.
-    if (known && moved.asOf >= known.asOf) positions.set(icao24, { ...known, latitude: est.lat, longitude: est.lon, asOf: moved.asOf });
-    store.set("selectedPos", moved);
-    if (trail.hasReports()) trail.append(moved);
-    renderAircraftLayer();
-  }
-  function refreshStatus(icao24: string): void {
-    const seq = ++statusSeq;
-    fetchFlightStatus(icao24).then((status) => {
-      if (seq !== statusSeq || icao24 !== store.get("selectedId")) return; // superseded, or another plane is selected now
-      store.set("trackStatus", status);
-      uncertaintyLayer.update(status);
-      if (status?.estimate) moveSelectedToEstimate(icao24, status);
-      gate.onGateStatus(status);
-      const landed = status?.state === "LANDED_INFERRED" || status?.state === "LANDED_CONFIRMED";
-      const wantedMs = status?.state === "COVERAGE_LOST" ? COVERAGE_LOST_REFETCH_MS : landed ? LANDED_REFETCH_MS : 0;
-      if (statusTimer && statusTimerMs !== wantedMs) {
-        clearInterval(statusTimer);
-        statusTimer = null;
-      }
-      if (wantedMs && !statusTimer) {
-        statusTimerMs = wantedMs;
-        statusTimer = setInterval(() => refreshStatus(icao24), wantedMs);
-      }
-    });
-  }
-
-  function startPriorityPoll(icao24: string): void {
-    let inFlight = false;
-    function poll(): void {
-      if (inFlight) return; // never overlap with a slow previous poll
-      inFlight = true;
-      refreshStatus(icao24);
-      fetchFlightLive(icao24)
-        .then((p) => {
-          if (!p || p.icao24 !== store.get("selectedId")) return;
-          const existing = positions.get(p.icao24);
-          // A newer live push may have beaten this response; either way the
-          // selection now has a server position from after it was made.
-          const best = newerOf(existing, { ...p, asOf: Date.now() });
-          positions.set(best.icao24, best);
-          const prev = store.get("selectedPos");
-          store.set("selectedPos", prev && prev.icao24 === best.icao24 ? { ...prev, ...best } : { ...best, altitudeM: null, velocityMs: null, verticalRateMs: null });
-          store.set("selectedPosFresh", true);
-          trail.append(best);
-          renderAircraftLayer();
-        })
-        .catch(() => {})
-        .finally(() => {
-          inFlight = false;
-        });
-    }
-    poll();
-    priorityPollTimer = setInterval(poll, FETCH_INTERVAL_MS);
-  }
-
-  function stopNowMsTicker(): void {
-    if (nowMsTimer) clearInterval(nowMsTimer);
-    nowMsTimer = null;
-  }
-  function startNowMsTicker(): void {
-    store.set("nowMs", Date.now());
-    nowMsTimer = setInterval(() => store.set("nowMs", Date.now()), 1_000);
-  }
+  // ---- per-selection lifecycle (history/dossier fetch; the polls are in src/selection/polls.ts) ----
 
   // How long a selection waits for the dossier's leg start before drawing the
   // fallback window instead. The dossier normally answers well inside this.
@@ -780,9 +676,7 @@ function boot(): void {
 
   function onSelectedIdChanged(): void {
     const seq = ++selectionEffectSeq;
-    stopPriorityPoll();
-    stopStatusPoll();
-    stopNowMsTicker();
+    polls.stop();
 
     // Cleared unconditionally: switching directly from aircraft A to B
     // never passes through "selected = null".
@@ -796,8 +690,7 @@ function boot(): void {
       return;
     }
 
-    startNowMsTicker();
-    startPriorityPoll(selectedId);
+    polls.start(selectedId);
 
     store.set("dossier", null); // clear the previous aircraft's fields while the new lookup is in flight
     // A dossier that fails simply means no leg start: the fallback below draws
@@ -933,6 +826,20 @@ function boot(): void {
   // Inert at construction: the trail draws nothing until its first call.
   const trail = createTrail({ store, routeLayer, currentGateDisplay: () => gate.currentGateDisplay() });
   const uncertaintyLayer = createUncertaintyLayer(map);
+  // ---- selection polls (src/selection/polls.ts) ----
+  // Inert at construction: no timer starts until onSelectedIdChanged calls start().
+  const polls = createSelectionPolls({
+    store,
+    positions,
+    uncertaintyLayer,
+    renderAircraftLayer: () => renderAircraftLayer(),
+    appendTrail: (p) => trail.append(p),
+    trailHasReports: () => trail.hasReports(),
+    onGateStatus: (status) => gate.onGateStatus(status),
+    FETCH_INTERVAL_MS,
+    COVERAGE_LOST_REFETCH_MS,
+    LANDED_REFETCH_MS,
+  });
   const followSelected = createFollowSelected(map, (offScreen) => store.set("planeOffScreen", offScreen));
 
   // ---- wire real actions into the store now that every closure above exists ----

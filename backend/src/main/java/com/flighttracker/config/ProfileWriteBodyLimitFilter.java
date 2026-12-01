@@ -49,6 +49,16 @@ public class ProfileWriteBodyLimitFilter extends OncePerRequestFilter {
     /** The largest body a profile write may carry: well above the 2 KB data cap. */
     static final long MAX_BODY_BYTES = 16 * 1024;
 
+    /** The first-sign-in merge (step 5b-3): many rows in one body, so its own cap. */
+    static final String MERGE_PATH = "/api/profile/merge";
+
+    /**
+     * The largest merge body: a full request (200 favourites of up to 2 KB data
+     * each, plus 50 watched flights) is about 450 KB, so 512 KB still lets the
+     * controller answer an over-count request with its own {@code 400}.
+     */
+    static final long MAX_MERGE_BODY_BYTES = 512 * 1024;
+
     @Override
     protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response, FilterChain chain)
             throws ServletException, IOException {
@@ -56,12 +66,13 @@ public class ProfileWriteBodyLimitFilter extends OncePerRequestFilter {
             chain.doFilter(request, response);
             return;
         }
-        if (request.getContentLengthLong() > MAX_BODY_BYTES) {
+        long cap = MERGE_PATH.equals(request.getRequestURI()) ? MAX_MERGE_BODY_BYTES : MAX_BODY_BYTES;
+        if (request.getContentLengthLong() > cap) {
             reject(response);
             return;
         }
         try {
-            chain.doFilter(new CappedRequest(request), response);
+            chain.doFilter(new CappedRequest(request, cap), response);
         } catch (BodyTooLargeException tooLarge) {
             if (!response.isCommitted()) {
                 reject(response);
@@ -77,27 +88,29 @@ public class ProfileWriteBodyLimitFilter extends OncePerRequestFilter {
         response.getWriter().write("{\"error\":\"" + HttpStatus.PAYLOAD_TOO_LARGE.getReasonPhrase() + "\"}");
     }
 
-    /** Raised by the counting stream once the body passes {@link #MAX_BODY_BYTES}. */
+    /** Raised by the counting stream once the body passes its cap. */
     static class BodyTooLargeException extends IOException {
-        BodyTooLargeException() {
-            super("request body exceeded " + MAX_BODY_BYTES + " bytes");
+        BodyTooLargeException(long cap) {
+            super("request body exceeded " + cap + " bytes");
         }
     }
 
-    /** Wraps a request so its body reads fail at {@link #MAX_BODY_BYTES}. */
+    /** Wraps a request so its body reads fail past {@code cap} bytes. */
     private static final class CappedRequest extends HttpServletRequestWrapper {
 
         private final Charset charset;
+        private final long cap;
 
-        CappedRequest(HttpServletRequest request) {
+        CappedRequest(HttpServletRequest request, long cap) {
             super(request);
+            this.cap = cap;
             String encoding = request.getCharacterEncoding();
             this.charset = encoding == null ? StandardCharsets.UTF_8 : Charset.forName(encoding);
         }
 
         @Override
         public ServletInputStream getInputStream() throws IOException {
-            return new CappedInputStream(super.getInputStream());
+            return new CappedInputStream(super.getInputStream(), cap);
         }
 
         @Override
@@ -106,14 +119,16 @@ public class ProfileWriteBodyLimitFilter extends OncePerRequestFilter {
         }
     }
 
-    /** A {@link ServletInputStream} that throws {@link BodyTooLargeException} past the cap. */
+    /** A {@link ServletInputStream} that throws {@link BodyTooLargeException} past {@code cap}. */
     private static final class CappedInputStream extends ServletInputStream {
 
         private final ServletInputStream delegate;
+        private final long cap;
         private long read;
 
-        CappedInputStream(ServletInputStream delegate) {
+        CappedInputStream(ServletInputStream delegate, long cap) {
             this.delegate = delegate;
+            this.cap = cap;
         }
 
         @Override
@@ -136,8 +151,8 @@ public class ProfileWriteBodyLimitFilter extends OncePerRequestFilter {
 
         private void count(int bytes) throws IOException {
             read += bytes;
-            if (read > MAX_BODY_BYTES) {
-                throw new BodyTooLargeException();
+            if (read > cap) {
+                throw new BodyTooLargeException(cap);
             }
         }
 

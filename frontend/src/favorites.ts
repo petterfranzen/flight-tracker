@@ -26,8 +26,8 @@ export interface FavoriteAircraft {
   callsign: string | null;
 }
 
-const ROUTES_KEY = "flighttracker:favoriteRoutes";
-const AIRCRAFT_KEY = "flighttracker:favoriteAircraft";
+export const ROUTES_KEY = "flighttracker:favoriteRoutes";
+export const AIRCRAFT_KEY = "flighttracker:favoriteAircraft";
 
 /**
  * Order-independent identity for a route favorite — "KLR to ARN" and "ARN
