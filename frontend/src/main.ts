@@ -4,7 +4,7 @@ import type { AppState } from "./state/appState";
 import { h, clear } from "./ui/h";
 import { toggleFavoriteAircraft, toggleFavoriteRoute } from "./favorites";
 import { loadWatched, saveWatched, watchKey, type WatchedFlight } from "./watchlist";
-import type { AirportSelection, Bounds, FlightPosition, LiveMarker, LiveOverview, SelectedPosition } from "./types/flight";
+import type { AirportSelection, Bounds, LiveMarker, LiveOverview, SelectedPosition } from "./types/flight";
 import {
   fetchAircraftDossier,
   fetchAirportInfo,
@@ -33,7 +33,7 @@ import { applyOpeningView } from "./map/openingView";
 import { createTrafficState, setOverviewPlanes } from "./map/traffic";
 import { agedIds, findShadowedIds, isActiveTraffic, OVERLAP_MIN_ZOOM } from "./map/staleness";
 import { hiddenLandedIds } from "./map/landed";
-import { frameAdvances, inBounds, newerOf, padBounds, stamp, type AsOfMarker, type AsOfOverview } from "./map/asOf";
+import { inBounds, newerOf, padBounds, stamp, type AsOfMarker, type AsOfOverview } from "./map/asOf";
 import { createRouteLayer } from "./map/route";
 import { displayedPosition } from "./map/gatePlacement";
 import { createUncertaintyLayer } from "./map/uncertainty";
@@ -60,6 +60,7 @@ import { createFetchCycle } from "./fetchCycle";
 import { createGateTracker } from "./selection/gate";
 import { createTrail } from "./selection/trail";
 import { createSelectionPolls } from "./selection/polls";
+import { createLivePushes } from "./livePushes";
 // Self-hosted cyberpunk face (latin subset).
 import "@fontsource/jetbrains-mono/latin-500.css";
 import "@fontsource/jetbrains-mono/latin-600.css";
@@ -220,13 +221,23 @@ function boot(): void {
   // threshold, so a plane that lands or drops out of the cell thinning stays
   // on screen (see map/overviewHold.ts).
   const overviewHold = newOverviewHold<AsOfMarker>();
-  let arrivalTimer: ReturnType<typeof setTimeout> | null = null;
   function sourceAt(): "overview" | "live" {
     return traffic.zoom < CLUSTER_FETCH_MAX_ZOOM ? "overview" : "live";
   }
 
-  const pendingWs = new Map<string, FlightPosition>();
-  let wsFlushTimer: ReturnType<typeof setTimeout> | null = null;
+  // ---- live push feed (src/livePushes.ts) ----
+  // Inert at construction: no timer starts until the first frame.
+  const livePushes = createLivePushes({
+    store,
+    traffic,
+    renderAircraftLayer: () => renderAircraftLayer(),
+    appendTrail: (p) => trail.append(p),
+    CLUSTER_FETCH_MAX_ZOOM,
+    RENDER_MARGIN,
+    WS_FLUSH_MS,
+    FILL_QUIET_MS,
+    FILL_MAX_MS,
+  });
 
   let selectionEffectSeq = 0;
 
@@ -336,7 +347,7 @@ function boot(): void {
     // superseded. It opens the fill window only for a view change that lands a
     // real set; the opening view, and an empty or sparse snapshot, never hold
     // anything back.
-    clearArrivals();
+    livePushes.clearArrivals();
     traffic.fillUntil = traffic.liveSnapshotSeen && traffic.viewChanged && list.length >= FILL_MIN_SNAPSHOT ? Date.now() + FILL_SETTLE_MS : 0;
     traffic.liveSnapshotSeen = true;
     traffic.viewChanged = false;
@@ -519,7 +530,7 @@ function boot(): void {
     traffic.viewChanged = true;
     // Frames held for the view we just left are stale: drop them and their timer
     // rather than let them release into the new view (see clearArrivals).
-    clearArrivals();
+    livePushes.clearArrivals();
     renderAircraftLayer(); // icon sizes and what overlaps change with the zoom: redraw now, independent of the fetch below
     // A view we've seen recently is drawn right away, before the debounce.
     applyCachedView(Date.now());
@@ -529,108 +540,6 @@ function boot(): void {
     viewportAbort?.abort();
     viewportAbort = null;
     fetchCycle.scheduleViewportFetch(immediate);
-  }
-
-  // ---- live push feed ----
-  // Updates are kept for everything renderAircraftLayer draws: the view plus
-  // its RENDER_MARGIN. Filtering to the bare view left aircraft in the
-  // margin frozen at their last snapshot, so a pan brought them on screen
-  // at old positions.
-  function inDrawnArea(p: LiveMarker): boolean {
-    if (traffic.zoom < CLUSTER_FETCH_MAX_ZOOM || !traffic.bounds) return false;
-    return inBounds(padBounds(traffic.bounds, RENDER_MARGIN), p.latitude, p.longitude);
-  }
-
-  function onLivePush(p: FlightPosition): void {
-    // The server filters by the last viewport *anyone* reported (one shared
-    // viewport, see ViewportService) — keep only what this map is showing
-    // as individual markers, plus the selected aircraft.
-    const isSelected = p.icao24 === store.get("selectedId");
-    if (!isSelected && !inDrawnArea(p) && !traffic.overviewIndex.has(p.icao24)) return;
-    // Latest arrival wins: a LiveFrame is pushed the moment its report is
-    // persisted, so the newest one is the truth, and two frames of the same
-    // dead-reckoned report share observedAt (#53 / #97).
-    pendingWs.set(p.icao24, p);
-    if (!wsFlushTimer) wsFlushTimer = setTimeout(flushLivePushes, WS_FLUSH_MS);
-  }
-
-  // Frames of aircraft the drawn set does not have yet, held while a changed
-  // view fills in (FILL_SETTLE_MS) and released together.
-  let firstArrivalAt = 0;
-  function holdArrival(p: FlightPosition, at: number): void {
-    if (traffic.arrivals.size === 0) firstArrivalAt = at;
-    traffic.arrivals.set(p.icao24, { p, asOf: at });
-    if (arrivalTimer) clearTimeout(arrivalTimer);
-    arrivalTimer = setTimeout(releaseArrivals, Math.max(0, Math.min(at + FILL_QUIET_MS, firstArrivalAt + FILL_MAX_MS) - at));
-  }
-  // Held frames and their release timer belong to one view of one feed: the next
-  // snapshot, a view change, or a feed teardown (reconnect) drops them, so a timer
-  // never outlives the view or the connection that armed it.
-  function clearArrivals(): void {
-    traffic.arrivals.clear();
-    if (arrivalTimer) clearTimeout(arrivalTimer);
-    arrivalTimer = null;
-    firstArrivalAt = 0;
-  }
-  function releaseArrivals(): void {
-    arrivalTimer = null;
-    if (traffic.arrivals.size === 0) return;
-    let added = false;
-    for (const { p, asOf } of traffic.arrivals.values()) {
-      if (traffic.positions.has(p.icao24) || !inDrawnArea(p)) continue; // a snapshot has them, or the view moved on
-      traffic.positions.set(p.icao24, { ...p, asOf });
-      added = true;
-    }
-    traffic.arrivals.clear();
-    if (added) renderAircraftLayer();
-  }
-
-  function flushLivePushes(): void {
-    wsFlushTimer = null;
-    if (pendingWs.size === 0) return;
-    const arrival = Date.now();
-    const selectedId = store.get("selectedId");
-    let selectedUpdate: FlightPosition | null = null;
-    let changed = false;
-    // The overview's aircraft (zoomed out) move with the feed too, on a copy:
-    // the array is shared with the view cache.
-    let overviewNext: AsOfMarker[] | null = null;
-    for (const p of pendingWs.values()) {
-      const overviewAt = traffic.overviewIndex.get(p.icao24);
-      const drawnOverview = overviewAt !== undefined ? traffic.overviewPlanes[overviewAt] : undefined;
-      if (drawnOverview !== undefined && traffic.zoom < CLUSTER_FETCH_MAX_ZOOM && frameAdvances(drawnOverview, p) && arrival > drawnOverview.asOf) {
-        overviewNext ??= traffic.overviewPlanes.slice();
-        overviewNext[overviewAt as number] = { ...p, asOf: arrival };
-        changed = true;
-      }
-      const existing = traffic.positions.get(p.icao24);
-      // Superseded by a /live reconcile already, or by a snapshot that already
-      // carries a position from this same report: the frame is the raw report,
-      // the snapshot its dead-reckoned display (see frameAdvances).
-      if (existing && (existing.asOf >= arrival || !frameAdvances(existing, p))) continue;
-      if (p.icao24 !== selectedId && !inDrawnArea(p)) continue;
-      if (!existing && p.icao24 !== selectedId && (arrival < traffic.fillUntil || traffic.arrivals.size > 0)) {
-        // New to the drawn set while the view is still filling in: held, so the
-        // fill is one update.
-        holdArrival(p, arrival);
-        continue;
-      }
-      traffic.positions.set(p.icao24, { ...p, asOf: arrival });
-      changed = true;
-      if (p.icao24 === selectedId) selectedUpdate = p;
-    }
-    pendingWs.clear();
-    if (overviewNext) traffic.overviewPlanes = overviewNext; // same ids and order, so overviewIndex still holds
-    if (changed) renderAircraftLayer();
-    if (selectedUpdate) {
-      // A LiveFrame carries marker fields only: keep the altitude, speed and
-      // vertical rate the selected plane's own poll filled in.
-      const prev = store.get("selectedPos");
-      const update = Object.fromEntries(Object.entries(selectedUpdate).filter(([, v]) => v !== undefined));
-      store.set("selectedPos", prev && prev.icao24 === selectedUpdate.icao24 ? { ...prev, ...update } : selectedUpdate);
-      store.set("selectedPosFresh", true);
-      trail.append(selectedUpdate);
-    }
   }
 
   // ---- per-selection lifecycle (history/dossier fetch; the polls are in src/selection/polls.ts) ----
@@ -911,7 +820,7 @@ function boot(): void {
 
   // A reconnect is this feed's teardown: held frames are dropped so the next
   // snapshot is the source of truth again (see clearArrivals).
-  subscribeLiveFeed(onLivePush, { onReconnect: clearArrivals });
+  subscribeLiveFeed(livePushes.onLivePush, { onReconnect: livePushes.clearArrivals });
 
   fetchCycle.restart(); // generation 0
   watchFollow.startWatchPoll(); // watched flights, independently of the Watch panel
