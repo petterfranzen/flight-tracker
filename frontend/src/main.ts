@@ -8,9 +8,7 @@ import type { AirportSelection, Bounds, FlightPosition, LiveMarker, LiveOverview
 import {
   fetchAircraftDossier,
   fetchAirportInfo,
-  fetchLiveClusters,
   fetchLiveOverview,
-  fetchGeo,
   fetchLiveCount,
   fetchLivePositions,
   fetchPollingStatus,
@@ -25,14 +23,13 @@ import { loadNotifyState, saveNotifyState, pruneNotifyState, emptyState, forgetF
 import { chooseChannel, observeFlight } from "./notify/detect";
 import { commitNotifyPoll, type NotifyOutcome } from "./notify/poll";
 import { applyStandaloneViewport } from "./ui/standaloneViewport";
-import { boundsFromMap, createFollowSelected, createMap, DEFAULT_VIEW, GPUInitializationError } from "./map/map";
+import { boundsFromMap, createFollowSelected, createMap, GPUInitializationError } from "./map/map";
 import { createPlaneLayer, planeBoxSize } from "./map/planes";
 import { declutterCellDeg, newDeclutterMemory, pickNonOverlapping, spacingKey, spacingLevel, type Candidate } from "./map/declutter";
 import { perf, resetPerf } from "./map/perf";
 import { isSmallScreen } from "./map/screen";
-import { pickInitialView } from "./map/initialView";
-import { clampInitialZoom, loadSavedView, mountSavedView } from "./map/savedView";
-import { getMockPlaneCount } from "./api/mockFleet";
+import { mountSavedView } from "./map/savedView";
+import { applyOpeningView } from "./map/openingView";
 import { agedIds, findShadowedIds, isActiveTraffic, OVERLAP_MIN_ZOOM } from "./map/staleness";
 import { hiddenLandedIds } from "./map/landed";
 import { frameAdvances, inBounds, newerOf, padBounds, stamp, type AsOfMarker, type AsOfOverview } from "./map/asOf";
@@ -110,11 +107,6 @@ const VIEWPORT_DEBOUNCE_MS = 250;
 // poll cycle. They're coalesced (latest per icao24) and applied in one
 // render at most this often, instead of one full re-render per frame.
 const WS_FLUSH_MS = 250;
-
-// Opening view (see applyInitialView): how long boot waits for the world
-// summary, and the grid it asks for (coarse: a few hundred cells at most).
-const INITIAL_VIEW_TIMEOUT_MS = 1_500;
-const INITIAL_SUMMARY_GRID_DEG = 5;
 
 // View cache (map/viewCache.ts): a cached view this fresh is shown without
 // asking the server again; older but still usable ones are shown at once
@@ -955,50 +947,6 @@ function boot(): void {
     window.addEventListener("pagehide", startHourlyPrune(), { once: true });
   }
 
-  // Opening view, before the first viewport report: where the user last
-  // settled (a saved view, see map/savedView.ts), else the visitor's
-  // approximate location, else the default centre. Only with no saved view
-  // does it also move to where the traffic is, at a zoom that draws individual
-  // aircraft (map/initialView.ts). The boot screen is still up meanwhile (it
-  // waits on the first load).
-  function applyInitialView(): Promise<void> {
-    if (getMockPlaneCount() != null) return Promise.resolve(); // the ?mockPlanes dev tool frames its own view
-    const saved = loadSavedView();
-    if (!saved) return pickViewFromTraffic();
-    // The user chose this place: open exactly there, lifting only a zoom that
-    // would draw nothing but aggregated bubbles.
-    map.setView([saved.lat, saved.lon], clampInitialZoom(saved.zoom));
-    return Promise.resolve();
-  }
-
-  // No saved view: move the map to where the traffic is, at a zoom that draws
-  // individual aircraft. One coarse world summary, at most
-  // INITIAL_VIEW_TIMEOUT_MS; anything going wrong keeps the default view.
-  function pickViewFromTraffic(): Promise<void> {
-    const startCenter = map.getCenter();
-    const startZoom = map.getZoom();
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), INITIAL_VIEW_TIMEOUT_MS);
-    // The visitor's approximate location (when the server has one) replaces
-    // the fixed default centre; fetched alongside the summary, under the same
-    // timeout, so it never holds the boot screen longer than the summary does.
-    const summaryRequest = fetchLiveClusters({ latMin: -90, latMax: 90, lonMin: -180, lonMax: 180 }, INITIAL_SUMMARY_GRID_DEG, controller.signal).catch(() => null);
-    return Promise.all([summaryRequest, fetchGeo(controller.signal)])
-      .then(([summary, geo]) => {
-        // Someone (the user, a test) already moved the map: leave it alone.
-        // (Not strict equality: re-measuring the container can nudge the centre by a fraction of a pixel.)
-        const c = map.getCenter();
-        if (map.getZoom() !== startZoom || Math.abs(c.lat - startCenter.lat) > 0.01 || Math.abs(c.lon - startCenter.lon) > 0.01) return;
-        const center = geo ?? DEFAULT_VIEW;
-        const view = summary ? pickInitialView(summary, center, { width: mapRoot.clientWidth, height: mapRoot.clientHeight }) : null;
-        if (view) map.setView([view.lat, view.lon], view.zoom);
-        // No traffic data to choose a zoom from: still open where the visitor is.
-        else if (geo) map.setView([geo.lat, geo.lon], DEFAULT_VIEW.zoom);
-      })
-      .catch(() => {})
-      .finally(() => clearTimeout(timer));
-  }
-
   // Remember the view the user settles on, so the next visit opens there
   // (map/savedView.ts). Only a user move counts, so a flyTo or the dev tool's
   // framing never overwrites it.
@@ -1006,8 +954,9 @@ function boot(): void {
 
   // Initial viewport report — equivalent to the original ViewportReporter's
   // own mount-time call, fired only now that every layer it can cascade
-  // into (markers, clusters, route) exists.
-  applyInitialView().then(() => {
+  // into (markers, clusters, route) exists. The opening view
+  // (map/openingView.ts) goes first.
+  applyOpeningView(map, mapRoot).then(() => {
     handleViewportChange(boundsFromMap(map), map.getZoom(), true);
     // Tests drive the map only after this (tests/helpers.ts waitForMapReady):
     // until here the opening view can still move it, and its first request
