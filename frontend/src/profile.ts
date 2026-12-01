@@ -64,8 +64,8 @@ interface QueuedWrite {
   method: "PUT" | "DELETE";
   url: string;
   body?: unknown;
-  /** Tells a newer op on the same item from the one being sent. */
-  seq: number;
+  /** Unique per op, across tabs: tells a newer op on the same item from the one being sent. */
+  id: string;
 }
 
 let signedIn = false;
@@ -73,7 +73,6 @@ let flushing = false;
 /** A flush was asked for while one was running: run again when it ends. */
 let flushAgain = false;
 let listening = false;
-let lastSeq = 0;
 
 export function isSignedIn(): boolean {
   return signedIn;
@@ -103,7 +102,9 @@ export async function initProfile(): Promise<boolean> {
       writeMarker(true);
     }
   }
-  if (lists) adopt(lists);
+  // Writes still queued (offline, or a 5xx, before this load) are newer than
+  // the server's lists: apply them on top so the cache keeps them until replayed.
+  if (lists) adopt(withQueued(lists));
   signedIn = true;
   setSaveListener(writeThrough);
   if (!listening) {
@@ -147,14 +148,33 @@ function saveQueue(queue: QueuedWrite[]): void {
 /** Queues one write, replacing any queued op on the same item, then sends what is queued. */
 function enqueue(item: string, method: "PUT" | "DELETE", url: string, body?: unknown): void {
   const queue = loadQueue().filter((w) => w.item !== item);
-  // Never reuse the seq of an op still in flight, even when the queue was emptied meanwhile.
-  lastSeq = queue.reduce((max, w) => Math.max(max, w.seq), lastSeq) + 1;
-  queue.push({ item, method, url, body, seq: lastSeq });
+  // Read fresh from localStorage above, so another tab's newer ops are kept.
+  queue.push({ item, method, url, body, id: `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}` });
   saveQueue(queue);
   void flush();
 }
 
-/** Sends the queued writes one at a time, oldest first, until the queue is empty or the network fails. */
+/** The server's lists with the queued writes applied, in order. */
+function withQueued(snapshot: ProfileSnapshot): ProfileSnapshot {
+  let favorites = snapshot.favorites ?? [];
+  let watched = snapshot.watched ?? [];
+  for (const op of loadQueue()) {
+    if (op.item.startsWith("favorite|")) {
+      favorites = favorites.filter((f) => `favorite|${f.kind}|${f.itemKey}` !== op.item);
+      if (op.method === "PUT") favorites = [...favorites, op.body as ProfileFavorite];
+    } else {
+      watched = watched.filter((w) => `watched|${watchKey({ ...w, date: w.flightDate })}` !== op.item);
+      if (op.method === "PUT") watched = [...watched, op.body as ProfileWatched];
+    }
+  }
+  return { ...snapshot, favorites, watched };
+}
+
+/**
+ * Sends the queued writes one at a time, oldest first, until the queue is
+ * empty or the network fails. A 5xx or network error stops the replay at that
+ * op; later writes stay queued behind it and go on the next `online` or load.
+ */
 async function flush(): Promise<void> {
   if (flushing) {
     flushAgain = true;
@@ -172,7 +192,7 @@ async function flush(): Promise<void> {
       if (res.status === 401) return;
       if (!res.ok) console.warn(`profile: ${op.method} ${op.url} answered ${res.status}; dropped`);
       // Remove the op just sent, unless a newer op on the same item replaced it meanwhile.
-      saveQueue(loadQueue().filter((w) => w.seq !== op.seq));
+      saveQueue(loadQueue().filter((w) => w.id !== op.id));
     }
   } finally {
     flushing = false;

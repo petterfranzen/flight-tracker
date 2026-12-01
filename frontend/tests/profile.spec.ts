@@ -303,8 +303,8 @@ test("a 4xx other than 401 drops that op and sends the next", async ({ page }) =
   });
   const { writes } = await signedIn(page, (m) => (m === "PUT" ? 422 : 204), {
     [QUEUE_KEY]: [
-      { item: "favorite|aircraft|4aad15", method: "PUT", url: "/api/profile/favorite", body: { kind: "aircraft", itemKey: "4aad15", data: LOCAL_AIRCRAFT }, seq: 1 },
-      { item: "favorite|route|ESNQ|ESSA", method: "DELETE", url: "/api/profile/favorite?kind=route&itemKey=ESNQ%7CESSA", seq: 2 },
+      { item: "favorite|aircraft|4aad15", method: "PUT", url: "/api/profile/favorite", body: { kind: "aircraft", itemKey: "4aad15", data: LOCAL_AIRCRAFT }, id: "a" },
+      { item: "favorite|route|ESNQ|ESSA", method: "DELETE", url: "/api/profile/favorite?kind=route&itemKey=ESNQ%7CESSA", id: "b" },
     ],
   });
   // Replayed by initProfile: the PUT is refused and dropped, the DELETE still goes.
@@ -333,7 +333,7 @@ test("GET /api/profile 401 clears a queue left from an earlier session", async (
   await page.route("**/api/profile", (route) => route.fulfill({ status: 401 }));
   await openModules(page, {
     [MERGED_KEY]: "1",
-    [QUEUE_KEY]: [{ item: "favorite|aircraft|4aad15", method: "DELETE", url: "/api/profile/favorite?kind=aircraft&itemKey=4aad15", seq: 1 }],
+    [QUEUE_KEY]: [{ item: "favorite|aircraft|4aad15", method: "DELETE", url: "/api/profile/favorite?kind=aircraft&itemKey=4aad15", id: "a" }],
   });
   expect(await initProfile(page)).toBe(false);
   expect(await stored(page, QUEUE_KEY)).toBeNull();
@@ -374,3 +374,66 @@ for (const status of [400, 409, 413]) {
     expect(await stored(page, MERGED_KEY)).toBe(1);
   });
 }
+
+test("a reload with writes still queued keeps them over the server's lists until replayed", async ({ page }) => {
+  let status = 503;
+  const writes: string[] = [];
+  await page.route("**/api/profile", (route) =>
+    route.fulfill({ json: { provider: "google", favorites: [{ kind: "aircraft", itemKey: SERVER_AIRCRAFT.icao24, data: SERVER_AIRCRAFT }], watched: [] } }),
+  );
+  await page.route(/\/api\/profile\/(favorite|watched)/, (route) => {
+    const r = route.request();
+    writes.push(`${r.method()} ${new URL(r.url()).pathname}`);
+    return route.fulfill({ status });
+  });
+  await openModules(page, { [MERGED_KEY]: "1" });
+  expect(await initProfile(page)).toBe(true);
+  expect(await stored(page, AIRCRAFT_KEY)).toEqual([SERVER_AIRCRAFT]);
+
+  // Delete the server's aircraft, add a local one and a watched flight: all answered 503, so all queued.
+  await toggleAircraft(page, SERVER_AIRCRAFT);
+  await toggleAircraft(page, LOCAL_AIRCRAFT);
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  await page.evaluate((w) => (window as any).__t.watchlist.saveWatched([w]), LOCAL_WATCHED);
+  await expect.poll(async () => ((await stored(page, QUEUE_KEY)) as unknown[] | null)?.length).toBe(3);
+
+  // Reload: the server still has the old lists and still answers 503.
+  await openModules(page);
+  expect(await initProfile(page)).toBe(true);
+  expect(await stored(page, AIRCRAFT_KEY)).toEqual([LOCAL_AIRCRAFT]);
+  expect(await stored(page, WATCHED_KEY)).toEqual([LOCAL_WATCHED]);
+
+  // The server recovers: the next load replays the queue in order and empties it.
+  status = 200;
+  const before = writes.length;
+  await openModules(page);
+  expect(await initProfile(page)).toBe(true);
+  await expect.poll(() => stored(page, QUEUE_KEY)).toBeNull();
+  expect(writes.slice(before)).toEqual(["DELETE /api/profile/favorite", "PUT /api/profile/favorite", "PUT /api/profile/watched"]);
+});
+
+test("a write made in another tab while one is in flight is not dropped", async ({ page }) => {
+  let release: () => void = () => {};
+  const held = new Promise<void>((resolve) => (release = resolve));
+  const { writes } = await signedIn(page, () => 200);
+  await page.unroute(/\/api\/profile\/(favorite|watched)/);
+  await page.route(/\/api\/profile\/(favorite|watched)/, async (route) => {
+    writes.push(`${route.request().method()} ${new URL(route.request().url()).pathname}`);
+    if (writes.length === 1) await held; // hold the first write in flight
+    return route.fulfill({ status: 200 });
+  });
+
+  await toggleAircraft(page, LOCAL_AIRCRAFT);
+  await expect.poll(() => writes).toEqual([FAVORITE_PUT]);
+  // Another tab coalesces a newer op on the same item into the shared queue.
+  await page.evaluate(() => {
+    const q = JSON.parse(localStorage.getItem("flighttracker:profileQueue")!);
+    q[0] = { ...q[0], method: "DELETE", url: "/api/profile/favorite?kind=aircraft&itemKey=4aad15", body: undefined, id: "other-tab" };
+    localStorage.setItem("flighttracker:profileQueue", JSON.stringify(q));
+  });
+  release();
+  // The in-flight PUT's answer removes only itself; the other tab's DELETE stays and is sent.
+  await toggleRoute(page);
+  await expect.poll(() => writes).toEqual([FAVORITE_PUT, "DELETE /api/profile/favorite", FAVORITE_PUT]);
+  await expect.poll(() => stored(page, QUEUE_KEY)).toBeNull();
+});
