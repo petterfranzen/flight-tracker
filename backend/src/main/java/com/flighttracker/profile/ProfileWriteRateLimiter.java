@@ -13,8 +13,8 @@ import java.util.concurrent.ConcurrentHashMap;
 /**
  * At most {@link #MAX_WRITES_PER_MINUTE} profile writes per rolling minute per
  * profile (social login step 5c-3): the favourite and watched-flight
- * {@code PUT}/{@code DELETE}s, the merge and the account delete. Over that, the
- * controller answers {@code 429}.
+ * {@code PUT}/{@code DELETE}s and the merge. Over that, the controller answers
+ * {@code 429}. The account delete is exempt: a user must always be able to leave.
  *
  * <p>Same shape as {@code RestartRateLimiter}: in memory (one app instance; a
  * restart resets it), one deque of recent timestamps per key, every
