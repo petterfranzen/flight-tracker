@@ -63,8 +63,8 @@ class FlightPositionWindowQueriesIntegrationTest {
     }
 
     private void report(String icao, int minute, Double altitudeM, boolean onGround) {
-        repository.insertIgnoringDuplicate(icao, "SAS1234", at(minute), 59.6, 17.9, altitudeM,
-                230.0, 90.0, 0.0, onGround, "opensky");
+        repository.insertIgnoringDuplicate(new FlightPosition(icao, "SAS1234", at(minute), 59.6, 17.9,
+                altitudeM, 230.0, 90.0, 0.0, onGround, "opensky"));
     }
 
     private void report(int minute, Double altitudeM) {
@@ -118,8 +118,8 @@ class FlightPositionWindowQueriesIntegrationTest {
 
     @Test
     void trackWindow_mapsEveryColumnIncludingNulls() {
-        repository.insertIgnoringDuplicate(ICAO, "SAS1234", at(10), 59.6, 17.9, null,
-                null, null, null, true, "opensky");
+        repository.insertIgnoringDuplicate(new FlightPosition(ICAO, "SAS1234", at(10), 59.6, 17.9,
+                null, null, null, null, true, "opensky"));
 
         FlightPosition row = repository.findByIcao24AndObservedAtBetween(ICAO, at(10), at(10)).get(0);
 
