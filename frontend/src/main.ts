@@ -48,6 +48,7 @@ import * as watchPanel from "./ui/watchPanel";
 import * as watchToast from "./ui/watchToast";
 import * as legend from "./ui/legend";
 import * as locate from "./ui/locate";
+import * as pointPick from "./ui/pointPick";
 import * as installPrompt from "./ui/installPrompt";
 import * as dossierPanel from "./ui/dossierPanel";
 import * as bootScreen from "./ui/bootScreen";
@@ -833,6 +834,8 @@ function boot(): void {
   import("./ui/watchedAirports").then((mod) => mod.mount(map, store));
 
   flightSearch.mount(leftOverlayStack, store);
+  // "Point at a plane" (section9-hq#462): its button goes in the search panel (so after it); ranks these planes by compass bearing.
+  pointPick.mount(leftOverlayStack, store, () => [...positions.values(), ...overviewPlanes]);
   favoritesPanel.mount(leftOverlayStack, store);
   watchPanel.mount(leftOverlayStack, store);
   legend.mount(leftOverlayStack); // no store slots — its open/closed state is purely local (see ui/legend.ts)
