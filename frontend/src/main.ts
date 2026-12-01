@@ -744,7 +744,7 @@ function boot(): void {
 
   flightSearch.mount(leftOverlayStack, store);
   // "Point at a plane" (section9-hq#462): its button goes in the search panel (so after it); ranks these planes by compass bearing.
-  pointPick.mount(leftOverlayStack, store, () => [...positions.values(), ...overviewPlanes]);
+  pointPick.mount(leftOverlayStack, store, () => [...traffic.positions.values(), ...traffic.overviewPlanes]);
   favoritesPanel.mount(leftOverlayStack, store);
   watchPanel.mount(leftOverlayStack, store);
   legend.mount(leftOverlayStack); // no store slots — its open/closed state is purely local (see ui/legend.ts)
