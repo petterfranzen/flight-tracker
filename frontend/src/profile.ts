@@ -4,10 +4,9 @@
  *
  * - Signed out (no session, the profile flag off, the endpoints absent): the
  *   app works exactly as before, from localStorage and its cookie copy
- *   (persist.ts). The one request on load is initProfile()'s GET /api/profile;
- *   the server has no other signal that login is on. 401 means on and signed
- *   out (isProfileAvailable()); the flag-off 503, a 404 or a network error
- *   means off, and the UI renders nothing.
+ *   (persist.ts). The one request on load is fetchProviders()'s
+ *   GET /api/auth/providers, a 200 {"enabled":false} with the flag off; the UI
+ *   (ui/profileMenu.ts) calls initProfile() only when it lists a provider.
  * - Signed in: GET /api/profile answers 200. On the first sign-in in this
  *   browser the local lists are union-merged with the profile through
  *   POST /api/profile/merge, and the merged lists replace the local ones.
@@ -69,8 +68,6 @@ interface QueuedWrite {
 }
 
 let signedIn = false;
-/** GET /api/profile answered 200 or 401: the server has sign-in turned on. */
-let available = false;
 let provider: string | null = null;
 let flushing = false;
 /** A flush was asked for while one was running: run again when it ends. */
@@ -82,9 +79,20 @@ export function isSignedIn(): boolean {
   return signedIn;
 }
 
-/** Whether the last initProfile() found sign-in turned on (200 or 401), so the UI may show it. */
-export function isProfileAvailable(): boolean {
-  return available;
+/**
+ * GET /api/auth/providers: the sign-in providers the server has configured
+ * ("google", "github"), or none when sign-in is off or the answer is unusable.
+ */
+export async function fetchProviders(): Promise<string[]> {
+  try {
+    const res = await fetch("/api/auth/providers", { credentials: "same-origin" });
+    if (!res.ok) return [];
+    const body = (await res.json()) as { enabled?: unknown; providers?: unknown };
+    if (body?.enabled !== true || !Array.isArray(body.providers)) return [];
+    return body.providers.filter((p): p is string => typeof p === "string");
+  } catch {
+    return [];
+  }
 }
 
 /** The provider of the signed-in profile ("google", "github"), or null. */
@@ -117,7 +125,6 @@ async function endSession(method: string, url: string): Promise<boolean> {
 export async function initProfile(): Promise<boolean> {
   setSignedOut();
   const res = await send("GET", "/api/profile");
-  available = !!res && (res.ok || res.status === 401);
   const profile = await snapshotOf(res);
   if (!profile) return false;
   provider = profile.provider ?? null;

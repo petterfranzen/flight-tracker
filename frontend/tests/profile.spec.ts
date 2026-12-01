@@ -63,15 +63,15 @@ function stored(page: Page, key: string): Promise<unknown> {
   }, key);
 }
 
-test("flag off: the app makes one GET /api/profile and nothing else", async ({ page }) => {
+test("flag off: the app asks GET /api/auth/providers and nothing else", async ({ page }) => {
   const seen = profileRequests(page);
-  await mockFlightApi(page); // answers /api/profile 503, as production does with the flag off
+  await mockFlightApi(page); // answers {"enabled":false}, as production does with the flag off
   await page.goto("/");
   await waitForMapReady(page);
   await expect.poll(() => seen.length).toBe(1);
   // Asserting that something did not happen: a short fixed wait is the right tool.
   await page.waitForTimeout(500);
-  expect(seen.map((r) => `${r.method()} ${new URL(r.url()).pathname}`)).toEqual(["GET /api/profile"]);
+  expect(seen.map((r) => `${r.method()} ${new URL(r.url()).pathname}`)).toEqual(["GET /api/auth/providers"]);
 });
 
 for (const status of [401, 404, 503]) {

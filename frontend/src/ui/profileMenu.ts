@@ -1,25 +1,24 @@
 import { h, clear } from "./h";
 import { activateModal, closeOnEscape, isPhone, type ModalHandle } from "./a11y";
-import { deleteAccount, initProfile, isProfileAvailable, signedInProvider, signOutRemote } from "../profile";
+import { deleteAccount, fetchProviders, initProfile, signedInProvider, signOutRemote } from "../profile";
 import "../components/ProfileMenu.css";
 
 /**
  * Optional sign-in, the UI (section9-hq #261 step 7, design #84 §6).
  *
- * mount() runs initProfile() (its single GET /api/profile) and renders
- * nothing unless that found sign-in turned on (200 or 401). With the profile
- * flag off (503) the app looks and behaves exactly as before.
+ * mount() asks GET /api/auth/providers first. With the profile flag off it
+ * answers {"enabled":false}: nothing renders and nothing else is sent, so the
+ * app looks and behaves exactly as before. With providers listed it runs
+ * initProfile() (GET /api/profile) and renders the control.
  *
  * - ≥ 768 px: a "Sign in" button in the header card; it opens the menu as a
  *   card right under the header.
  * - Compact layout: a 48 px circle at the end of the control stack; the same
  *   menu opens as a bottom sheet (modal: focus trapped, Escape closes).
  *
- * Signed out the menu offers Google and GitHub: plain links to Spring
+ * Signed out the menu offers the configured providers: plain links to Spring
  * Security's /oauth2/authorization/{id}, a server-side redirect with no
- * provider script on the page. A provider whose secret is not on the server
- * is not registered and that link answers 404; the server has no endpoint
- * that lists the registered providers.
+ * provider script on the page.
  */
 
 const PROVIDERS = [
@@ -50,8 +49,9 @@ function personIcon(): SVGElement {
  * so the app can reload them into its store.
  */
 export async function mount(stack: HTMLElement, header: HTMLElement, onSignedIn: () => void): Promise<void> {
+  const configured = await fetchProviders();
+  if (configured.length === 0) return;
   if (await initProfile()) onSignedIn();
-  if (!isProfileAvailable()) return;
 
   let open = false;
   let confirming = false;
@@ -194,7 +194,7 @@ export async function mount(stack: HTMLElement, header: HTMLElement, onSignedIn:
   function signedOutItems(): HTMLElement[] {
     return [
       h("p", { className: "profile-menu-sub" }, "Keep your favourites and watched flights across devices. Optional: the map works without it."),
-      ...PROVIDERS.map((p) => h("a", { className: "profile-menu-item", href: `/oauth2/authorization/${p.id}` }, `Continue with ${p.name}`)),
+      ...PROVIDERS.filter((p) => configured.includes(p.id)).map((p) => h("a", { className: "profile-menu-item", href: `/oauth2/authorization/${p.id}` }, `Continue with ${p.name}`)),
     ];
   }
 

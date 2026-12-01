@@ -23,9 +23,13 @@ function described(seen: Request[]): string[] {
   return seen.map((r) => `${r.method()} ${new URL(r.url()).pathname}`);
 }
 
-/** GET /api/profile answers `status`; signed in (200) has merged before, so no merge runs. */
-async function open(page: Page, status: 200 | 401 | 503, baseURL: string | undefined): Promise<void> {
+/**
+ * `status` "off" is the flag off ({"enabled":false}); otherwise GET /api/profile
+ * answers it with `providers` configured. Signed in (200) has merged before, so no merge runs.
+ */
+async function open(page: Page, status: 200 | 401 | "off", baseURL: string | undefined, providers = ["google", "github"]): Promise<void> {
   await mockFlightApi(page);
+  if (status !== "off") await page.route("**/api/auth/providers", (route) => route.fulfill({ json: { enabled: true, providers } }));
   await page.route("**/api/profile", (route) => {
     const method = route.request().method();
     if (method === "DELETE") return route.fulfill({ status: 204 });
@@ -33,9 +37,6 @@ async function open(page: Page, status: 200 | 401 | 503, baseURL: string | undef
     return route.fulfill({ json: { provider: "google", favorites: [], watched: [] } });
   });
   await page.route("**/api/auth/logout", (route) => route.fulfill({ status: 204 }));
-  await page.route("**/api/profile/export", (route) =>
-    route.fulfill({ json: { provider: "google", favorites: [], watched: [] }, headers: { "Content-Disposition": 'attachment; filename="profile.json"' } }),
-  );
   if (status === 200) {
     await page.addInitScript((key) => localStorage.setItem(key, "1"), MERGED_KEY);
     await page.context().addCookies([{ name: "XSRF-TOKEN", value: TOKEN, url: baseURL ?? "http://localhost:5174" }]);
@@ -48,11 +49,11 @@ for (const viewport of [DESKTOP, PHONE]) {
   test(`flag off at ${viewport.width}px: no sign-in UI and no further requests`, async ({ page, baseURL }) => {
     await page.setViewportSize(viewport);
     const seen = profileRequests(page);
-    await open(page, 503, baseURL);
+    await open(page, "off", baseURL);
     await expect.poll(() => seen.length).toBe(1);
     // Asserting that something did not happen: a short fixed wait is the right tool.
     await page.waitForTimeout(500);
-    expect(described(seen)).toEqual(["GET /api/profile"]);
+    expect(described(seen)).toEqual(["GET /api/auth/providers"]);
     await expect(page.locator(".profile-header-button, .profile-fab, #profile-menu")).toHaveCount(0);
     await expect(page.getByRole("button", { name: "Sign in" })).toHaveCount(0);
   });
@@ -78,6 +79,15 @@ test("signed out at 1280px: a header Sign in button opens the providers; Escape 
   await expect(menu).toBeHidden();
   await expect(button).toBeFocused();
   await expect(button).toHaveAttribute("aria-expanded", "false");
+});
+
+test("only the configured providers are offered", async ({ page, baseURL }) => {
+  await page.setViewportSize(DESKTOP);
+  await open(page, 401, baseURL, ["github"]);
+  await page.locator(".app-header").getByRole("button", { name: "Sign in" }).click();
+  const menu = page.getByRole("dialog", { name: "Sign in" });
+  await expect(menu.getByRole("link", { name: "Continue with GitHub" })).toHaveAttribute("href", "/oauth2/authorization/github");
+  await expect(menu.getByRole("link", { name: "Continue with Google" })).toHaveCount(0);
 });
 
 test("signed out at 390px: a circle button opens a bottom sheet; tapping out closes it", async ({ page, baseURL }) => {
@@ -113,7 +123,7 @@ test("signed out at 390px: a circle button opens a bottom sheet; tapping out clo
   await expect(fab).toBeFocused();
 });
 
-test("signed in: export and sign out call their endpoints, sign out with the CSRF header", async ({ page, baseURL }) => {
+test("signed in: export links to the export endpoint; sign out POSTs with the CSRF header", async ({ page, baseURL }) => {
   await page.setViewportSize(DESKTOP);
   const seen = profileRequests(page);
   await open(page, 200, baseURL);
@@ -125,9 +135,10 @@ test("signed in: export and sign out call their endpoints, sign out with the CSR
   await expect(menu).toContainText("Synced to your Google account.");
   await expect(menu).toContainText("We store only a hashed provider id");
 
-  const download = page.waitForEvent("download");
-  await menu.getByRole("link", { name: "Export my data" }).click();
-  expect(new URL((await download).url()).pathname).toBe("/api/profile/export");
+  // A download link; not clicked, because Chromium sends downloads past page.route.
+  const exportLink = menu.getByRole("link", { name: "Export my data" });
+  await expect(exportLink).toHaveAttribute("href", "/api/profile/export");
+  await expect(exportLink).toHaveAttribute("download", /\.json$/);
 
   await menu.getByRole("button", { name: "Sign out" }).click();
   await expect(page.locator(".app-header").getByRole("button", { name: "Sign in" })).toBeVisible();
