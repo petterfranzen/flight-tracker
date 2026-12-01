@@ -359,4 +359,36 @@ class ProfileMergeIntegrationTest {
             assertThat(body).doesNotContain(id).doesNotContain(subject).doesNotContain(hash);
         }
     }
+
+    @Test
+    void mergesWhileAnotherConnectionWritesNeverFail() throws Exception {
+        // Production's pollers commit constantly. A merge transaction that read before
+        // writing failed with SQLITE_BUSY_SNAPSHOT (a 500) when one committed in between.
+        String other = resolver.resolve("google", subject + "-other-writer").id();
+        java.util.concurrent.atomic.AtomicBoolean stop = new java.util.concurrent.atomic.AtomicBoolean();
+        java.util.concurrent.atomic.AtomicInteger writes = new java.util.concurrent.atomic.AtomicInteger();
+        Thread writer = new Thread(() -> {
+            while (!stop.get()) {
+                favorites.upsert(new FavoriteRepository.Key(other, "route", "W-" + (writes.get() % 50)),
+                        "{\"n\":" + writes.incrementAndGet() + "}");
+            }
+        });
+        writer.start();
+        try {
+            for (int round = 0; round < 30; round++) {
+                subject = "profile-merge-concurrent-" + SEQ.incrementAndGet();
+                int r = round;
+                List<String> rows = java.util.stream.IntStream.range(0, 20)
+                        .mapToObj(i -> route("C" + r + "-" + i, "local")).toList();
+                mvc.perform(signedInMerge(merge(rows, watchedList(5))))
+                        .andExpect(status().isOk())
+                        .andExpect(jsonPath("$.favorites.length()").value(20))
+                        .andExpect(jsonPath("$.watched.length()").value(5));
+            }
+        } finally {
+            stop.set(true);
+            writer.join();
+        }
+        assertThat(writes.get()).as("the other connection really wrote meanwhile").isGreaterThan(30);
+    }
 }

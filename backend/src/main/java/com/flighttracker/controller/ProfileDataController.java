@@ -69,10 +69,11 @@ import java.util.Map;
  * chain's job, not this controller's: a write with no token is a {@code 403},
  * an anonymous one a {@code 401}.
  *
- * <p>Every write — the four {@code PUT}/{@code DELETE}s, the merge and the account
- * delete — counts against {@link ProfileWriteRateLimiter} (5c-3) once the profile
- * is resolved: past 120 in a minute it is a {@code 429} with the generic error
- * body, and nothing is written. The export is a read and does not count.
+ * <p>Every write — the four {@code PUT}/{@code DELETE}s and the merge — counts
+ * against {@link ProfileWriteRateLimiter} (5c-3) once the profile is resolved:
+ * past 120 in a minute it is a {@code 429} with the generic error body, and
+ * nothing is written. The account delete is exempt (a user must always be able
+ * to leave), and the export is a read, so neither counts.
  */
 @RestController
 @RequestMapping("/api/profile")
@@ -248,10 +249,7 @@ public class ProfileDataController {
                                               HttpServletRequest request,
                                               HttpServletResponse response) {
         resolver.find(provider(authentication), authentication.getName())
-                .ifPresent(profile -> {
-                    checkWriteRate(profile.id());
-                    profileService.deleteProfile(profile.id());
-                });
+                .ifPresent(profile -> profileService.deleteProfile(profile.id()));
         signOut.signOut(request, response);
         return ResponseEntity.noContent().build();
     }
