@@ -102,11 +102,16 @@ export class SearchBox {
     clear(this.list);
     if (showDropdown) this.fillList();
     else this.list.remove();
-    const statusText = (showDropdown && this.statusText()) || "";
-    if (this.status.textContent !== statusText) this.status.textContent = statusText;
+    this.syncStatus(showDropdown);
     this.input.setAttribute("aria-expanded", String(showDropdown));
     if (this.activeIndex >= 0 && showDropdown) this.input.setAttribute("aria-activedescendant", this.optionId(this.activeIndex));
     else this.input.removeAttribute("aria-activedescendant");
+  }
+
+  /** The hidden live region (#421): only its text changes, so it is announced. Empty while the dropdown is closed. */
+  private syncStatus(showDropdown: boolean): void {
+    const statusText = (showDropdown && this.statusText()) || "";
+    if (this.status.textContent !== statusText) this.status.textContent = statusText;
   }
 
   private optionId(i: number): string {

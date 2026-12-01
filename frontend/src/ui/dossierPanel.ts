@@ -81,8 +81,7 @@ export function mount(root: HTMLElement, store: AppStore): () => void {
     announcer.textContent = "";
     const back = opener;
     opener = null;
-    const current = activeElement();
-    if (!focusWasInPanel && current && current !== document.body) return;
+    if (focusMovedElsewhere(focusWasInPanel)) return;
     const target = back && isShown(back) ? back : document.querySelector<HTMLElement>(".maplibregl-canvas");
     target?.focus({ preventScroll: true });
   }
@@ -133,6 +132,13 @@ function selectionKey(store: AppStore): string | null {
 
 function activeElement(): HTMLElement | null {
   return document.activeElement instanceof HTMLElement ? document.activeElement : null;
+}
+
+/** True when the panel closed without focus in it, and the user has since moved focus off the body. */
+function focusMovedElsewhere(focusWasInPanel: boolean): boolean {
+  if (focusWasInPanel) return false;
+  const current = activeElement();
+  return current !== null && current !== document.body;
 }
 
 function isShown(el: HTMLElement): boolean {
