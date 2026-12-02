@@ -127,6 +127,12 @@ class OidcLoginRoundTripTest {
         assertThat(sessionCookie(started))
                 .as("starting a login must create no session").isEmpty();
         String authorizeUrl = started.headers().firstValue("Location").orElseThrow();
+        String binding = started.headers().allValues("Set-Cookie").stream()
+                .filter(header -> header.startsWith(BoundedAuthorizationRequestRepository.COOKIE_NAME + "="))
+                .findFirst().orElseThrow();
+        assertThat(binding)
+                .as("the start binds the pending request to this browser with a short-lived cookie")
+                .contains("HttpOnly", "SameSite=Lax", "Path=/login/oauth2/code", "Max-Age=600");
 
         // 2. The provider authenticates and redirects back to the app's callback.
         HttpResponse<Void> fromProvider = get(client, authorizeUrl, null);
@@ -136,7 +142,12 @@ class OidcLoginRoundTripTest {
 
         // 3. The app exchanges the code and signs the visitor in: a session is created
         //    only now, for the signed-in user.
-        HttpResponse<Void> loggedIn = get(client, callback, null);
+        //    The callback carries the binding cookie the start set; the app clears it.
+        HttpResponse<Void> loggedIn = get(client, callback, binding);
+        assertThat(loggedIn.headers().allValues("Set-Cookie"))
+                .as("the binding cookie is cleared once the callback consumes it")
+                .anyMatch(header -> header.startsWith(BoundedAuthorizationRequestRepository.COOKIE_NAME + "=;")
+                        && header.contains("Max-Age=0"));
         assertThat(loggedIn.statusCode()).isIn(200, 302);
         Optional<String> cookieAfter = sessionCookie(loggedIn);
         assertThat(cookieAfter).as("a session cookie after a successful login").isPresent();
@@ -158,6 +169,24 @@ class OidcLoginRoundTripTest {
         HttpResponse<String> profile = getBody(client, "http://127.0.0.1:" + PORT + "/api/profile", sessionAfter);
         assertThat(profile.statusCode()).isEqualTo(200);
         assertThat(profile.body()).isEqualTo("{\"provider\":\"fake\",\"favorites\":[],\"watched\":[]}");
+    }
+
+    @Test
+    void aCallbackLandingInAnotherBrowserSignsNobodyIn() throws Exception {
+        // Login CSRF: one browser starts a login and completes it at the provider, then the
+        // callback URL (code and state) is opened in a different browser, without the
+        // cookie the start set. That browser must not be signed in to the first one's account.
+        HttpClient starter = HttpClient.newBuilder().followRedirects(HttpClient.Redirect.NEVER).build();
+        HttpResponse<Void> started = get(starter, "http://127.0.0.1:" + PORT + "/oauth2/authorization/fake", null);
+        assertThat(started.statusCode()).isEqualTo(302);
+        HttpResponse<Void> fromProvider = get(starter, started.headers().firstValue("Location").orElseThrow(), null);
+        String callback = fromProvider.headers().firstValue("Location").orElseThrow();
+
+        HttpClient otherBrowser = HttpClient.newBuilder().followRedirects(HttpClient.Redirect.NEVER).build();
+        HttpResponse<Void> refused = get(otherBrowser, callback, null);
+        assertThat(refused.statusCode()).isEqualTo(302);
+        assertThat(refused.headers().firstValue("Location")).contains("/?error");
+        assertThat(sessionCookie(refused)).as("nobody is signed in").isEmpty();
     }
 
     private static HttpResponse<String> getBody(HttpClient client, String url, String cookie) throws Exception {

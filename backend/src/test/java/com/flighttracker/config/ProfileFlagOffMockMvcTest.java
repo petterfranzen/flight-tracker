@@ -2,6 +2,7 @@ package com.flighttracker.config;
 
 import com.flighttracker.controller.ProfileController;
 import com.flighttracker.controller.ProfileDataController;
+import com.flighttracker.controller.SessionSignOut;
 import com.flighttracker.profile.ProfileProperties;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -47,7 +48,7 @@ class ProfileFlagOffMockMvcTest {
     @EnableAutoConfiguration(exclude = DataSourceAutoConfiguration.class)
     @EnableConfigurationProperties({ProfileProperties.class, OAuthClientProperties.class})
     @Import({ProfileSecurityConfig.class, OAuthClientConfig.class, ProfileController.class,
-            ProfileDataController.class})
+            ProfileDataController.class, SessionSignOut.class})
     static class MinimalApp {
     }
 
@@ -95,6 +96,20 @@ class ProfileFlagOffMockMvcTest {
                         .contentType(org.springframework.http.MediaType.APPLICATION_JSON)
                         .content("{\"favorites\":[],\"watched\":[]}"))
                 .andExpect(status().isNotFound());
+    }
+
+    @Test
+    void theExportAndAccountDeleteDoNotExistWithTheFlagOff() throws Exception {
+        // Step 5c: export and delete sit on the flag-gated controller. With the flag
+        // off the export path has no mapping (404), and DELETE /api/profile meets only
+        // the always-mapped GET, so it is the same 405 as before this step: never a delete.
+        mvc.perform(get("/api/profile/export"))
+                .andExpect(status().isNotFound());
+        mvc.perform(delete("/api/profile"))
+                .andExpect(status().isMethodNotAllowed());
+        assertThat(context.getBeanProvider(SessionSignOut.class).getIfAvailable())
+                .as("the shared sign-out is gated on the flag")
+                .isNull();
     }
 
     @Test
