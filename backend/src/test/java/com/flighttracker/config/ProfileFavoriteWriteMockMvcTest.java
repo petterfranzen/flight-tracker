@@ -7,6 +7,7 @@ import com.flighttracker.profile.ProfileProperties;
 import com.flighttracker.profile.ProfileReader;
 import com.flighttracker.profile.ProfileResolver;
 import com.flighttracker.profile.ProfileService;
+import com.flighttracker.profile.ProfileWriteRateLimiter;
 import com.flighttracker.profile.SubjectHash;
 import com.flighttracker.repository.FavoriteRepository;
 import com.flighttracker.repository.ProfileRepository;
@@ -87,7 +88,8 @@ class ProfileFavoriteWriteMockMvcTest {
     @EnableConfigurationProperties({ProfileProperties.class, OAuthClientProperties.class})
     @Import({ProfileSecurityConfig.class, OAuthClientConfig.class, ProfileDataController.class, SessionSignOut.class,
             ProfileResolver.class, SubjectHash.class, ProfileRepository.class, FavoriteRepository.class,
-            WatchedFlightRepository.class, ProfileService.class, ProfileReader.class})
+            WatchedFlightRepository.class, ProfileService.class, ProfileReader.class,
+            ProfileWriteRateLimiter.class})
     static class MinimalApp {
 
         /** A throwaway SQLite file; the app's own schema.sql runs against it at startup. */
@@ -327,5 +329,21 @@ class ProfileFavoriteWriteMockMvcTest {
         String body = mvc.perform(signedInPut("{\"kind\":\"bogus\",\"itemKey\":\"ESSA-ESGG\",\"data\":{\"origin\":\"ESSA\"}}"))
                 .andReturn().getResponse().getContentAsString();
         assertThat(body).doesNotContain(profileId()).doesNotContain(subject);
+    }
+
+    @Test
+    void the121stWriteInAMinuteIs429WithTheGenericBody() throws Exception {
+        // The clock is fixed, so every write lands in the same minute.
+        for (int i = 0; i < ProfileWriteRateLimiter.MAX_WRITES_PER_MINUTE; i++) {
+            mvc.perform(signedInDelete()).andExpect(status().isNoContent());
+        }
+        String body = mvc.perform(signedInPut("{\"kind\":\"route\",\"itemKey\":\"ESSA-ESGG\",\"data\":" + ROUTE_DATA + "}"))
+                .andExpect(status().isTooManyRequests())
+                .andExpect(jsonPath("$.error").value("Too Many Requests"))
+                .andReturn().getResponse().getContentAsString();
+        assertThat(body).doesNotContain(profileId()).doesNotContain(subject);
+        assertThat(favorites.find(new FavoriteRepository.Key(profileId(), "route", "ESSA-ESGG")))
+                .as("a refused write stores nothing")
+                .isEmpty();
     }
 }

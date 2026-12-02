@@ -8,6 +8,7 @@ import com.flighttracker.profile.ProfileProperties;
 import com.flighttracker.profile.ProfileReader;
 import com.flighttracker.profile.ProfileResolver;
 import com.flighttracker.profile.ProfileService;
+import com.flighttracker.profile.ProfileWriteRateLimiter;
 import com.flighttracker.profile.SubjectHash;
 import com.flighttracker.repository.FavoriteRepository;
 import com.flighttracker.repository.ProfileRepository;
@@ -93,7 +94,8 @@ class ProfileDeleteMockMvcTest {
     @Import({ProfileSecurityConfig.class, OAuthClientConfig.class, ProfileController.class,
             ProfileDataController.class, SessionSignOut.class, ProfileResolver.class, SubjectHash.class,
             ProfileRepository.class, FavoriteRepository.class, WatchedFlightRepository.class,
-            ProfileService.class, ProfileReader.class})
+            ProfileService.class, ProfileReader.class,
+            ProfileWriteRateLimiter.class})
     static class MinimalApp {
 
         /** A throwaway SQLite file; the app's own schema.sql runs against it at startup. */
@@ -276,5 +278,25 @@ class ProfileDeleteMockMvcTest {
     void aSignedOutDeleteIsUnauthorized() throws Exception {
         mvc.perform(delete("/api/profile").cookie(csrfToken).header("X-XSRF-TOKEN", csrfToken.getValue()))
                 .andExpect(status().isUnauthorized());
+    }
+
+    @Test
+    void aDeleteIsExemptFromTheWriteRateLimit() throws Exception {
+        profileWithRows(subject);
+        // Use up the minute's writes (the clock is fixed), then one more is refused.
+        for (int i = 0; i < ProfileWriteRateLimiter.MAX_WRITES_PER_MINUTE; i++) {
+            mvc.perform(delete("/api/profile/favorite").param("kind", "route").param("itemKey", "X-" + i)
+                            .with(signedIn()).cookie(csrfToken).header("X-XSRF-TOKEN", csrfToken.getValue()))
+                    .andExpect(status().isNoContent());
+        }
+        mvc.perform(delete("/api/profile/favorite").param("kind", "route").param("itemKey", "over")
+                        .with(signedIn()).cookie(csrfToken).header("X-XSRF-TOKEN", csrfToken.getValue()))
+                .andExpect(status().isTooManyRequests());
+
+        mvc.perform(delete("/api/profile").with(signedIn())
+                        .cookie(csrfToken).header("X-XSRF-TOKEN", csrfToken.getValue()))
+                .andExpect(status().isNoContent());
+
+        assertThat(storedProfile(subject)).as("a rate-limited user can still leave").isEmpty();
     }
 }

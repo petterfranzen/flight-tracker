@@ -7,6 +7,7 @@ import com.flighttracker.profile.ProfileReader;
 import com.flighttracker.profile.ProfileResolver;
 import com.flighttracker.profile.ProfileService;
 import com.flighttracker.profile.ProfileSnapshot;
+import com.flighttracker.profile.ProfileWriteRateLimiter;
 import com.flighttracker.repository.FavoriteRepository;
 import com.flighttracker.repository.WatchedFlightRepository;
 import jakarta.servlet.http.HttpServletRequest;
@@ -67,6 +68,12 @@ import java.util.Map;
  * {@code data} over 2048 bytes. CSRF and the signed-out case are the flag-on
  * chain's job, not this controller's: a write with no token is a {@code 403},
  * an anonymous one a {@code 401}.
+ *
+ * <p>Every write — the four {@code PUT}/{@code DELETE}s and the merge — counts
+ * against {@link ProfileWriteRateLimiter} (5c-3) once the profile is resolved:
+ * past 120 in a minute it is a {@code 429} with the generic error body, and
+ * nothing is written. The account delete is exempt (a user must always be able
+ * to leave), and the export is a read, so neither counts.
  */
 @RestController
 @RequestMapping("/api/profile")
@@ -83,6 +90,7 @@ public class ProfileDataController {
     private final ProfileReader reader;
     private final ObjectMapper json;
     private final SessionSignOut signOut;
+    private final ProfileWriteRateLimiter writeLimiter;
 
     public ProfileDataController(ProfileResolver resolver,
                                  FavoriteRepository favorites,
@@ -90,7 +98,8 @@ public class ProfileDataController {
                                  ProfileService profileService,
                                  ProfileReader reader,
                                  ObjectMapper json,
-                                 SessionSignOut signOut) {
+                                 SessionSignOut signOut,
+                                 ProfileWriteRateLimiter writeLimiter) {
         this.resolver = resolver;
         this.favorites = favorites;
         this.watchedFlights = watchedFlights;
@@ -98,6 +107,7 @@ public class ProfileDataController {
         this.reader = reader;
         this.json = json;
         this.signOut = signOut;
+        this.writeLimiter = writeLimiter;
     }
 
     /**
@@ -273,9 +283,20 @@ public class ProfileDataController {
         return new WatchedFlightRepository.Key(profileId(authentication), flightNumber, flightDate, airport);
     }
 
-    /** The signed-in user's profile id, resolved on first sight and never exposed. */
+    /**
+     * The signed-in user's profile id for a write, resolved on first sight and never
+     * exposed; the write counts against the per-profile rate limit.
+     */
     private String profileId(Authentication authentication) {
-        return resolver.resolve(provider(authentication), authentication.getName()).id();
+        String id = resolver.resolve(provider(authentication), authentication.getName()).id();
+        checkWriteRate(id);
+        return id;
+    }
+
+    private void checkWriteRate(String profileId) {
+        if (!writeLimiter.tryWrite(profileId)) {
+            throw new WriteRateLimitedException();
+        }
     }
 
     /** The registration id for an OAuth2 login (google or github); the name otherwise, as the read does. */
@@ -310,6 +331,23 @@ public class ProfileDataController {
                 ? HttpStatus.CONFLICT
                 : HttpStatus.BAD_REQUEST;
         return ResponseEntity.status(status).body(Map.of("field", e.field(), "error", e.getMessage()));
+    }
+
+    /**
+     * A profile over its write rate (5c-3): {@code 429} with the same generic body
+     * {@code GenericErrorController} gives any error, so it names no profile.
+     */
+    @ExceptionHandler(WriteRateLimitedException.class)
+    public ResponseEntity<Map<String, String>> onWriteRateLimited() {
+        HttpStatus status = HttpStatus.TOO_MANY_REQUESTS;
+        return ResponseEntity.status(status).body(Map.of("error", status.getReasonPhrase()));
+    }
+
+    /** Thrown when a write is over the per-profile rate limit; carries nothing about the profile. */
+    static final class WriteRateLimitedException extends RuntimeException {
+        WriteRateLimitedException() {
+            super(null, null, false, false);
+        }
     }
 
     /** The body of a favourite write (D4): {@code {kind, itemKey, data}}. */
