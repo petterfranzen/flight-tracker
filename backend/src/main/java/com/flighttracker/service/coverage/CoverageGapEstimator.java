@@ -384,9 +384,7 @@ public class CoverageGapEstimator {
 
     /** No aligned runway: a descending aircraft within reach of its filed destination probably landed there. */
     private Candidate fallback(GapInput in, double lat, double lon, Double trackDeg, Double vs, List<Runway> runways) {
-        boolean destinationKnown = in.destinationIcao() != null
-                || (in.destinationLat() != null && in.destinationLon() != null);
-        if (!destinationKnown || vs == null || vs > -FALLBACK_MIN_DESCENT_MS) return null;
+        if (!destinationKnown(in) || vs == null || vs > -FALLBACK_MIN_DESCENT_MS) return null;
 
         Candidate best = null;
         for (Runway r : runways) {
@@ -493,42 +491,71 @@ public class CoverageGapEstimator {
 
     private static double geometricScore(Candidate c, Double height, Double vs, Double glideDev,
                                          double expectedHeight, boolean goAround, double speed, GapInput in) {
-        double alignment;
-        if (c.kind == Kind.ALIGNED) {
-            alignment = 0.5 * (1 - Math.abs(c.headingDiffDeg) / MAX_HEADING_DIFF_DEG)
-                    + 0.5 * Math.max(0, 1 - Math.abs(c.crossTrackM) / offsetLimit(c.distanceM));
-        } else {
-            alignment = FALLBACK_ALIGNMENT_SCORE;
-        }
-        double descent = vs == null ? UNKNOWN_SCORE
-                : clamp((-vs - DESCENT_ZERO_MS) / (DESCENT_FULL_MS - DESCENT_ZERO_MS), 0, 1);
-        if (height != null && height < FLARE_HEIGHT_M && vs != null && vs <= 0.5) {
-            descent = Math.max(descent, 0.8);
-        }
-        double heightScore = height == null ? UNKNOWN_SCORE
-                : clamp(1 - (Math.max(height, 0) - HEIGHT_FULL_M) / (HEIGHT_ZERO_M - HEIGHT_FULL_M), 0, 1);
-        double glide = glideDev == null ? UNKNOWN_SCORE
-                : Math.max(0, 1 - Math.abs(glideDev) / (150 + 0.3 * expectedHeight));
-        boolean destinationKnown = in.destinationIcao() != null
-                || (in.destinationLat() != null && in.destinationLon() != null);
-        double destination = !destinationKnown ? DESTINATION_UNKNOWN_SCORE
-                : (c.kind != Kind.ALIGNED || matchesCandidate(in, c) ? 1 : 0);
-
-        double geo = W_ALIGNMENT * alignment + W_DESCENT * descent + W_HEIGHT * heightScore
-                + W_GLIDE * glide + W_DESTINATION * destination;
+        double geo = W_ALIGNMENT * alignmentScore(c)
+                + W_DESCENT * descentScore(height, vs)
+                + W_HEIGHT * heightScore(height)
+                + W_GLIDE * glideScore(glideDev, expectedHeight)
+                + W_DESTINATION * destinationScore(c, in);
         if (c.kind != Kind.ALIGNED) geo *= FALLBACK_FACTOR;
-
-        if (height != null && height > CRUISE_HEIGHT_M) {
-            geo *= CRUISE_FACTOR;
-        } else if (goAround) {
-            geo *= GO_AROUND_FACTOR;
-        } else if (vs != null && vs > -DESCENT_ZERO_MS && (height == null || height >= FLARE_HEIGHT_M)) {
-            geo *= LEVEL_FACTOR; // level or climbing at some height: not a landing
-        }
+        geo *= notLandingFactor(height, vs, goAround);
         if (height == null && speed > UNKNOWN_HEIGHT_MAX_APPROACH_SPEED_MS) {
             geo = Math.min(geo, UNKNOWN_HEIGHT_FAST_CAP);
         }
         return clamp(geo, 0, 1);
+    }
+
+    private static double alignmentScore(Candidate c) {
+        if (c.kind != Kind.ALIGNED) return FALLBACK_ALIGNMENT_SCORE;
+        return 0.5 * (1 - Math.abs(c.headingDiffDeg) / MAX_HEADING_DIFF_DEG)
+                + 0.5 * Math.max(0, 1 - Math.abs(c.crossTrackM) / offsetLimit(c.distanceM));
+    }
+
+    private static double descentScore(Double height, Double vs) {
+        if (vs == null) return UNKNOWN_SCORE;
+        double descent = clamp((-vs - DESCENT_ZERO_MS) / (DESCENT_FULL_MS - DESCENT_ZERO_MS), 0, 1);
+        if (isFlaring(height, vs)) return Math.max(descent, 0.8);
+        return descent;
+    }
+
+    /** Below flare height and no longer climbing: a low descent rate is the flare, not level flight. */
+    private static boolean isFlaring(Double height, double vs) {
+        if (height == null || height >= FLARE_HEIGHT_M) return false;
+        return vs <= 0.5;
+    }
+
+    private static double heightScore(Double height) {
+        if (height == null) return UNKNOWN_SCORE;
+        return clamp(1 - (Math.max(height, 0) - HEIGHT_FULL_M) / (HEIGHT_ZERO_M - HEIGHT_FULL_M), 0, 1);
+    }
+
+    private static double glideScore(Double glideDev, double expectedHeight) {
+        if (glideDev == null) return UNKNOWN_SCORE;
+        return Math.max(0, 1 - Math.abs(glideDev) / (150 + 0.3 * expectedHeight));
+    }
+
+    private static double destinationScore(Candidate c, GapInput in) {
+        if (!destinationKnown(in)) return DESTINATION_UNKNOWN_SCORE;
+        if (c.kind != Kind.ALIGNED) return 1;
+        return matchesCandidate(in, c) ? 1 : 0;
+    }
+
+    /** Cruise height, a go-around, or level flight above the flare: each says this is not a landing. */
+    private static double notLandingFactor(Double height, Double vs, boolean goAround) {
+        if (height != null && height > CRUISE_HEIGHT_M) return CRUISE_FACTOR;
+        if (goAround) return GO_AROUND_FACTOR;
+        if (isLevelAboveFlare(height, vs)) return LEVEL_FACTOR;
+        return 1;
+    }
+
+    /** Level or climbing at some height (or at an unknown height). */
+    private static boolean isLevelAboveFlare(Double height, Double vs) {
+        if (vs == null || vs <= -DESCENT_ZERO_MS) return false;
+        return height == null || height >= FLARE_HEIGHT_M;
+    }
+
+    private static boolean destinationKnown(GapInput in) {
+        return in.destinationIcao() != null
+                || (in.destinationLat() != null && in.destinationLon() != null);
     }
 
     private static boolean matchesCandidate(GapInput in, Candidate c) {
@@ -544,49 +571,75 @@ public class CoverageGapEstimator {
      */
     private static boolean goAroundSignature(List<TrackPoint> pts, Double height) {
         if (height != null && height >= LOW_HEIGHT_M) return false;
-        int n = pts.size();
-        double[] rates = new double[n];
-        boolean[] known = new boolean[n];
-        for (int i = 0; i < n; i++) {
-            TrackPoint p = pts.get(i);
-            if (p.verticalRateMs() != null) {
-                rates[i] = p.verticalRateMs();
-                known[i] = true;
-            } else if (i > 0 && p.altitudeM() != null && pts.get(i - 1).altitudeM() != null) {
-                double dt = Duration.between(pts.get(i - 1).observedAt(), p.observedAt()).toMillis() / 1000.0;
-                if (dt >= 5) {
-                    rates[i] = (p.altitudeM() - pts.get(i - 1).altitudeM()) / dt;
-                    known[i] = true;
-                }
-            }
-        }
+        List<Double> rates = verticalRates(pts);
+        Double recentRate = recentMeanRate(rates);
+        if (climbingAfterDescent(rates, recentRate)) return true;
+        return acceleratingWithoutDescent(pts, recentRate);
+    }
+
+    /** Each report's vertical rate: reported, else the slope from the previous altitude at least 5 s earlier, else null. */
+    private static List<Double> verticalRates(List<TrackPoint> pts) {
+        List<Double> rates = new ArrayList<>(pts.size());
+        for (int i = 0; i < pts.size(); i++) rates.add(verticalRateAt(pts, i));
+        return rates;
+    }
+
+    private static Double verticalRateAt(List<TrackPoint> pts, int i) {
+        TrackPoint p = pts.get(i);
+        if (p.verticalRateMs() != null) return p.verticalRateMs();
+        if (i == 0 || p.altitudeM() == null) return null;
+        TrackPoint prev = pts.get(i - 1);
+        if (prev.altitudeM() == null) return null;
+        double dt = secondsBetween(prev, p);
+        if (dt < 5) return null;
+        return (p.altitudeM() - prev.altitudeM()) / dt;
+    }
+
+    /** Mean of the last two known rates (or the only one), null when none is known. */
+    private static Double recentMeanRate(List<Double> rates) {
         double sum = 0;
         int count = 0;
-        for (int i = n - 1; i >= 0 && count < 2; i--) {
-            if (known[i]) { sum += rates[i]; count++; }
+        for (int i = rates.size() - 1; i >= 0 && count < 2; i--) {
+            if (rates.get(i) == null) continue;
+            sum += rates.get(i);
+            count++;
         }
-        boolean climbingNow = count > 0 && sum / count > GO_AROUND_CLIMB_MS;
-        if (climbingNow) {
-            boolean descendedEarlier = false;
-            for (int i = 0; i < n; i++) {
-                if (known[i] && rates[i] < -GO_AROUND_DESCENT_MS) descendedEarlier = true;
-                if (descendedEarlier && known[i] && rates[i] > GO_AROUND_CLIMB_MS) return true;
-            }
-        }
-        // Accelerating over the last minute while not descending
-        TrackPoint lastP = pts.get(n - 1);
-        if (lastP.groundSpeedMs() != null && !(count > 0 && sum / count < -GO_AROUND_DESCENT_MS)) {
-            for (int i = n - 2; i >= 0; i--) {
-                TrackPoint p = pts.get(i);
-                double dt = Duration.between(p.observedAt(), lastP.observedAt()).toMillis() / 1000.0;
-                if (dt > GO_AROUND_WINDOW_S) break;
-                if (p.groundSpeedMs() != null && dt >= 20
-                        && (lastP.groundSpeedMs() - p.groundSpeedMs()) / dt > GO_AROUND_ACCEL_MS2) {
-                    return true;
-                }
-            }
+        return count == 0 ? null : sum / count;
+    }
+
+    /** Climbing now, after a descent earlier in the window. */
+    private static boolean climbingAfterDescent(List<Double> rates, Double recentRate) {
+        if (recentRate == null || recentRate <= GO_AROUND_CLIMB_MS) return false;
+        boolean descendedEarlier = false;
+        for (Double rate : rates) {
+            if (rate == null) continue;
+            if (rate < -GO_AROUND_DESCENT_MS) descendedEarlier = true;
+            if (descendedEarlier && rate > GO_AROUND_CLIMB_MS) return true;
         }
         return false;
+    }
+
+    /** Accelerating over the last minute while not descending. */
+    private static boolean acceleratingWithoutDescent(List<TrackPoint> pts, Double recentRate) {
+        TrackPoint last = pts.get(pts.size() - 1);
+        if (last.groundSpeedMs() == null) return false;
+        if (recentRate != null && recentRate < -GO_AROUND_DESCENT_MS) return false;
+        for (int i = pts.size() - 2; i >= 0; i--) {
+            TrackPoint p = pts.get(i);
+            double dt = secondsBetween(p, last);
+            if (dt > GO_AROUND_WINDOW_S) return false;
+            if (acceleratedSince(p, last, dt)) return true;
+        }
+        return false;
+    }
+
+    private static boolean acceleratedSince(TrackPoint earlier, TrackPoint last, double dt) {
+        if (earlier.groundSpeedMs() == null || dt < 20) return false;
+        return (last.groundSpeedMs() - earlier.groundSpeedMs()) / dt > GO_AROUND_ACCEL_MS2;
+    }
+
+    private static double secondsBetween(TrackPoint a, TrackPoint b) {
+        return Duration.between(a.observedAt(), b.observedAt()).toMillis() / 1000.0;
     }
 
     // -------------------------------------------------------------- kinematics
