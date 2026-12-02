@@ -217,6 +217,7 @@ public class ProfileSecurityConfig {
             ObjectProvider<ClientRegistrationRepository> registrations,
             ObjectProvider<OAuth2UserService<OAuth2UserRequest, OAuth2User>> oauth2UserService,
             ObjectProvider<SignInHandoffStore> handoffStore,
+            CookieCsrfTokenRepository csrfTokens,
             @Value("${server.servlet.session.cookie.secure:true}") boolean secureCookies)
             throws Exception {
         SignInHandoffStore handoffs = handoffStore.getIfAvailable();
@@ -238,7 +239,7 @@ public class ProfileSecurityConfig {
                 // must be set after it.
                 .csrf(csrf -> csrf
                         .spa()
-                        .csrfTokenRepository(csrfCookie(secureCookies))
+                        .csrfTokenRepository(csrfTokens)
                         .requireCsrfProtectionMatcher(CSRF_PROTECTED_WRITE))
                 .authorizeHttpRequests(auth -> auth
                         .requestMatchers(AUTHENTICATED_PATHS.toArray(String[]::new)).authenticated()
@@ -310,6 +311,17 @@ public class ProfileSecurityConfig {
             response.setStatus(HttpStatus.FOUND.value());
             response.setHeader(org.springframework.http.HttpHeaders.LOCATION, url);
         };
+    }
+
+    /**
+     * The CSRF cookie repository ({@link #csrfCookie}) as a bean, so the handoff claim can
+     * rotate the token through the same repository a login does (section9-hq #485).
+     */
+    @Bean
+    @ConditionalOnProperty(prefix = "flighttracker.profile", name = "enabled", havingValue = "true")
+    CookieCsrfTokenRepository profileCsrfTokenRepository(
+            @Value("${server.servlet.session.cookie.secure:true}") boolean secureCookies) {
+        return csrfCookie(secureCookies);
     }
 
     /** The store behind {@code POST /api/auth/start} and {@code /claim} (section9-hq #485). */

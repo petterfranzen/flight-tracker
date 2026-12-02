@@ -115,6 +115,25 @@ class SignInHandoffStoreTest {
     }
 
     @Test
+    void theCookieIsHostPrefixedWhenSecureAndPlainOnlyForInsecureRuns() {
+        ResponseCookie secure = store.cookie("id.secret");
+        assertThat(secure.getName()).isEqualTo("__Host-FT_HANDOFF");
+        assertThat(secure.getPath()).isEqualTo("/");
+        assertThat(secure.getDomain()).isNull();
+        assertThat(secure.isSecure()).isTrue();
+
+        SignInHandoffStore insecure = new SignInHandoffStore(clock, false);
+        assertThat(insecure.cookie("id.secret").getName())
+                .as("a browser rejects __Host- without Secure, so local http drops the prefix")
+                .isEqualTo("FT_HANDOFF");
+        SignInHandoffStore.Started started = insecure.start();
+        insecure.complete(started.id(), login);
+        MockHttpServletRequest prefixed = new MockHttpServletRequest();
+        prefixed.setCookies(new Cookie("__Host-FT_HANDOFF", started.cookieValue()));
+        assertThat(insecure.claim(prefixed)).as("each store reads only its own name").isNull();
+    }
+
+    @Test
     void theStoreIsBounded() {
         SignInHandoffStore.Started first = store.start();
         for (int i = 0; i < SignInHandoffStore.MAX_PENDING; i++) {

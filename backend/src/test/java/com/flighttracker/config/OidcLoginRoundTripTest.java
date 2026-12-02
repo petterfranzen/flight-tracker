@@ -206,9 +206,9 @@ class OidcLoginRoundTripTest {
         assertThat(sessionCookie(started)).as("starting a handoff creates no session").isEmpty();
         Matcher id = Pattern.compile("\\{\"handoff\":\"([A-Za-z0-9_-]+)\"}").matcher(started.body());
         assertThat(id.matches()).as(started.body()).isTrue();
-        String cookie = setCookie(started, SignInHandoffStore.COOKIE_NAME).orElseThrow();
+        String cookie = setCookie(started, SignInHandoffStore.INSECURE_COOKIE_NAME).orElseThrow();
         assertThat(cookie).contains("HttpOnly", "SameSite=Strict", "Path=/", "Max-Age=300");
-        assertThat(cookie).as("the cookie carries a secret beyond the id").startsWith(SignInHandoffStore.COOKIE_NAME + "=" + id.group(1) + ".");
+        assertThat(cookie).as("the cookie carries a secret beyond the id").startsWith(SignInHandoffStore.INSECURE_COOKIE_NAME + "=" + id.group(1) + ".");
         return new Handoff(id.group(1), cookie);
     }
 
@@ -237,11 +237,23 @@ class OidcLoginRoundTripTest {
         assertThat(done.headers().firstValue("Content-Type")).hasValueSatisfying(type -> assertThat(type).startsWith("text/html"));
         assertThat(sessionCookie(done)).as("the other context is not signed in").isEmpty();
 
-        // Before the claim the app is still anonymous; the claim signs it in and clears FT_HANDOFF.
-        HttpResponse<String> claimed = post(app, BASE + PORT + "/api/auth/claim", handoff.cookie());
+        // The claim signs the app in, clears the handoff cookie and rotates the CSRF token
+        // exactly as a login does: the old XSRF-TOKEN is cleared and a new one set.
+        String oldCsrf = csrfCookie(post(app, BASE + PORT + "/api/auth/claim", null)).orElseThrow().split(";", 2)[0];
+        HttpResponse<String> claimed = postWithCookies(app, BASE + PORT + "/api/auth/claim",
+                handoff.cookie().split(";", 2)[0] + "; " + oldCsrf);
         assertThat(claimed.statusCode()).isEqualTo(204);
+        assertThat(claimed.headers().allValues("Set-Cookie"))
+                .as("the old CSRF token is cleared")
+                .anyMatch(header -> header.startsWith("XSRF-TOKEN=;"));
+        assertThat(csrfCookie(claimed))
+                .as("a fresh CSRF token, still SameSite=Strict")
+                .hasValueSatisfying(cookie -> {
+                    assertThat(cookie.split(";", 2)[0]).isNotEqualTo(oldCsrf);
+                    assertThat(cookie).contains("SameSite=Strict");
+                });
         String session = sessionCookie(claimed).orElseThrow();
-        assertThat(setCookie(claimed, SignInHandoffStore.COOKIE_NAME))
+        assertThat(setCookie(claimed, SignInHandoffStore.INSECURE_COOKIE_NAME))
                 .hasValueSatisfying(cleared -> assertThat(cleared).contains("Max-Age=0"));
         HttpResponse<String> profile = getBody(app, BASE + PORT + "/api/profile", session);
         assertThat(profile.statusCode()).isEqualTo(200);
@@ -251,7 +263,7 @@ class OidcLoginRoundTripTest {
         HttpResponse<String> again = post(app, BASE + PORT + "/api/auth/claim", handoff.cookie());
         assertThat(again.statusCode()).isEqualTo(204);
         assertThat(sessionCookie(again)).isEmpty();
-        assertThat(setCookie(again, SignInHandoffStore.COOKIE_NAME)).isEmpty();
+        assertThat(setCookie(again, SignInHandoffStore.INSECURE_COOKIE_NAME)).isEmpty();
     }
 
     @Test
@@ -296,7 +308,7 @@ class OidcLoginRoundTripTest {
         HttpResponse<String> claimed = post(app, BASE + PORT + "/api/auth/claim", null);
         assertThat(claimed.statusCode()).isEqualTo(204);
         assertThat(sessionCookie(claimed)).isEmpty();
-        assertThat(setCookie(claimed, SignInHandoffStore.COOKIE_NAME)).isEmpty();
+        assertThat(setCookie(claimed, SignInHandoffStore.INSECURE_COOKIE_NAME)).isEmpty();
     }
 
     private static HttpResponse<String> post(HttpClient client, String url, String cookie) throws Exception {
@@ -305,6 +317,12 @@ class OidcLoginRoundTripTest {
             request.header("Cookie", cookie.split(";", 2)[0]);
         }
         return client.send(request.build(), HttpResponse.BodyHandlers.ofString());
+    }
+
+    private static HttpResponse<String> postWithCookies(HttpClient client, String url, String cookieHeader)
+            throws Exception {
+        return client.send(HttpRequest.newBuilder(URI.create(url)).POST(HttpRequest.BodyPublishers.noBody())
+                .header("Cookie", cookieHeader).build(), HttpResponse.BodyHandlers.ofString());
     }
 
     /** The Set-Cookie for {@code name}, if one was set. */

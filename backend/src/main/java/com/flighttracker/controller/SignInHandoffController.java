@@ -11,6 +11,9 @@ import org.springframework.security.core.Authentication;
 import org.springframework.security.core.context.SecurityContext;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.web.context.HttpSessionSecurityContextRepository;
+import org.springframework.security.web.csrf.CsrfAuthenticationStrategy;
+import org.springframework.security.web.csrf.CsrfToken;
+import org.springframework.security.web.csrf.CsrfTokenRepository;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
@@ -22,7 +25,7 @@ import java.util.Map;
  * described on {@link SignInHandoffStore}).
  *
  * <p>Neither endpoint creates a session for an anonymous caller (#404): start only
- * sets the {@code FT_HANDOFF} cookie, and claim creates a session only for a
+ * sets the handoff cookie ({@code __Host-FT_HANDOFF}), and claim creates a session only for a
  * completed handoff. Neither takes a CSRF token, because both are called before
  * sign-in: a cross-site start can at most replace the caller's own pending handoff
  * with one nobody can complete, and the {@code SameSite=Strict} cookie is never sent
@@ -37,13 +40,16 @@ import java.util.Map;
 public class SignInHandoffController {
 
     private final SignInHandoffStore handoffs;
+    private final CsrfAuthenticationStrategy csrfRotation;
     private final HttpSessionSecurityContextRepository sessions = new HttpSessionSecurityContextRepository();
 
-    public SignInHandoffController(SignInHandoffStore handoffs) {
+    /** @param csrfTokens the chain's own CSRF cookie repository, so the claim rotates the token like a login */
+    public SignInHandoffController(SignInHandoffStore handoffs, CsrfTokenRepository csrfTokens) {
         this.handoffs = handoffs;
+        this.csrfRotation = new CsrfAuthenticationStrategy(csrfTokens);
     }
 
-    /** A new handoff: its id in the body, its secret in this jar's {@code FT_HANDOFF} cookie. */
+    /** A new handoff: its id in the body, its secret in this jar's handoff cookie. */
     @PostMapping("/start")
     public ResponseEntity<Map<String, String>> start() {
         SignInHandoffStore.Started started = handoffs.start();
@@ -53,8 +59,8 @@ public class SignInHandoffController {
     }
 
     /**
-     * Signs this jar in with the login that completed its handoff, once, and clears
-     * {@code FT_HANDOFF}. Anything else — no cookie, a wrong one, an unknown, expired or
+     * Signs this jar in with the login that completed its handoff, once, rotates the CSRF
+     * token as a login does, and clears the handoff cookie. Anything else — no cookie, a wrong one, an unknown, expired or
      * not-yet-completed handoff — is the same bare {@code 204} with nothing set.
      */
     @PostMapping("/claim")
@@ -71,6 +77,14 @@ public class SignInHandoffController {
         SecurityContext context = SecurityContextHolder.createEmptyContext();
         context.setAuthentication(login);
         sessions.saveContext(context, request, response);
+        // The same CSRF rotation a login runs (CsrfAuthenticationStrategy: the old
+        // XSRF-TOKEN is cleared and a new one deferred); render the new token now, as the
+        // SPA handler does, so this response sets the fresh cookie.
+        csrfRotation.onAuthentication(login, request, response);
+        CsrfToken rotated = (CsrfToken) request.getAttribute(CsrfToken.class.getName());
+        if (rotated != null) {
+            rotated.getToken();
+        }
         // Added to the response directly: a ResponseEntity Set-Cookie header would replace
         // the session cookie the container has just added.
         response.addHeader(HttpHeaders.SET_COOKIE, handoffs.cookie("").toString());

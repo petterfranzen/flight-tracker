@@ -23,7 +23,10 @@ import java.util.Map;
  * <ol>
  *   <li>{@code POST /api/auth/start} makes a handoff: a public id and a random secret.
  *       The app's own jar gets {@link #COOKIE_NAME} = {@code <id>.<secret>}
- *       (HttpOnly, {@code SameSite=Strict}, {@link #TTL}); the id is returned.</li>
+ *       (HttpOnly, {@code SameSite=Strict}, {@code Secure}, {@code Path=/}, no
+ *       {@code Domain}, {@link #TTL}); the id is returned. The {@code __Host-} prefix
+ *       makes the browser refuse that cookie from anywhere but this host, so a sibling
+ *       subdomain cannot plant its own secret in the app's jar.</li>
  *   <li>{@code /oauth2/authorization/{provider}?handoff=<id>}, opened in the app, attaches
  *       the handoff to the pending authorization request — only when the same request
  *       carries the matching cookie ({@link #attach}). The id alone attaches nothing.</li>
@@ -51,7 +54,14 @@ public class SignInHandoffStore {
     /** A handoff must be completed and claimed within this long of its start. */
     public static final Duration TTL = Duration.ofMinutes(5);
 
-    public static final String COOKIE_NAME = "FT_HANDOFF";
+    public static final String COOKIE_NAME = "__Host-FT_HANDOFF";
+
+    /**
+     * The name used when cookies are not {@code Secure} (local http runs and the http test
+     * harness, {@code server.servlet.session.cookie.secure=false}): a browser rejects a
+     * {@code __Host-} cookie without {@code Secure}, so there the prefix is dropped.
+     */
+    public static final String INSECURE_COOKIE_NAME = "FT_HANDOFF";
 
     /** Sent to the authorization start and to the claim, so it is scoped to the whole app. */
     static final String COOKIE_PATH = "/";
@@ -63,6 +73,7 @@ public class SignInHandoffStore {
 
     private final Clock clock;
     private final boolean secureCookie;
+    private final String cookieName;
     private final Map<String, Entry> handoffs = new LinkedHashMap<>(16, 0.75f, true) {
         @Override
         protected boolean removeEldestEntry(Map.Entry<String, Entry> eldest) {
@@ -73,6 +84,12 @@ public class SignInHandoffStore {
     public SignInHandoffStore(Clock clock, boolean secureCookie) {
         this.clock = clock;
         this.secureCookie = secureCookie;
+        this.cookieName = secureCookie ? COOKIE_NAME : INSECURE_COOKIE_NAME;
+    }
+
+    /** {@link #COOKIE_NAME}, or {@link #INSECURE_COOKIE_NAME} when cookies are not {@code Secure}. */
+    public String cookieName() {
+        return cookieName;
     }
 
     /** A new handoff: its public id and the cookie value ({@code <id>.<secret>}) for the starting jar. */
@@ -121,9 +138,9 @@ public class SignInHandoffStore {
         return entry.authentication();
     }
 
-    /** The {@link #COOKIE_NAME} cookie with {@code value}, or a clearing one for an empty value. */
+    /** The handoff cookie with {@code value}, or a clearing one for an empty value. */
     public ResponseCookie cookie(String value) {
-        return ResponseCookie.from(COOKIE_NAME, value)
+        return ResponseCookie.from(cookieName, value)
                 .path(COOKIE_PATH)
                 .maxAge(value.isEmpty() ? Duration.ZERO : TTL)
                 .httpOnly(true)
@@ -155,19 +172,19 @@ public class SignInHandoffStore {
         return entry;
     }
 
-    private static String idOf(HttpServletRequest request) {
+    private String idOf(HttpServletRequest request) {
         String value = cookieValue(request);
         int dot = value == null ? -1 : value.indexOf('.');
         return dot < 0 ? null : value.substring(0, dot);
     }
 
-    private static String cookieValue(HttpServletRequest request) {
+    private String cookieValue(HttpServletRequest request) {
         Cookie[] cookies = request.getCookies();
         if (cookies == null) {
             return null;
         }
         for (Cookie cookie : cookies) {
-            if (COOKIE_NAME.equals(cookie.getName())) {
+            if (cookieName.equals(cookie.getName())) {
                 return cookie.getValue();
             }
         }
