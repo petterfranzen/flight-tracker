@@ -13,7 +13,7 @@ export interface WatchedFlight {
 
 import type { ScheduledFlight } from "./api/flightApi";
 
-const KEY = "flighttracker:watchedFlights";
+export const WATCHED_KEY = "flighttracker:watchedFlights";
 
 /** Case-, space- and hyphen-insensitive form of a flight number or callsign ("sk 528" / "SAS-528" -> "SK528" / "SAS528"). */
 export function normalizeFlightNo(s: string | null | undefined): string {
@@ -38,9 +38,9 @@ export function watchKey(w: Pick<WatchedFlight, "flightNumber" | "date" | "airpo
 }
 
 export function loadWatched(): WatchedFlight[] {
-  return loadList<WatchedFlight>(KEY);
+  return loadList<WatchedFlight>(WATCHED_KEY);
 }
 
 export function saveWatched(list: WatchedFlight[]): void {
-  saveList(KEY, list);
+  saveList(WATCHED_KEY, list);
 }
