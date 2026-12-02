@@ -52,7 +52,7 @@ into the same jar. `README.md` covers the architecture.
   `.map-container` (`tests/helpers.ts` `withMap`).
 - **Planes and airports are GL layers, not DOM** (`map/planes.ts`,
   `ui/defaultAirports.ts`; images drawn from the theme tokens). Which
-  planes are drawn is `main.ts` `renderAircraftLayer` + `declutter.ts`
+  planes are drawn is `map/drawSet.ts` `pickDrawSet` + `declutter.ts`
   (MapLibre symbol collision can't apply its rule, see the Stage C log in
   `docs/agent-tasks/maplibre-native-progress.md`); the layers draw that
   set and `setData` only when it changed, never per frame. Clicks go

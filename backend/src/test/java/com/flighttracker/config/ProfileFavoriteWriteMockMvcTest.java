@@ -1,12 +1,17 @@
 package com.flighttracker.config;
 
 import com.flighttracker.controller.ProfileDataController;
+import com.flighttracker.controller.SessionSignOut;
 import com.flighttracker.model.Profile;
 import com.flighttracker.profile.ProfileProperties;
+import com.flighttracker.profile.ProfileReader;
 import com.flighttracker.profile.ProfileResolver;
+import com.flighttracker.profile.ProfileService;
+import com.flighttracker.profile.ProfileWriteRateLimiter;
 import com.flighttracker.profile.SubjectHash;
 import com.flighttracker.repository.FavoriteRepository;
 import com.flighttracker.repository.ProfileRepository;
+import com.flighttracker.repository.WatchedFlightRepository;
 import jakarta.servlet.http.Cookie;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -66,7 +71,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
                 "server.servlet.session.cookie.secure=false",
                 "flighttracker.oauth.google.client-id=test-client-id",
                 "flighttracker.oauth.google.client-secret=test-client-secret",
-                "flighttracker.profile.public-base-url=https://flight.pastabake.cloud"
+                "flighttracker.profile.public-base-url=https://flight.pastabake.cloud",
+                "flighttracker.profile.subject-pepper=profile-favorite-write-test-pepper"
         })
 @AutoConfigureMockMvc
 class ProfileFavoriteWriteMockMvcTest {
@@ -80,8 +86,10 @@ class ProfileFavoriteWriteMockMvcTest {
     @SpringBootConfiguration
     @EnableAutoConfiguration(exclude = DataSourceAutoConfiguration.class)
     @EnableConfigurationProperties({ProfileProperties.class, OAuthClientProperties.class})
-    @Import({ProfileSecurityConfig.class, OAuthClientConfig.class, ProfileDataController.class,
-            ProfileResolver.class, ProfileRepository.class, FavoriteRepository.class})
+    @Import({ProfileSecurityConfig.class, OAuthClientConfig.class, ProfileDataController.class, SessionSignOut.class,
+            ProfileResolver.class, SubjectHash.class, ProfileRepository.class, FavoriteRepository.class,
+            WatchedFlightRepository.class, ProfileService.class, ProfileReader.class,
+            ProfileWriteRateLimiter.class})
     static class MinimalApp {
 
         /** A throwaway SQLite file; the app's own schema.sql runs against it at startup. */
@@ -124,6 +132,9 @@ class ProfileFavoriteWriteMockMvcTest {
 
     @Autowired
     private FavoriteRepository favorites;
+
+    @Autowired
+    private SubjectHash subjectHash;
 
     private Cookie csrfToken;
 
@@ -174,7 +185,7 @@ class ProfileFavoriteWriteMockMvcTest {
 
     /** The profile row for {@link #subject}, if anything created one. */
     private Optional<Profile> storedProfile() {
-        return profiles.findByProviderAndSubjectHash("google", SubjectHash.of("google", subject));
+        return profiles.findByProviderAndSubjectHash("google", subjectHash.of("google", subject));
     }
 
     @Test
@@ -318,5 +329,21 @@ class ProfileFavoriteWriteMockMvcTest {
         String body = mvc.perform(signedInPut("{\"kind\":\"bogus\",\"itemKey\":\"ESSA-ESGG\",\"data\":{\"origin\":\"ESSA\"}}"))
                 .andReturn().getResponse().getContentAsString();
         assertThat(body).doesNotContain(profileId()).doesNotContain(subject);
+    }
+
+    @Test
+    void the121stWriteInAMinuteIs429WithTheGenericBody() throws Exception {
+        // The clock is fixed, so every write lands in the same minute.
+        for (int i = 0; i < ProfileWriteRateLimiter.MAX_WRITES_PER_MINUTE; i++) {
+            mvc.perform(signedInDelete()).andExpect(status().isNoContent());
+        }
+        String body = mvc.perform(signedInPut("{\"kind\":\"route\",\"itemKey\":\"ESSA-ESGG\",\"data\":" + ROUTE_DATA + "}"))
+                .andExpect(status().isTooManyRequests())
+                .andExpect(jsonPath("$.error").value("Too Many Requests"))
+                .andReturn().getResponse().getContentAsString();
+        assertThat(body).doesNotContain(profileId()).doesNotContain(subject);
+        assertThat(favorites.find(new FavoriteRepository.Key(profileId(), "route", "ESSA-ESGG")))
+                .as("a refused write stores nothing")
+                .isEmpty();
     }
 }

@@ -190,8 +190,9 @@ class ProfileSecurityChainTest {
     void anAnonymousVisitSetsNoSessionCookie() throws Exception {
         // IF_REQUIRED: nothing asks for a session on a map-only visit, so no cookie.
         assertThat(send("GET", "/api/flights/live").headers().allValues("Set-Cookie"))
-                .as("an anonymous read must not create a session")
-                .noneMatch(cookie -> cookie.startsWith("FT_SESSION="));
+                .as("an anonymous read must not create a session or a sign-in binding")
+                .noneMatch(cookie -> cookie.startsWith("FT_SESSION="))
+                .noneMatch(cookie -> cookie.startsWith(BoundedAuthorizationRequestRepository.COOKIE_NAME + "="));
     }
 
     @Test
@@ -202,8 +203,9 @@ class ProfileSecurityChainTest {
         HttpResponse<String> response = send("GET", "/api/profile");
         assertThat(response.statusCode()).isEqualTo(401);
         assertThat(response.headers().allValues("Set-Cookie"))
-                .as("an anonymous profile read must not create a session")
-                .noneMatch(cookie -> cookie.startsWith("FT_SESSION="));
+                .as("an anonymous profile read must not create a session or a sign-in binding")
+                .noneMatch(cookie -> cookie.startsWith("FT_SESSION="))
+                .noneMatch(cookie -> cookie.startsWith(BoundedAuthorizationRequestRepository.COOKIE_NAME + "="));
     }
 
     @Test

@@ -160,10 +160,26 @@ export function loadList<T>(key: string): T[] {
   return [];
 }
 
+/**
+ * Told about every saveList with the list's previous and next value. Only
+ * profile.ts sets one, and only while signed in (its write-through); with no
+ * listener, as for every signed-out visit, saveList does exactly what it did
+ * before.
+ */
+export type SaveListener = (key: string, prev: unknown[], next: unknown[]) => void;
+let saveListener: SaveListener | null = null;
+
+export function setSaveListener(listener: SaveListener | null): void {
+  saveListener = listener;
+}
+
 /** Writes a list to both stores: localStorage whole, the cookie compact and capped. */
 export function saveList<T>(key: string, list: T[]): void {
+  const listener = saveListener;
+  const prev = listener ? (readLocal<T>(key) ?? []) : [];
   writeLocal(key, list);
   writeCookie(cookieNameFor(key), serializeForCookie(list));
+  listener?.(key, prev, list);
 }
 
 /**
