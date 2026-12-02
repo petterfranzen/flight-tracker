@@ -216,9 +216,13 @@ test.describe("opening view in the app", () => {
     await page.goto("/");
     await waitForMapReady(page);
     // The boot screen waves itself away on its own timers (bootScreen.ts), which
-    // a frozen clock holds: run them out before the map is reachable.
-    await page.clock.runFor(3_200);
-    await page.waitForSelector("body:not(:has(.boot-screen))", { timeout: 15_000 }); // it covers the map until then
+    // a frozen clock holds. Its dismiss timer is only scheduled once the first
+    // data and the basemap are in, which can land after a single runFor on a
+    // busy machine, so keep running the clock until the screen is gone.
+    await expect(async () => {
+      await page.clock.runFor(1_000);
+      await expect(page.locator(".boot-screen")).toHaveCount(0, { timeout: 500 });
+    }).toPass({ timeout: 20_000 }); // it covers the map until then
     const box = (await page.locator(".map-container").boundingBox())!;
     const cx = box.x + box.width / 2;
     const cy = box.y + box.height / 2;

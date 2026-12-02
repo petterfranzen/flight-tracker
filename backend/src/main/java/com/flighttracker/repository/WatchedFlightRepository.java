@@ -110,6 +110,33 @@ public class WatchedFlightRepository {
         }
     }
 
+    /**
+     * Adds one watched flight only when the profile does not hold its key yet;
+     * an existing row is left untouched (the merge's "server row wins", step
+     * 5b-3). A write from the start, like {@code FavoriteRepository.insertIfAbsent},
+     * so a transaction never upgrades a read snapshot. A new key past the cap
+     * writes nothing and throws {@link ProfileLimitException}.
+     */
+    public void insertIfAbsent(Key key, String label) {
+        ProfileLimits.checkWatchedFlight(key.flightNumber(), key.flightDate(), key.airport(), label);
+        int written = key.bind(jdbcClient.sql("""
+                INSERT INTO watched_flight
+                    (profile_id, flight_number, flight_date, airport, label, updated_at)
+                SELECT :profileId, :flightNumber, :flightDate, :airport, :label, :now
+                WHERE (SELECT COUNT(*) FROM watched_flight WHERE profile_id = :profileId) < :max
+                ON CONFLICT (profile_id, flight_number, flight_date, airport) DO NOTHING
+                """))
+                .param("label", label)
+                .param("now", clock.millis())
+                .param("max", ProfileLimits.MAX_WATCHED_FLIGHTS_PER_PROFILE)
+                .update();
+        if (written == 0 && find(key).isEmpty()) {
+            throw new ProfileLimitException(ProfileLimitException.Reason.TOO_MANY_ROWS, "watchedFlights",
+                    "a profile may hold at most " + ProfileLimits.MAX_WATCHED_FLIGHTS_PER_PROFILE
+                            + " watched flights");
+        }
+    }
+
     public int delete(Key key) {
         return key.bind(jdbcClient.sql("""
                 DELETE FROM watched_flight

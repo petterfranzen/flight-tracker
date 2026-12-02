@@ -12,7 +12,7 @@ Layout on the box:
 /opt/flight-tracker/app/current.jar      symlink -> releases/<sha>.jar
 /opt/flight-tracker/app/previous.jar     symlink -> releases/<sha>.jar (rollback target)
 /opt/flight-tracker/app/releases/        up to 5 kept jars, oldest pruned after each successful deploy
-/etc/flight-tracker/env                  OPENSKY_CLIENT_ID/SECRET, the HMAC peppers (root:flighttracker, 0640)
+/etc/flight-tracker/env                  OPENSKY_CLIENT_ID/SECRET, optional sign-in settings, the HMAC peppers (root:flighttracker, 0640)
 /etc/systemd/system/flight-tracker.service
 /var/lib/flight-tracker/                 StateDirectory: flighttracker.db (+ -wal/-shm)
 /usr/local/sbin/cloudflared-patch.sh     patch rule: upgrade cloudflared only once its release is 24 h old
@@ -28,6 +28,34 @@ through CI, by setting `SSH_ORIGINAL_COMMAND` the same way sshd would:
 sudo SSH_ORIGINAL_COMMAND=status   /opt/flight-tracker/bin/deploy.sh
 sudo SSH_ORIGINAL_COMMAND=rollback /opt/flight-tracker/bin/deploy.sh
 ```
+
+## Turning on social login (one time)
+
+Optional sign-in is off until you do this. Design: section9-hq #84; the user
+side is "Optional sign-in" in the main README. Do it after the domain move,
+so the callback URLs are final. `<host>` is the production domain.
+
+1. Google: Cloud Console -> APIs & Services -> Credentials -> Create OAuth
+   client ID -> Web application. Authorized redirect URI:
+   `https://<host>/login/oauth2/code/google`.
+2. GitHub: Settings -> Developer settings -> OAuth Apps -> New OAuth App.
+   Authorization callback URL: `https://<host>/login/oauth2/code/github`.
+3. Add to `/etc/flight-tracker/env` (see `env.example` for the comments):
+   `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GITHUB_CLIENT_ID`,
+   `GITHUB_CLIENT_SECRET`, `FLIGHTTRACKER_PUBLIC_BASE_URL=https://<host>`, and a
+   pepper from `openssl rand -base64 32` as `FLIGHTTRACKER_SUBJECT_PEPPER`.
+   A provider with no id and secret simply stays off. Keep the pepper: changing
+   it makes every existing profile unreachable. Never commit any of these.
+4. Decide D3 (whether a further security review is needed; section9-hq #261).
+5. Test sign-in in the iOS home-screen app (section9-hq #485).
+6. Set `FLIGHTTRACKER_PROFILE_ENABLED=true` in the same file. The app refuses
+   to start with the flag on and no pepper.
+7. `sudo systemctl restart flight-tracker`, then check
+   `curl -fsS https://<host>/api/health` reports the expected `version` and
+   `curl -fsS https://<host>/api/auth/providers` lists the providers you set up.
+   A restart signs everyone out.
+8. Rollback: set the flag to `false` (or remove it) and restart. Stored
+   profiles stay in the database.
 
 ## Logs
 

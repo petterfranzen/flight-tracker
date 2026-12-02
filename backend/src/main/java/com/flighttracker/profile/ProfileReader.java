@@ -56,6 +56,17 @@ public class ProfileReader {
         return new ProfileSnapshot(provider, favoriteItems(profile.id()), watchedItems(profile.id()));
     }
 
+    /**
+     * The signed-in user's data export (5c-1, D4): the read plus when the profile
+     * was created. Like the read, a profile the server has never seen is created
+     * first, so the export is never a 404.
+     */
+    public ProfileExport export(String provider, String subject) {
+        Profile profile = resolver.resolve(provider, subject);
+        return new ProfileExport(provider, profile.createdAt(),
+                favoriteItems(profile.id()), watchedItems(profile.id()));
+    }
+
     private List<ProfileSnapshot.FavoriteItem> favoriteItems(String profileId) {
         return favorites.findByProfileId(profileId).stream().map(this::toFavoriteItem).toList();
     }

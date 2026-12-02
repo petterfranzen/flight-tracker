@@ -1,6 +1,6 @@
 // Optional social login, black box (social login step 4, tasks 2 and 3). A
 // *second* jar, with the profile flag on and its Google registration pointed at
-// the suite's hermetic fake OIDC provider, is driven over HTTP alone. Three
+// the suite's hermetic fake OIDC provider, is driven over HTTP alone. Four
 // things are proved here:
 //
 //  * the happy path -- an anonymous profile read is a 401, the app's own
@@ -15,7 +15,11 @@
 //  * every way a login can be refused (a tampered state, a wrong nonce, issuer,
 //    audience, an expired token, a token signed with an unknown key) lands on the
 //    same relative `/?error` redirect with nobody signed in -- and, with the flag
-//    on, `POST /api/health` keeps its 405 rather than becoming a CSRF 403.
+//    on, `POST /api/health` keeps its 405 rather than becoming a CSRF 403;
+//  * the profile API (step 5, task 11) -- a favourite and a watched flight
+//    written with the CSRF token and read back, the first-sign-in merge, the
+//    export as an attachment with no server-side key in it, and the account
+//    delete, after which the profile read is a 401.
 //
 // It deliberately does not use `BASE_URL` or `support/config.js`: those point at
 // the shared jar on 8080, which does not have this feature configured, and
@@ -266,4 +270,86 @@ for (const rejected of REJECTED_LOGINS) {
 test("the flag-on chain keeps POST /api/health a 405, not a CSRF 403", { skip }, async () => {
   const res = await hop(`${app.baseUrl}/api/health`, null, { method: "POST" });
   assert.equal(res.res.status, 405, "CSRF protection must be scoped away from /api/health");
+});
+
+/** A state-changing request with the CSRF cookie echoed back, as the SPA sends it. */
+function write(jar, method, path, body) {
+  const headers = { [CSRF_HEADER]: jar.value(CSRF_COOKIE) };
+  const init = { method, headers };
+  if (body !== undefined) {
+    headers["content-type"] = "application/json";
+    init.body = JSON.stringify(body);
+  }
+  return hop(`${app.baseUrl}${path}`, jar, init);
+}
+
+async function readProfile(jar) {
+  const { res } = await hop(`${app.baseUrl}/api/profile`, jar);
+  assert.equal(res.status, 200, "the profile read must answer while signed in");
+  return res.json();
+}
+
+// The profile API end to end (social login step 5, task 11): every write goes
+// through the flag-on chain with its CSRF token, and every effect is read back
+// through the API. It runs last and ends by deleting the account, so the shared
+// subject is a brand-new profile again for anyone who logs in after it.
+test("the profile API: favourite, watched flight, merge, export, then account delete", { skip }, async () => {
+  const jar = createJar();
+  await login(jar);
+  assert.ok(jar.value(CSRF_COOKIE), "the flag-on chain must have handed out an XSRF-TOKEN cookie");
+
+  // A favourite, read back in the shape it was written.
+  const favorite = { kind: "route", itemKey: "ARN-LHR", data: { from: "ARN", to: "LHR" } };
+  assert.equal((await write(jar, "PUT", "/api/profile/favorite", favorite)).res.status, 200);
+  assert.deepEqual((await readProfile(jar)).favorites, [favorite]);
+
+  // A watched flight: put, read back, delete, gone. A far-future date keeps the
+  // 7-day watched-flight prune away from it.
+  const watched = { flightNumber: "SK1415", flightDate: "2099-06-01", airport: "ARN", label: "bb watched" };
+  assert.equal((await write(jar, "PUT", "/api/profile/watched", watched)).res.status, 200);
+  assert.deepEqual((await readProfile(jar)).watched, [watched]);
+  const watchedQuery = new URLSearchParams({
+    flightNumber: watched.flightNumber,
+    flightDate: watched.flightDate,
+    airport: watched.airport,
+  });
+  assert.equal((await write(jar, "DELETE", `/api/profile/watched?${watchedQuery}`)).res.status, 204);
+  assert.deepEqual((await readProfile(jar)).watched, []);
+
+  // The merge: the browser's local lists, unioned with the profile. The server's
+  // own row wins on an equal key, so the posted copy of the favourite changes nothing.
+  const localFavorite = { kind: "aircraft", itemKey: "4ca123", data: { note: "local" } };
+  const merge = await write(jar, "POST", "/api/profile/merge", {
+    favorites: [{ ...favorite, data: { from: "local copy" } }, localFavorite],
+    watched: [watched],
+  });
+  assert.equal(merge.res.status, 200);
+  const merged = await merge.res.json();
+  const byKey = (a, b) => `${a.kind}/${a.itemKey}`.localeCompare(`${b.kind}/${b.itemKey}`);
+  assert.deepEqual([...merged.favorites].sort(byKey), [favorite, localFavorite].sort(byKey));
+  assert.deepEqual(merged.watched, [watched]);
+  const afterMerge = await readProfile(jar);
+  assert.deepEqual([...afterMerge.favorites].sort(byKey), [favorite, localFavorite].sort(byKey));
+  assert.deepEqual(afterMerge.watched, [watched]);
+
+  // The export: a JSON attachment with the person's data and none of the
+  // server-side keys (no profile id, no subject, no subject hash).
+  const exported = await hop(`${app.baseUrl}/api/profile/export`, jar);
+  assert.equal(exported.res.status, 200);
+  assert.match(exported.res.headers.get("content-disposition") ?? "", /^attachment;/, "the export must be an attachment");
+  const text = await exported.res.text();
+  const body = JSON.parse(text);
+  assert.deepEqual(Object.keys(body), ["provider", "createdAt", "favorites", "watched"]);
+  assert.equal(body.provider, "google");
+  assert.deepEqual([...body.favorites].sort(byKey), [favorite, localFavorite].sort(byKey));
+  assert.deepEqual(body.watched, [watched]);
+  assert.ok(!text.includes(SUBJECT), "the export must not carry the provider subject");
+  assert.doesNotMatch(text, /"(id|profileId|subject|subjectHash|subject_hash)"/, "the export must name no server-side key");
+  assert.doesNotMatch(text, /\b[0-9a-f]{64}\b/i, "the export must not carry a subject hash");
+
+  // The account delete: a 204 that signs out, after which the profile read is a 401.
+  const deleted = await write(jar, "DELETE", "/api/profile");
+  assert.equal(deleted.res.status, 204);
+  assert.ok(setsSessionCookie(deleted.rawCookies), "the account delete must clear the session cookie");
+  assert.equal((await hop(`${app.baseUrl}/api/profile`, jar)).res.status, 401, "a deleted account is signed out");
 });

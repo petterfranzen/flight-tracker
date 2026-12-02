@@ -102,4 +102,31 @@ class ProfileWriteBodyLimitFilterTest {
                 response, readingChain(new AtomicBoolean()));
         assertThat(response.getStatus()).isEqualTo(413);
     }
+
+    @Test
+    void theMergeHasItsOwnLargerCap() throws Exception {
+        // A full first-sign-in merge is far over the single-write cap, so the merge gets its own.
+        MockHttpServletResponse atCap = new MockHttpServletResponse();
+        AtomicBoolean reached = new AtomicBoolean();
+        filter.doFilter(write("/api/profile/merge", body((int) ProfileWriteBodyLimitFilter.MAX_MERGE_BODY_BYTES)),
+                atCap, readingChain(reached));
+        assertThat(reached).isTrue();
+        assertThat(atCap.getStatus()).isEqualTo(200);
+
+        MockHttpServletResponse overCap = new MockHttpServletResponse();
+        filter.doFilter(write("/api/profile/merge", body((int) ProfileWriteBodyLimitFilter.MAX_MERGE_BODY_BYTES + 1)),
+                overCap, readingChain(new AtomicBoolean()));
+        assertThat(overCap.getStatus()).isEqualTo(413);
+
+        MockHttpServletRequest chunked = new MockHttpServletRequest("POST", "/api/profile/merge") {
+            @Override
+            public long getContentLengthLong() {
+                return -1;
+            }
+        };
+        chunked.setContent(body((int) ProfileWriteBodyLimitFilter.MAX_MERGE_BODY_BYTES + 1));
+        MockHttpServletResponse streamed = new MockHttpServletResponse();
+        filter.doFilter(chunked, streamed, readingChain(new AtomicBoolean()));
+        assertThat(streamed.getStatus()).as("the counting stream uses the merge cap too").isEqualTo(413);
+    }
 }

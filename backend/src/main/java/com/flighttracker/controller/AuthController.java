@@ -2,11 +2,7 @@ package com.flighttracker.controller;
 
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
-import jakarta.servlet.http.HttpSession;
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
-import org.springframework.http.HttpHeaders;
-import org.springframework.http.ResponseCookie;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -25,6 +21,9 @@ import org.springframework.web.bind.annotation.RestController;
  * a POST with no token is a {@code 403}, exactly like {@code POST /api/profile},
  * while no other path gains a CSRF requirement.
  *
+ * <p>The session handling itself is {@link SessionSignOut}, shared with the account
+ * delete ({@code DELETE /api/profile}, step 5c-2).
+ *
  * <p>Spring Security's own {@code LogoutFilter} and its generated {@code GET
  * /logout} page stay disabled — this endpoint is the app's whole sign-out story.
  *
@@ -36,53 +35,15 @@ import org.springframework.web.bind.annotation.RestController;
 @ConditionalOnProperty(prefix = "flighttracker.profile", name = "enabled", havingValue = "true")
 public class AuthController {
 
-    private final String sessionCookieName;
-    private final String sessionCookiePath;
-    private final boolean sessionCookieSecure;
-    private final boolean sessionCookieHttpOnly;
-    private final String sessionCookieSameSite;
+    private final SessionSignOut signOut;
 
-    public AuthController(
-            @Value("${server.servlet.session.cookie.name:JSESSIONID}") String sessionCookieName,
-            @Value("${server.servlet.session.cookie.path:/}") String sessionCookiePath,
-            @Value("${server.servlet.session.cookie.secure:false}") boolean sessionCookieSecure,
-            @Value("${server.servlet.session.cookie.http-only:true}") boolean sessionCookieHttpOnly,
-            @Value("${server.servlet.session.cookie.same-site:}") String sessionCookieSameSite) {
-        this.sessionCookieName = sessionCookieName;
-        this.sessionCookiePath = sessionCookiePath;
-        this.sessionCookieSecure = sessionCookieSecure;
-        this.sessionCookieHttpOnly = sessionCookieHttpOnly;
-        this.sessionCookieSameSite = sessionCookieSameSite;
+    public AuthController(SessionSignOut signOut) {
+        this.signOut = signOut;
     }
 
     @PostMapping("/logout")
     public ResponseEntity<Void> logout(HttpServletRequest request, HttpServletResponse response) {
-        HttpSession session = request.getSession(false);
-        if (session != null) {
-            session.invalidate();
-        }
-        response.addHeader(HttpHeaders.SET_COOKIE, clearedSessionCookie().toString());
+        signOut.signOut(request, response);
         return ResponseEntity.noContent().build();
-    }
-
-    /**
-     * The session cookie as a browser-clearing one: same name and path as the
-     * cookie the container set, empty value and {@code Max-Age=0}, so the browser
-     * drops it. Attributes mirror the app's own session cookie config.
-     */
-    private ResponseCookie clearedSessionCookie() {
-        ResponseCookie.ResponseCookieBuilder builder = ResponseCookie.from(sessionCookieName, "")
-                .path(sessionCookiePath)
-                .maxAge(0);
-        if (sessionCookieHttpOnly) {
-            builder.httpOnly(true);
-        }
-        if (sessionCookieSecure) {
-            builder.secure(true);
-        }
-        if (sessionCookieSameSite != null && !sessionCookieSameSite.isBlank()) {
-            builder.sameSite(sessionCookieSameSite);
-        }
-        return builder.build();
     }
 }

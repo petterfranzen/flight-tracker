@@ -30,7 +30,8 @@ const BBOX = "latMin=54&latMax=66&lonMin=10&lonMax=25";
 const REQUIRED_HEADERS = [
   ["x-content-type-options", /nosniff/],
   ["referrer-policy", /strict-origin-when-cross-origin/],
-  ["permissions-policy", /camera=\(\)/],
+  // The page needs camera and location for itself ("locate me", "Point at a plane").
+  ["permissions-policy", /^(?=.*\bcamera=\(self\))(?=.*\bgeolocation=\(self\))(?=.*\bmicrophone=\(\))/],
 ];
 
 test("security headers are on / and /api/health", async (t) => {

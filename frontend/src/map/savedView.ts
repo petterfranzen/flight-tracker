@@ -8,7 +8,7 @@ import type { FlightMap } from "./map";
  * visit opens there instead of wherever the server's IP lookup guesses
  * (section9-hq#447: a Swedish ISP address that geolocates to the wrong city
  * beat the Stockholm default). The order the opening view is chosen in lives in
- * main.ts `applyInitialView`.
+ * map/openingView.ts `applyOpeningView`.
  *
  * Only the centre and zoom are kept, rounded: 0.01° of latitude is about a
  * kilometre, so a rounded centre is a map position, never the locate button's

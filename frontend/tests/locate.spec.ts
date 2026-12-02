@@ -16,12 +16,14 @@ const PHONE = { width: 390, height: 844 };
 const MADRID = { latitude: 40.4168, longitude: -3.7038 };
 
 test("the button centres the map on the mocked position and draws the dot", async ({ page, context }) => {
-  await context.grantPermissions(["geolocation"]);
   await context.setGeolocation(MADRID);
   await page.setViewportSize(PHONE);
   await mockFlightApi(page);
   await page.goto("/");
   await waitForMapReady(page, 60_000);
+  // Granted only now: with location already allowed at start, the opening
+  // view itself would open on the position (map/openingView.ts coarseFix).
+  await context.grantPermissions(["geolocation"]);
 
   // Sanity: nothing drew a dot before the tap, and the opening view (the
   // fixed default centre) is nowhere near the mocked position.
