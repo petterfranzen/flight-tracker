@@ -4,13 +4,11 @@ import type { AppState } from "./state/appState";
 import { h, clear } from "./ui/h";
 import { toggleFavoriteAircraft, toggleFavoriteRoute } from "./favorites";
 import { loadWatched, saveWatched, watchKey, type WatchedFlight } from "./watchlist";
-import type { AirportSelection, Bounds, LiveMarker, LiveOverview, SelectedPosition } from "./types/flight";
+import type { AirportSelection, LiveMarker, LiveOverview, SelectedPosition } from "./types/flight";
 import {
   fetchAircraftDossier,
   fetchAirportInfo,
-  fetchLiveOverview,
   fetchLiveCount,
-  fetchLivePositions,
   fetchPollingStatus,
   restartPolling,
   searchSchedule,
@@ -24,22 +22,18 @@ import { chooseChannel, observeFlight } from "./notify/detect";
 import { commitNotifyPoll, type NotifyOutcome } from "./notify/poll";
 import { applyStandaloneViewport } from "./ui/standaloneViewport";
 import { boundsFromMap, createFollowSelected, createMap, GPUInitializationError } from "./map/map";
-import { createPlaneLayer, planeBoxSize } from "./map/planes";
-import { declutterCellDeg, newDeclutterMemory, pickNonOverlapping, spacingKey, spacingLevel, type Candidate } from "./map/declutter";
+import { createPlaneLayer } from "./map/planes";
+import { newDeclutterMemory } from "./map/declutter";
+import { pickDrawSet } from "./map/drawSet";
 import { perf, resetPerf } from "./map/perf";
 import { isSmallScreen } from "./map/screen";
 import { mountSavedView } from "./map/savedView";
 import { applyOpeningView } from "./map/openingView";
-import { createTrafficState, setOverviewPlanes } from "./map/traffic";
-import { agedIds, findShadowedIds, isActiveTraffic, OVERLAP_MIN_ZOOM } from "./map/staleness";
-import { hiddenLandedIds } from "./map/landed";
-import { inBounds, newerOf, padBounds, stamp, type AsOfMarker, type AsOfOverview } from "./map/asOf";
+import { createTrafficState } from "./map/traffic";
+import { agedIds } from "./map/staleness";
 import { createRouteLayer } from "./map/route";
 import { displayedPosition } from "./map/gatePlacement";
 import { createUncertaintyLayer } from "./map/uncertainty";
-import { keepCellWinners } from "./map/cellWinners";
-import { snapBounds, ViewCache, type CachedView } from "./map/viewCache";
-import { holdOverviewFrame, newOverviewHold } from "./map/overviewHold";
 import * as scaleBar from "./ui/scaleBar";
 import * as dock from "./ui/dock";
 import * as flightSearch from "./ui/flightSearch";
@@ -62,6 +56,7 @@ import { createGateTracker } from "./selection/gate";
 import { createTrail } from "./selection/trail";
 import { createSelectionPolls } from "./selection/polls";
 import { createLivePushes } from "./livePushes";
+import { createViewportData } from "./map/viewportData";
 // Self-hosted cyberpunk face (latin subset).
 import "@fontsource/jetbrains-mono/latin-500.css";
 import "@fontsource/jetbrains-mono/latin-600.css";
@@ -96,12 +91,6 @@ const DIALOG_STOP_MS = 5 * 60_000;
 // every aircraft in view. There are no clusters: planes whose icons would
 // overlap are hidden, the first discovered one stays (map/declutter.ts).
 const CLUSTER_FETCH_MAX_ZOOM = 8;
-
-// The map zooms fractionally; overview requests and their cache entries are
-// per whole level, the nearest one that still uses the overview.
-function overviewZoom(zoom: number): number {
-  return Math.min(Math.round(zoom), CLUSTER_FETCH_MAX_ZOOM - 1);
-}
 
 // A drag or wheel-zoom fires a burst of moveends; only the one the user
 // settles on is worth a request.
@@ -210,21 +199,29 @@ function boot(): void {
   // ---- local mutable state (the original's useRef/useState-outside-store) ----
   // What the map draws, the view it draws it for and the fill window (src/map/traffic.ts).
   const traffic = createTrafficState();
-  let viewportAbort: AbortController | null = null;
 
-  // Per zoom for the overview (its cell size depends on it); for individual aircraft
-  // any z>=CLUSTER_FETCH_MAX_ZOOM entry whose bbox covers the view will do,
-  // so zooming in is served entirely from the parent view's data.
-  const clusterCache = new ViewCache<AsOfOverview>(VIEW_CACHE_MAX_ENTRIES, VIEW_CACHE_MAX_AGE_MS);
-  const liveCache = new ViewCache<AsOfMarker[]>(VIEW_CACHE_MAX_ENTRIES, VIEW_CACHE_MAX_AGE_MS);
-  let lastAppliedView: CachedView<unknown> | null = null;
-  // The overview's frame is held across refreshes and across the zoom-8
-  // threshold, so a plane that lands or drops out of the cell thinning stays
-  // on screen (see map/overviewHold.ts).
-  const overviewHold = newOverviewHold<AsOfMarker>();
-  function sourceAt(): "overview" | "live" {
-    return traffic.zoom < CLUSTER_FETCH_MAX_ZOOM ? "overview" : "live";
-  }
+  // ---- viewport data (src/map/viewportData.ts) ----
+  // Inert at construction: nothing is fetched until the first viewport change.
+  const viewportData = createViewportData({
+    store,
+    traffic,
+    renderAircraftLayer: () => renderAircraftLayer(),
+    clearArrivals: () => livePushes.clearArrivals(),
+    appendTrail: (p) => trail.append(p),
+    scheduleViewportFetch: (immediate) => fetchCycle.scheduleViewportFetch(immediate),
+    cancelViewportFetch: () => fetchCycle.cancelViewportFetch(),
+    getMinZoom: () => map.getMinZoom(),
+    boundsAt: (zoom) => map.boundsAt(zoom),
+    CLUSTER_FETCH_MAX_ZOOM,
+    RENDER_MARGIN,
+    VIEW_CACHE_FRESH_MS,
+    LIVE_CACHE_FRESH_MS,
+    VIEW_CACHE_MAX_AGE_MS,
+    VIEW_CACHE_MAX_ENTRIES,
+    PREFETCH_DELAY_MS,
+    FILL_SETTLE_MS,
+    FILL_MIN_SNAPSHOT,
+  });
 
   // ---- live push feed (src/livePushes.ts) ----
   // Inert at construction: no timer starts until the first frame.
@@ -252,78 +249,25 @@ function boot(): void {
     // At its confirmed gate, not at its last (old) report: a display state only.
     const selectedPos = reportedPos ? displayedPosition(reportedPos, gate.currentGateDisplay()) : null;
     const nowMs = Date.now();
-    // Only what's on screen (plus a margin, so a short drag doesn't reveal
-    // empty edges before moveend re-renders). `positions` can hold a wider
-    // area than the view — a cached parent view when zooming in.
-    const view = traffic.bounds ? padBounds(traffic.bounds, RENDER_MARGIN) : null;
-    // Zoomed out the server's thinned-out overview is the source; zoomed in,
-    // the viewport's /live snapshot. Each stands in for the other until its
-    // own data arrives, so a zoom never blanks the map.
-    const zoomedOut = traffic.zoom < CLUSTER_FETCH_MAX_ZOOM;
-    const useOverview = traffic.overviewPlanes.length > 0 && (zoomedOut || traffic.positions.size === 0);
-    const source = useOverview ? traffic.overviewPlanes : Array.from(traffic.positions.values());
-    // Watched flights' own live positions (see pollWatched): a watched plane may
-    // sit outside the current viewport's data, and it is drawn either way.
     const watchedIds = watchFollow.watchedIcao24s();
-    const knownIds = new Set(source.map((p) => p.icao24));
-    const watchedExtra = Array.from(watchFollow.watchedLive.values()).filter((p) => p.icao24 !== selectedId && !knownIds.has(p.icao24));
-    const all = watchedExtra.length > 0 ? source.concat(watchedExtra) : source;
-    const inView = all.filter((p) => p.icao24 !== selectedId && (!view || inBounds(view, p.latitude, p.longitude)));
-    // An aircraft with a newer one on top of it is a ghost: not drawn at all
-    // (see map/staleness.ts). Only where 20 m is visible. A watched plane is
-    // never a ghost.
-    // A plane that landed (or went quiet on the ground) and has not reported
-    // since is dropped: it is drawn at its last report, which for one that
-    // left coverage on the ground is the runway end, hours ago (see
-    // map/landed.ts). A plane a provider put at a gate is kept (its gate is
-    // known, and the gate display draws it there once selected), and a watched
-    // plane is kept regardless.
-    const hidden = hiddenLandedIds(inView, nowMs);
-    const shown = hidden.size > 0 ? inView.filter((p) => !hidden.has(p.icao24) || watchedIds.has(p.icao24)) : inView;
-    const shadowStart = performance.now();
-    const shadowed = traffic.zoom >= OVERLAP_MIN_ZOOM ? findShadowedIds(shown) : null;
-    const candidates = shadowed && shadowed.size > 0 ? shown.filter((p) => !shadowed.has(p.icao24) || watchedIds.has(p.icao24)) : shown;
-    perf.parts.shadowed += performance.now() - shadowStart;
-
-    // Where two planes' icons would overlap, only the first discovered is
-    // drawn; the selected one is always drawn and hides whatever is under it.
-    const projectStart = performance.now();
-    const points: Candidate[] = candidates.map((p) => {
-      const pt = map.project(p.latitude, p.longitude);
-      return { icao24: p.icao24, x: pt.x, y: pt.y, active: isActiveTraffic(p, nowMs) };
+    // Which planes are drawn (map/drawSet.ts).
+    const { drawn, spacingBox, spacingKey: spacingKeyFor } = pickDrawSet({
+      traffic,
+      selectedId,
+      selectedPos,
+      watchedIds,
+      watchedLive: watchFollow.watchedLive,
+      nowMs,
+      project: (lat, lon) => map.project(lat, lon),
+      maxDrawn: isSmallScreen() ? MAX_DRAWN_MARKERS_SMALL_SCREEN : MAX_DRAWN_MARKERS,
+      memory: declutterMemory,
+      CLUSTER_FETCH_MAX_ZOOM,
+      RENDER_MARGIN,
     });
-    const fixed = selectedPos ? [map.project(selectedPos.latitude, selectedPos.longitude)] : [];
-    perf.parts.project += performance.now() - projectStart;
-    // Watched planes are placed like the selected one: nothing is drawn over
-    // them, and they are kept whatever the spacing does.
-    for (const p of candidates) if (watchedIds.has(p.icao24)) fixed.push(map.project(p.latitude, p.longitude));
-    // The spacing belongs to the zoom level and the cap: a pan that keeps both
-    // keeps it too, so the planes already drawn stay where they are and only
-    // the newcomers are spaced further apart when the cap is passed. The box it
-    // is measured in and the key it is stored under come from the same whole
-    // level (spacingLevel), so a pinch inside one level leaves neither stale
-    // against the other, and the source is part of the key so the 7.5-8.0
-    // overview band does not hand its spacing to the live source above it.
-    const maxDrawn = isSmallScreen() ? MAX_DRAWN_MARKERS_SMALL_SCREEN : MAX_DRAWN_MARKERS;
-    // The box and the key both come from the whole level (spacingLevel); the key
-    // also names the source actually being picked. Test hook: tests read what
-    // this render used (tests/helpers.ts declutterSpacing) -- the wiring itself
-    // is what those specs guard, so a reverted call site fails them.
-    const spacingBox = planeBoxSize(spacingLevel(traffic.zoom));
-    const spacingKeyFor = spacingKey(useOverview ? "overview" : "live", traffic.zoom, maxDrawn);
-    const declutterStart = performance.now();
-    const keep = pickNonOverlapping(points, fixed, spacingBox, maxDrawn, declutterMemory, spacingKeyFor);
+    // Test hook: tests read what this render used (tests/helpers.ts
+    // declutterSpacing) -- the wiring itself is what those specs guard, so a
+    // reverted call site fails them.
     map.declutterSpacing = { box: spacingBox, key: spacingKeyFor, spacing: declutterMemory.spacing };
-    const declutterMs = performance.now() - declutterStart;
-    perf.parts.declutter += declutterMs;
-    perf.declutter.calls++;
-    perf.declutter.totalMs += declutterMs;
-    perf.declutter.lastMs = declutterMs;
-    if (declutterMs > perf.declutter.maxMs) perf.declutter.maxMs = declutterMs;
-    // A watched plane is always drawn: exempt from the marker cap and declutter.
-    const filterStart = performance.now();
-    const drawn = candidates.filter((p) => keep.has(p.icao24) || watchedIds.has(p.icao24));
-    perf.parts.filter += performance.now() - filterStart;
 
     const updateStart = performance.now();
     planeLayer.update({
@@ -340,207 +284,6 @@ function boot(): void {
     perf.render.totalMs += renderMs;
     perf.render.lastMs = renderMs;
     if (renderMs > perf.render.maxMs) perf.render.maxMs = renderMs;
-  }
-
-  // ---- fetch lifecycle ----
-  function applyLiveSnapshot(list: AsOfMarker[]): void {
-    // The snapshot is the whole truth for this view: frames held for it are
-    // superseded. It opens the fill window only for a view change that lands a
-    // real set; the opening view, and an empty or sparse snapshot, never hold
-    // anything back.
-    livePushes.clearArrivals();
-    traffic.fillUntil = traffic.liveSnapshotSeen && traffic.viewChanged && list.length >= FILL_MIN_SNAPSHOT ? Date.now() + FILL_SETTLE_MS : 0;
-    traffic.liveSnapshotSeen = true;
-    traffic.viewChanged = false;
-    if (traffic.overviewPlanes.length > 0) setOverviewPlanes(traffic, []); // the snapshot is the source from here on
-    traffic.drawnSource = "live";
-    const selectedId = store.get("selectedId");
-    const selectedKept = selectedId ? traffic.positions.get(selectedId) : undefined;
-    const previous = new Map(traffic.positions);
-    traffic.positions.clear();
-    for (const p of list) {
-      const existing = previous.get(p.icao24);
-      traffic.positions.set(p.icao24, newerOf(existing, p));
-    }
-    // The selected aircraft stays even if it just left the viewport — its
-    // own priority poll keeps it current.
-    if (selectedKept && !traffic.positions.has(selectedKept.icao24)) traffic.positions.set(selectedKept.icao24, selectedKept);
-    renderAircraftLayer();
-    const current = selectedId ? traffic.positions.get(selectedId) : null;
-    if (current) {
-      const prev = store.get("selectedPos");
-      store.set("selectedPos", prev ? { ...prev, ...current } : { ...current, altitudeM: null, velocityMs: null, verticalRateMs: null });
-      trail.append(current);
-    }
-  }
-
-  function findCachedView(now: number): CachedView<AsOfOverview> | CachedView<AsOfMarker[]> | null {
-    if (!traffic.bounds) return null;
-    return traffic.zoom < CLUSTER_FETCH_MAX_ZOOM
-      ? clusterCache.find(traffic.bounds, (z) => z === overviewZoom(traffic.zoom), now)
-      : liveCache.find(traffic.bounds, (z) => z >= CLUSTER_FETCH_MAX_ZOOM, now);
-  }
-
-  // The overview replaces the zoomed-in snapshot: its aircraft are what is
-  // drawn now, so the snapshot's are dropped (the selected one is kept). What
-  // the response does not return but the map was drawing is held instead of
-  // vanishing (see map/overviewHold.ts), which is also what keeps the frame
-  // whole when the map crosses back down from CLUSTER_FETCH_MAX_ZOOM.
-  function applyOverview(planes: AsOfMarker[]): void {
-    const selectedId = store.get("selectedId");
-    const drawn = traffic.overviewPlanes.concat(Array.from(traffic.positions.values()).filter((p) => p.icao24 !== selectedId));
-    const view = traffic.bounds ? padBounds(traffic.bounds, RENDER_MARGIN) : null;
-    setOverviewPlanes(traffic, holdOverviewFrame(overviewHold, planes, drawn, (p) => !view || inBounds(view, p.latitude, p.longitude), Date.now()));
-    for (const id of Array.from(traffic.positions.keys())) if (id !== selectedId) traffic.positions.delete(id);
-    traffic.drawnSource = "overview";
-    renderAircraftLayer();
-  }
-
-  /** Draws the best cached data for the current view, if any and not already on screen. */
-  function applyCachedView(now: number): CachedView<AsOfOverview> | CachedView<AsOfMarker[]> | null {
-    const hit = findCachedView(now);
-    if (!hit || hit === lastAppliedView) return hit;
-    // A cached view of the *other* source, right after the map crossed the
-    // threshold: it is a full frame of stale planes in place of the one on
-    // screen, which the response then has to replace again. Hold what is
-    // drawn until that response lands (fetchViewport below asks for it).
-    if (traffic.drawnSource && traffic.drawnSource !== sourceAt()) return null;
-    lastAppliedView = hit;
-    if (traffic.zoom < CLUSTER_FETCH_MAX_ZOOM) {
-      applyOverview((hit.data as AsOfOverview).planes);
-    } else {
-      applyLiveSnapshot(hit.data as AsOfMarker[]);
-    }
-    return hit;
-  }
-
-  /**
-   * The one place viewport data is requested. Below CLUSTER_FETCH_MAX_ZOOM
-   * that's the thinned-out overview only — never /live, whose size grows with
-   * the whole tracked fleet; at or above it, /live for exactly the current
-   * viewport (deliberately unpadded: its bbox is what the OpenSky hot poll
-   * covers, and a bigger area costs more credits). Cached views are drawn
-   * first (see ViewCache) and a fresh one skips the request entirely. One
-   * request at a time: a newer viewport aborts the one in flight, and a
-   * poll tick that finds one in flight skips (see fetchFreshData), so
-   * requests never overlap or land out of order.
-   */
-  function fetchViewport(): void {
-    fetchCycle.cancelViewportFetch();
-    if (!traffic.bounds) return;
-    const now = Date.now();
-    const hit = applyCachedView(now);
-    const freshFor = traffic.zoom < CLUSTER_FETCH_MAX_ZOOM ? VIEW_CACHE_FRESH_MS : LIVE_CACHE_FRESH_MS;
-    if (hit && now - hit.fetchedAt < freshFor) {
-      store.set("firstLoadDone", true);
-      prefetchNeighbourOverviews();
-      return;
-    }
-    viewportAbort?.abort();
-    const controller = new AbortController();
-    viewportAbort = controller;
-    const requestZoom = traffic.zoom < CLUSTER_FETCH_MAX_ZOOM ? overviewZoom(traffic.zoom) : Math.round(traffic.zoom);
-    const done = (): void => {
-      if (viewportAbort === controller) viewportAbort = null;
-      store.set("firstLoadDone", true);
-    };
-    if (traffic.zoom < CLUSTER_FETCH_MAX_ZOOM) {
-      const grid = declutterCellDeg(requestZoom, planeBoxSize(requestZoom));
-      const requestBounds = snapBounds(traffic.bounds, grid * 2);
-      // The frame drawn for this zoom and bbox last time (see ViewCache): its
-      // cells keep their winners until they are no longer live and in-cell.
-      const previous = clusterCache.find(requestBounds, (z) => z === requestZoom, now)?.data.planes ?? [];
-      fetchLiveOverview(requestBounds, grid, controller.signal)
-        .then((overview) => {
-          const fetchedAt = Date.now();
-          // Only the response's planes are stamped with this fetch time: a cell
-          // winner kept from `previous` stays where it was drawn, with the older
-          // as-of it was drawn at.
-          const planes: AsOfMarker[] = keepCellWinners(previous, stamp(overview.planes, fetchedAt), grid, fetchedAt);
-          const entry = { zoom: requestZoom, bbox: requestBounds, data: { ...overview, planes }, fetchedAt };
-          clusterCache.put(entry);
-          if (controller.signal.aborted || traffic.zoom >= CLUSTER_FETCH_MAX_ZOOM || overviewZoom(traffic.zoom) !== requestZoom) return;
-          lastAppliedView = entry;
-          applyOverview(planes);
-          prefetchNeighbourOverviews();
-        })
-        .catch(() => {})
-        .finally(done);
-      return;
-    }
-    const requestBounds = traffic.bounds;
-    fetchLivePositions(requestBounds, controller.signal)
-      .then((list) => {
-        const fetchedAt = Date.now();
-        const entry = { zoom: requestZoom, bbox: requestBounds, data: stamp(list, fetchedAt), fetchedAt };
-        liveCache.put(entry);
-        if (controller.signal.aborted || traffic.zoom < CLUSTER_FETCH_MAX_ZOOM) return;
-        lastAppliedView = entry;
-        applyLiveSnapshot(entry.data);
-        prefetchNeighbourOverviews();
-      })
-      .catch(() => {})
-      .finally(done);
-  }
-
-  // Fetches the zoomed-out overview for the zoom level either side of the one
-  // on screen (when that level uses the overview), so a zoom step finds it
-  // cached and draws at once. Quiet: it never touches what is on screen, is
-  // dropped the moment the viewport changes, and skips a level that is cached.
-  let prefetchTimer: ReturnType<typeof setTimeout> | null = null;
-  let prefetchAbort: AbortController | null = null;
-  function cancelPrefetch(): void {
-    if (prefetchTimer) clearTimeout(prefetchTimer);
-    prefetchTimer = null;
-    prefetchAbort?.abort();
-    prefetchAbort = null;
-  }
-  function prefetchNeighbourOverviews(): void {
-    cancelPrefetch();
-    prefetchTimer = setTimeout(() => {
-      prefetchTimer = null;
-      if (!traffic.bounds || document.hidden) return;
-      const controller = new AbortController();
-      prefetchAbort = controller;
-      for (const dz of [-1, 1]) {
-        const z = Math.round(traffic.zoom) + dz;
-        if (z < map.getMinZoom() || z >= CLUSTER_FETCH_MAX_ZOOM) continue;
-        const view = map.boundsAt(z);
-        const cached = clusterCache.find(view, (cz) => cz === z, Date.now());
-        if (cached && Date.now() - cached.fetchedAt < VIEW_CACHE_FRESH_MS) continue;
-        const grid = declutterCellDeg(z, planeBoxSize(z));
-        const requestBounds = snapBounds(view, grid * 2);
-        const previous = clusterCache.find(requestBounds, (cz) => cz === z, Date.now())?.data.planes ?? [];
-        fetchLiveOverview(requestBounds, grid, controller.signal)
-          .then((overview) => {
-            const fetchedAt = Date.now();
-            const planes: AsOfMarker[] = keepCellWinners(previous, stamp(overview.planes, fetchedAt), grid, fetchedAt);
-            clusterCache.put({ zoom: z, bbox: requestBounds, data: { ...overview, planes }, fetchedAt });
-          })
-          .catch(() => {});
-      }
-    }, PREFETCH_DELAY_MS);
-  }
-
-  function handleViewportChange(nextBounds: Bounds, nextZoom: number, immediate = false): void {
-    const wasZoomedOut = traffic.zoom < CLUSTER_FETCH_MAX_ZOOM;
-    traffic.bounds = nextBounds;
-    traffic.zoom = nextZoom;
-    store.set("zoom", nextZoom);
-    if ((nextZoom < CLUSTER_FETCH_MAX_ZOOM) !== wasZoomedOut) lastAppliedView = null;
-    traffic.viewChanged = true;
-    // Frames held for the view we just left are stale: drop them and their timer
-    // rather than let them release into the new view (see clearArrivals).
-    livePushes.clearArrivals();
-    renderAircraftLayer(); // icon sizes and what overlaps change with the zoom: redraw now, independent of the fetch below
-    // A view we've seen recently is drawn right away, before the debounce.
-    applyCachedView(Date.now());
-
-    // Whatever is in flight was for a viewport that no longer exists.
-    cancelPrefetch();
-    viewportAbort?.abort();
-    viewportAbort = null;
-    fetchCycle.scheduleViewportFetch(immediate);
   }
 
   // ---- per-selection lifecycle (history/dossier fetch; the polls are in src/selection/polls.ts) ----
@@ -662,8 +405,8 @@ function boot(): void {
   // ---- fetch cycle (src/fetchCycle.ts) ----
   const fetchCycle = createFetchCycle({
     store,
-    fetchViewport: () => fetchViewport(),
-    viewportInFlight: () => viewportAbort !== null,
+    fetchViewport: () => viewportData.fetchViewport(),
+    viewportInFlight: () => viewportData.viewportInFlight(),
     zoomedOut: () => traffic.zoom < CLUSTER_FETCH_MAX_ZOOM,
     restartPolling: () => restartPolling(),
     viewportDebounceMs: VIEWPORT_DEBOUNCE_MS,
@@ -676,7 +419,7 @@ function boot(): void {
   // ---- map + layers ----
   // Layer order on the map, bottom to top: basemap, airports, the trail,
   // planes, the selected plane (each module adds its layers below the next).
-  const mapController = createMap(mapRoot, handleViewportChange, (ready) => store.set("basemapReady", ready));
+  const mapController = createMap(mapRoot, viewportData.handleViewportChange, (ready) => store.set("basemapReady", ready));
   const map = mapController.map;
 
   // ---- gate tracker (src/selection/gate.ts) ----
@@ -844,7 +587,7 @@ function boot(): void {
   // into (markers, clusters, route) exists. The opening view
   // (map/openingView.ts) goes first.
   applyOpeningView(map, mapRoot).then(() => {
-    handleViewportChange(boundsFromMap(map), map.getZoom(), true);
+    viewportData.handleViewportChange(boundsFromMap(map), map.getZoom(), true);
     // Tests drive the map only after this (tests/helpers.ts waitForMapReady):
     // until here the opening view can still move it, and its first request
     // would land on top of the test's own.
