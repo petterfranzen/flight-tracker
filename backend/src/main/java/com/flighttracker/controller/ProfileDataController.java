@@ -2,7 +2,10 @@ package com.flighttracker.controller;
 
 import com.flighttracker.profile.ProfileLimitException;
 import com.flighttracker.profile.ProfileLimits;
+import com.flighttracker.profile.ProfileReader;
 import com.flighttracker.profile.ProfileResolver;
+import com.flighttracker.profile.ProfileService;
+import com.flighttracker.profile.ProfileSnapshot;
 import com.flighttracker.repository.FavoriteRepository;
 import com.flighttracker.repository.WatchedFlightRepository;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
@@ -12,6 +15,7 @@ import org.springframework.security.core.Authentication;
 import org.springframework.security.oauth2.client.authentication.OAuth2AuthenticationToken;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.ExceptionHandler;
+import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -20,13 +24,17 @@ import org.springframework.web.bind.annotation.RestController;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 
 /**
  * The write half of the profile API (design section9-hq #84, step 5b-1 and
  * 5b-2, D4): {@code PUT}/{@code DELETE /api/profile/favorite} upserts and
- * removes one favourite, and {@code PUT}/{@code DELETE /api/profile/watched}
- * does the same for one watched flight.
+ * removes one favourite, {@code PUT}/{@code DELETE /api/profile/watched}
+ * does the same for one watched flight, and {@code POST /api/profile/merge}
+ * (5b-3) union-merges a browser's local lists into the profile on first sign-in.
  *
  * <p>The profile is resolved through {@link ProfileResolver} — the same
  * first-sight insert the read uses ({@code ProfileReader}) — so a write to a
@@ -44,7 +52,8 @@ import java.util.Map;
  * <p>Errors are <b>controller-local</b>, not a global handler. A write that
  * breaks a cap in {@code ProfileLimits} throws {@link ProfileLimitException},
  * which the handler below maps to {@code 409} for a full profile
- * ({@link ProfileLimitException.Reason#TOO_MANY_ROWS}, 200 favourites) and
+ * ({@link ProfileLimitException.Reason#TOO_MANY_ROWS}, 200 favourites or 50
+ * watched flights) and
  * {@code 400} for everything else — a missing or blank {@code kind}/{@code
  * itemKey}, an unknown kind, {@code data} that is not a JSON object, or
  * {@code data} over 2048 bytes. CSRF and the signed-out case are the flag-on
@@ -59,15 +68,21 @@ public class ProfileDataController {
     private final ProfileResolver resolver;
     private final FavoriteRepository favorites;
     private final WatchedFlightRepository watchedFlights;
+    private final ProfileService profileService;
+    private final ProfileReader reader;
     private final ObjectMapper json;
 
     public ProfileDataController(ProfileResolver resolver,
                                  FavoriteRepository favorites,
                                  WatchedFlightRepository watchedFlights,
+                                 ProfileService profileService,
+                                 ProfileReader reader,
                                  ObjectMapper json) {
         this.resolver = resolver;
         this.favorites = favorites;
         this.watchedFlights = watchedFlights;
+        this.profileService = profileService;
+        this.reader = reader;
         this.json = json;
     }
 
@@ -79,11 +94,9 @@ public class ProfileDataController {
      */
     @PutMapping("/favorite")
     public ResponseEntity<Void> putFavorite(@RequestBody FavoriteWriteRequest body, Authentication authentication) {
-        requireKey(body.kind(), body.itemKey());
-        String data = data(body.data());
         // Validate the whole row before resolving: resolving creates a first-sight
         // profile, and a rejected write must not leave one behind.
-        ProfileLimits.checkFavorite(body.kind(), body.itemKey(), data);
+        String data = checkedFavoriteData(body);
         favorites.upsert(new FavoriteRepository.Key(profileId(authentication), body.kind(), body.itemKey()), data);
         return ResponseEntity.ok().build();
     }
@@ -133,6 +146,77 @@ public class ProfileDataController {
         ProfileLimits.checkWatchedFlight(flightNumber, flightDate, airport, null);
         watchedFlights.delete(watchedKey(authentication, flightNumber, flightDate, airport));
         return ResponseEntity.noContent().build();
+    }
+
+    /**
+     * The first-sign-in merge (5b-3, D4): {@code {favorites, watched}} in the
+     * write bodies' shapes, union-merged with the profile in one transaction. On
+     * an equal key the server's row wins. Answers {@code 200} with the merged
+     * {@code {favorites, watched}} in the {@code GET /api/profile} shape.
+     *
+     * <p>A body with a missing list, more than 200 favourites or 50 watched
+     * flights, or any invalid row is a {@code 400}, checked in full before the
+     * profile is resolved. A union over a cap is a {@code 409} and, as the merge
+     * is one transaction, writes nothing.
+     */
+    @PostMapping("/merge")
+    public ResponseEntity<MergeResponse> merge(@RequestBody MergeRequest body, Authentication authentication) {
+        List<FavoriteWriteRequest> postedFavorites =
+                requireList("favorites", body.favorites(), ProfileLimits.MAX_FAVORITES_PER_PROFILE);
+        List<WatchedWriteRequest> postedWatched =
+                requireList("watched", body.watched(), ProfileLimits.MAX_WATCHED_FLIGHTS_PER_PROFILE);
+        List<String> favoriteData = new ArrayList<>();
+        for (FavoriteWriteRequest favorite : postedFavorites) {
+            favoriteData.add(checkedFavoriteData(favorite));
+        }
+        for (WatchedWriteRequest watched : postedWatched) {
+            ProfileLimits.checkWatchedFlight(watched.flightNumber(), watched.flightDate(), watched.airport(),
+                    watched.label());
+        }
+
+        String profileId = profileId(authentication);
+        // A key posted twice keeps its first row, as the server's own row beats both.
+        Map<FavoriteRepository.Key, String> favoriteRows = new LinkedHashMap<>();
+        for (int i = 0; i < postedFavorites.size(); i++) {
+            FavoriteWriteRequest favorite = postedFavorites.get(i);
+            favoriteRows.putIfAbsent(new FavoriteRepository.Key(profileId, favorite.kind(), favorite.itemKey()),
+                    favoriteData.get(i));
+        }
+        Map<WatchedFlightRepository.Key, String> watchedRows = new LinkedHashMap<>();
+        for (WatchedWriteRequest watched : postedWatched) {
+            WatchedFlightRepository.Key key = new WatchedFlightRepository.Key(
+                    profileId, watched.flightNumber(), watched.flightDate(), watched.airport());
+            if (!watchedRows.containsKey(key)) {
+                watchedRows.put(key, watched.label());
+            }
+        }
+        profileService.merge(favoriteRows, watchedRows);
+
+        ProfileSnapshot merged = reader.read(provider(authentication), authentication.getName());
+        return ResponseEntity.ok(new MergeResponse(merged.favorites(), merged.watched()));
+    }
+
+    /** A merge list: present, at most {@code max} items, and no null item; a 400 otherwise. */
+    private static <T> List<T> requireList(String field, List<T> items, int max) {
+        if (items == null) {
+            throw new ProfileLimitException(ProfileLimitException.Reason.INVALID, field, field + " is required");
+        }
+        if (items.size() > max) {
+            throw new ProfileLimitException(ProfileLimitException.Reason.INVALID, field,
+                    "a merge may carry at most " + max + " " + field);
+        }
+        if (items.contains(null)) {
+            throw new ProfileLimitException(ProfileLimitException.Reason.INVALID, field, field + " has a null item");
+        }
+        return items;
+    }
+
+    /** One favourite checked in full (key, kind, data); answers the data as the JSON text a row stores. */
+    private String checkedFavoriteData(FavoriteWriteRequest body) {
+        requireKey(body.kind(), body.itemKey());
+        String data = data(body.data());
+        ProfileLimits.checkFavorite(body.kind(), body.itemKey(), data);
+        return data;
     }
 
     /** The watched-flight row key for the signed-in profile, resolved on first sight. */
@@ -186,5 +270,13 @@ public class ProfileDataController {
 
     /** The body of a watched-flight write (5b-2, D4): {@code {flightNumber, flightDate, airport, label}}. */
     public record WatchedWriteRequest(String flightNumber, String flightDate, String airport, String label) {
+    }
+
+    /** The body of the merge (5b-3, D4): the browser's two lists, each item in its write body's shape. */
+    public record MergeRequest(List<FavoriteWriteRequest> favorites, List<WatchedWriteRequest> watched) {
+    }
+
+    /** The merge's answer (5b-3, D4): the merged lists, as {@code GET /api/profile} gives them. */
+    public record MergeResponse(List<ProfileSnapshot.FavoriteItem> favorites, List<ProfileSnapshot.WatchedItem> watched) {
     }
 }

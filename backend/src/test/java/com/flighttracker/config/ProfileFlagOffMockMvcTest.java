@@ -20,6 +20,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -84,6 +85,15 @@ class ProfileFlagOffMockMvcTest {
                 .andExpect(status().isNotFound());
         mvc.perform(delete("/api/profile/watched").param("flightNumber", "BA123")
                         .param("flightDate", "2026-10-01").param("airport", "ESSA"))
+                .andExpect(status().isNotFound());
+    }
+
+    @Test
+    void theMergePathDoesNotExistWithTheFlagOff() throws Exception {
+        // Step 5b-3: the merge is on the same flag-gated controller, so it is a 404 too.
+        mvc.perform(post("/api/profile/merge")
+                        .contentType(org.springframework.http.MediaType.APPLICATION_JSON)
+                        .content("{\"favorites\":[],\"watched\":[]}"))
                 .andExpect(status().isNotFound());
     }
 

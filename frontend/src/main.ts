@@ -163,7 +163,8 @@ function boot(): void {
   const watchToastRoot = h("div");
   const mapRoot = h("div");
   const dossierRoot = h("div");
-  appShell.append(bootScreenRoot, dockRoot, leftOverlayStack, trackedChipRoot, resumeDialogRoot, watchToastRoot, mapRoot, dossierRoot);
+  // The dock follows the stack so Tab starts at the search field, not the bottom dock (#421).
+  appShell.append(bootScreenRoot, leftOverlayStack, dockRoot, trackedChipRoot, resumeDialogRoot, watchToastRoot, mapRoot, dossierRoot);
   rootEl.appendChild(appShell);
 
   // PWA install control (#85): shown only when the browser offers an
@@ -538,6 +539,30 @@ function boot(): void {
     });
   }
   store.subscribeMany(["selectedId", "selectedPos", "selectedPosFresh", "dossierExpanded", "focusRequest"], syncFollowSelected);
+
+  // While the phone sheet is expanded the map (and the FAB column beside it)
+  // is squeezed into the strip above it: the sheet's top edge crossed the
+  // column's lower buttons, leaving a control visible but only half tappable
+  // (#421). Publish the sheet's top as --sheet-top for the column's clip
+  // (FlightMap.css); recomputed on every position update too, so it tracks the
+  // sheet's height transition and any later change of its content. Desktop
+  // never sets dossierExpanded, so this is a no-op there.
+  function syncStackClip(): void {
+    const top = expandedSheetTop();
+    if (top === null) {
+      document.documentElement.style.removeProperty("--sheet-top");
+    } else {
+      document.documentElement.style.setProperty("--sheet-top", `${top}px`);
+    }
+  }
+  /** The expanded phone sheet's top edge, or null while it is not expanded (or not rendered). */
+  function expandedSheetTop(): number | null {
+    if (!store.get("dossierExpanded")) return null;
+    const panel = document.querySelector(".details-panel");
+    return panel ? panel.getBoundingClientRect().top : null;
+  }
+  store.subscribeMany(["dossierExpanded", "selectedPos", "selectedPosFresh"], syncStackClip);
+  window.addEventListener("resize", syncStackClip);
 
   // ---- per-selection effect wiring ----
   store.subscribe("selectedId", onSelectedIdChanged);
