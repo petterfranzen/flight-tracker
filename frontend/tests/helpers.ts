@@ -113,6 +113,9 @@ export async function mockFlightApi(
   // The window is closed (above), so page load reopens it. Unmocked, this went
   // to the dev server's proxy and logged a connection error on every test.
   await page.route("**/api/agents/restart", (route: Route) => route.fulfill({ json: { active: true, secondsRemaining: 300 } }));
+  // Sign-in as production has it today: the profile flag is off, so no sign-in
+  // UI renders. profile-menu.spec.ts routes it again to turn it on.
+  await page.route("**/api/auth/providers", (route: Route) => route.fulfill({ json: { enabled: false } }));
 
   // Accept the WebSocket connection so subscribeLiveFeed doesn't error, but
   // never send anything — these tests exercise the REST paths (initial
@@ -603,6 +606,7 @@ export async function mockDenseFleet(page: Page, n: number, centre = { lat: 51.5
   await page.route("**/api/geo", (r) => r.fulfill({ json: null }));
   await page.route("**/api/agents/status", (r) => r.fulfill({ json: { active: true, secondsRemaining: 300 } }));
   await page.route("**/api/agents/restart", (r) => r.fulfill({ json: { active: true, secondsRemaining: 300 } }));
+  await page.route("**/api/auth/providers", (r) => r.fulfill({ json: { enabled: false } }));
   // Positions never change: every /live response carries the same fleet, so a
   // render with no viewport change must re-send nothing.
   await page.routeWebSocket("**/ws/live", () => {});

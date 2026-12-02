@@ -2,7 +2,7 @@ import { Store } from "./state/store";
 import { createInitialState } from "./state/initialState";
 import type { AppState } from "./state/appState";
 import { h, clear } from "./ui/h";
-import { toggleFavoriteAircraft, toggleFavoriteRoute } from "./favorites";
+import { loadFavoriteAircraft, loadFavoriteRoutes, toggleFavoriteAircraft, toggleFavoriteRoute } from "./favorites";
 import { loadWatched, saveWatched, watchKey, type WatchedFlight } from "./watchlist";
 import type { AirportSelection, LiveMarker, LiveOverview, SelectedPosition } from "./types/flight";
 import {
@@ -43,6 +43,7 @@ import * as watchToast from "./ui/watchToast";
 import * as legend from "./ui/legend";
 import * as locate from "./ui/locate";
 import * as pointPick from "./ui/pointPick";
+import * as profileMenu from "./ui/profileMenu";
 import * as installPrompt from "./ui/installPrompt";
 import * as dossierPanel from "./ui/dossierPanel";
 import * as bootScreen from "./ui/bootScreen";
@@ -186,9 +187,8 @@ function boot(): void {
     });
   }
 
-  leftOverlayStack.appendChild(
-    h("header", { className: "app-header" }, h("h1", null, "Netwatch Skygrid"), h("p", { className: "app-header-subtitle" }, "Live aircraft positions")),
-  );
+  const appHeader = h("header", { className: "app-header" }, h("h1", null, "Netwatch Skygrid"), h("p", { className: "app-header-subtitle" }, "Live aircraft positions"));
+  leftOverlayStack.appendChild(appHeader);
 
   // ---- store ----
   const state: AppState = createInitialState();
@@ -495,6 +495,12 @@ function boot(): void {
   // "Go to my location" (section9-hq#263): asks the browser, flies the map
   // there and marks it with a GL dot. Nothing leaves the page.
   locate.mount(leftOverlayStack, map);
+  // Optional sign-in (section9-hq #261 step 7): asks GET /api/auth/providers; renders nothing when the flag is off.
+  void profileMenu.mount(leftOverlayStack, appHeader, () => {
+    store.set("favoriteRoutes", loadFavoriteRoutes());
+    store.set("favoriteAircraft", loadFavoriteAircraft());
+    store.set("watchedFlights", loadWatched());
+  });
   bootScreen.mount(bootScreenRoot, store);
   resumeDialog.mount(resumeDialogRoot, store);
   dossierPanel.mount(dossierRoot, store);
