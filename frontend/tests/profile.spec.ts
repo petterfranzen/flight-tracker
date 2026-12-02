@@ -1,9 +1,9 @@
 import { expect, test, type Page, type Request } from "@playwright/test";
 import { mockFlightApi, waitForMapReady } from "./helpers";
 
-// The sign-in sync core (src/profile.ts, section9-hq #261 steps 6a and 6b). main.ts
-// does not call initProfile() yet (step 7 does), so these drive the module
-// directly on a blank page of the dev server, with /api/profile mocked.
+// The sign-in sync core (src/profile.ts, section9-hq #261 steps 6a and 6b).
+// These drive the module directly on a blank page of the dev server, with
+// /api/profile mocked. The UI (step 7) is profile-menu.spec.ts.
 
 const ROUTES_KEY = "flighttracker:favoriteRoutes";
 const AIRCRAFT_KEY = "flighttracker:favoriteAircraft";
@@ -63,14 +63,15 @@ function stored(page: Page, key: string): Promise<unknown> {
   }, key);
 }
 
-test("signed out: the app makes no profile request", async ({ page }) => {
+test("flag off: the app asks GET /api/auth/providers and nothing else", async ({ page }) => {
   const seen = profileRequests(page);
-  await mockFlightApi(page);
+  await mockFlightApi(page); // answers {"enabled":false}, as production does with the flag off
   await page.goto("/");
   await waitForMapReady(page);
+  await expect.poll(() => seen.length).toBe(1);
   // Asserting that something did not happen: a short fixed wait is the right tool.
   await page.waitForTimeout(500);
-  expect(seen.map((r) => r.url())).toEqual([]);
+  expect(seen.map((r) => `${r.method()} ${new URL(r.url()).pathname}`)).toEqual(["GET /api/auth/providers"]);
 });
 
 for (const status of [401, 404, 503]) {

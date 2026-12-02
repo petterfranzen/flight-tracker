@@ -1,13 +1,12 @@
 /**
  * Optional sign-in, the sync core (section9-hq #261 steps 6a and 6b, design
- * #84 §3). No UI here (step 7).
+ * #84 §3). The UI is ui/profileMenu.ts (step 7).
  *
  * - Signed out (no session, the profile flag off, the endpoints absent): the
  *   app works exactly as before, from localStorage and its cookie copy
- *   (persist.ts). Nothing here sends a request until initProfile() runs, and
- *   main.ts does not call it yet: the server has no signal that login is on
- *   other than GET /api/profile itself (503 with the flag off), so the
- *   production request pattern stays unchanged until step 7 wires it in.
+ *   (persist.ts). The one request on load is fetchProviders()'s
+ *   GET /api/auth/providers, a 200 {"enabled":false} with the flag off; the UI
+ *   (ui/profileMenu.ts) calls initProfile() only when it lists a provider.
  * - Signed in: GET /api/profile answers 200. On the first sign-in in this
  *   browser the local lists are union-merged with the profile through
  *   POST /api/profile/merge, and the merged lists replace the local ones.
@@ -69,6 +68,7 @@ interface QueuedWrite {
 }
 
 let signedIn = false;
+let provider: string | null = null;
 let flushing = false;
 /** A flush was asked for while one was running: run again when it ends. */
 let flushAgain = false;
@@ -79,14 +79,54 @@ export function isSignedIn(): boolean {
 }
 
 /**
+ * GET /api/auth/providers: the sign-in providers the server has configured
+ * ("google", "github"), or none when sign-in is off or the answer is unusable.
+ */
+export async function fetchProviders(): Promise<string[]> {
+  try {
+    const res = await fetch("/api/auth/providers", { credentials: "same-origin" });
+    if (!res.ok) return [];
+    const body = (await res.json()) as { enabled?: unknown; providers?: unknown };
+    if (body?.enabled !== true || !Array.isArray(body.providers)) return [];
+    return body.providers.filter((p): p is string => typeof p === "string");
+  } catch {
+    return [];
+  }
+}
+
+/** The provider of the signed-in profile ("google", "github"), or null. */
+export function signedInProvider(): string | null {
+  return signedIn ? provider : null;
+}
+
+/** POST /api/auth/logout. True once the session is gone here (a 401 counts); the local lists stay. */
+export function signOutRemote(): Promise<boolean> {
+  return endSession("POST", "/api/auth/logout");
+}
+
+/** DELETE /api/profile: the server rows go; the lists saved in this browser stay. */
+export function deleteAccount(): Promise<boolean> {
+  return endSession("DELETE", "/api/profile");
+}
+
+async function endSession(method: string, url: string): Promise<boolean> {
+  const res = await send(method, url);
+  if (!res || (!res.ok && res.status !== 401)) return false;
+  signOut();
+  return true;
+}
+
+/**
  * Detects the session and syncs the lists. Resolves true when signed in.
  * Any answer but a 2xx with lists (401, 404, the flag-off 503, a network
  * error) leaves the app signed out with the local lists untouched.
  */
 export async function initProfile(): Promise<boolean> {
   setSignedOut();
-  const profile = await requestSnapshot("GET", "/api/profile");
+  const res = await send("GET", "/api/profile");
+  const profile = await snapshotOf(res);
   if (!profile) return false;
+  provider = profile.provider ?? null;
   let lists: ProfileSnapshot | null = profile;
   if (!hasMerged()) {
     const res = await send("POST", "/api/profile/merge", localSnapshot());
@@ -292,11 +332,7 @@ function diff<T>(prev: T[], next: T[], key: (item: T) => string): { added: T[]; 
   };
 }
 
-/** A profile request, parsed; null for anything but a 2xx whose body holds the two lists. */
-async function requestSnapshot(method: string, url: string, body?: unknown): Promise<ProfileSnapshot | null> {
-  return snapshotOf(await send(method, url, body));
-}
-
+/** A profile answer, parsed; null for anything but a 2xx whose body holds the two lists. */
 async function snapshotOf(res: Response | null): Promise<ProfileSnapshot | null> {
   if (!res?.ok) return null;
   try {
