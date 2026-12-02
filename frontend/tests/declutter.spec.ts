@@ -1,6 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import { newDeclutterMemory, pickNonOverlapping, type Candidate } from "../src/map/declutter";
-import { mockFlightApi, renderedPlanes, setMapView, waitForMapReady, withMap } from "./helpers";
+import { freezeClock, mockFlightApi, planeLayerIds, renderedPlanes, setMapView, trackRequests, waitForMapReady, withMap } from "./helpers";
 
 // No clustering: planes are big, and where two would overlap on screen only the
 // first discovered one is drawn (map/declutter.ts). Discovery order is the
@@ -37,9 +37,12 @@ function insetContains(box: { width: number; height: number }, pt: { x: number; 
   return inX && pt.y > inset && pt.y < box.height - inset;
 }
 
-async function serve(page: Page, list: ReturnType<typeof plane>[], zoom = 8) {
+async function serve(page: Page, list: ReturnType<typeof plane>[], zoom = 8, frozen = false) {
   await mockFlightApi(page);
   await page.route(/\/api\/flights\/live(\?|$)/, (route) => route.fulfill({ json: list }));
+  // A frozen clock is installed before the app boots, so its own timers (the viewport
+  // debounce above all) run only when the test steps them; `frozen` is for the pan spec.
+  if (frozen) await freezeClock(page);
   await page.goto("/");
   await waitForMapReady(page);
   await setMapView(page, BASE.lat, BASE.lon, zoom);
@@ -243,41 +246,45 @@ test.describe("panning at a fixed zoom", () => {
     Array.from({ length: 180 }, (_, i) => plane(`r${r}${i.toString(16).padStart(4, "0")}`, `R${r}N${i}`, { lat: BASE.lat - 0.15 + r * 0.15, lon: 13.5 + i * 0.05 })),
   ).flat();
 
-  /** The icao24s drawn once two reads in a row agree (the pan's render, then the viewport fetch's). */
-  async function settledDrawn(page: Page): Promise<Map<string, { x: number; y: number }>> {
-    let last = "";
-    let drawn = new Map<string, { x: number; y: number }>();
+  /**
+   * The icao24s drawn once the view's own /live response has landed and been
+   * applied. The clock is frozen (serve, `frozen`), so the app's viewport
+   * debounce is what an un-stepped view is waiting out: stepping past it is
+   * what puts the view's request on the wire, and waiting for that response is
+   * the state to wait on, not a duration. Reading the plane layer's source
+   * works while the frozen frames render nothing.
+   */
+  async function drawnAfterView(page: Page, live: ReturnType<typeof trackRequests>): Promise<Set<string>> {
+    const sentBefore = live.sent.length;
+    await page.clock.fastForward(300); // past the viewport debounce (VIEWPORT_DEBOUNCE_MS)
     await expect
-      .poll(
-        async () => {
-          const planes = await renderedPlanes(page);
-          drawn = new Map(planes.map((p) => [p.icao24, { x: p.x, y: p.y }]));
-          const sig = [...drawn.keys()].sort().join(",");
-          const same = sig === last && drawn.size > 0;
-          last = sig;
-          return same;
-        },
-        { timeout: 10_000, intervals: [400] },
-      )
-      .toBe(true);
-    return drawn;
+      .poll(() => live.landed.length, { timeout: 15_000, message: "the view's /live response landed" })
+      .toBeGreaterThan(sentBefore);
+    return new Set(await planeLayerIds(page));
   }
 
   test("a plane on screen in two consecutive views is drawn in both", async ({ page }) => {
-    await serve(page, rows, 9);
+    // Nine views of a few hundred planes, each waited out: map + software WebGL on a
+    // shared 0.4-CPU sandbox is tight when the box is loaded. The waits are state (a
+    // frozen clock and the view's own request), so this only widens the budget.
+    test.setTimeout(120_000);
+    // The request tracker is registered before the app boots so it also sees the
+    // opening view's /live request, which the frozen clock holds until the first step.
+    const live = trackRequests(page, /\/api\/flights\/live\?/);
+    await serve(page, rows, 9, true);
     const box = (await page.locator(".map-container").boundingBox())!;
     const onScreen = (lat: number, lon: number) => withMap(page, (map, lat: number, lon: number) => map.project(lat, lon), lat, lon);
     const byId = new Map(rows.map((p) => [p.icao24, p]));
 
     let lon = BASE.lon;
-    let before = await settledDrawn(page);
+    let before = await drawnAfterView(page, live);
     expect(before.size).toBeGreaterThan(30);
     for (let step = 0; step < 8; step++) {
       lon += 0.13; // ~47 px at z9: a short drag
       await setMapView(page, BASE.lat, lon, 9);
-      const after = await settledDrawn(page);
+      const after = await drawnAfterView(page, live);
       const lost: string[] = [];
-      for (const id of before.keys()) {
+      for (const id of before) {
         if (after.has(id)) continue;
         const p = byId.get(id)!;
         const pt = await onScreen(p.latitude, p.longitude);
