@@ -244,8 +244,10 @@ public class ProfileSecurityConfig {
         if (registrations.getIfAvailable() != null) {
             OAuth2UserService<OAuth2UserRequest, OAuth2User> idOnly = oauth2UserService.getIfAvailable();
             // The pending authorization request lives here, not in a session (section9-hq
-            // #404): the redirect and the callback that returns read the same instance.
-            BoundedAuthorizationRequestRepository authorizationRequests = new BoundedAuthorizationRequestRepository();
+            // #404): the redirect and the callback that returns read the same instance. A
+            // nonce cookie binds each pending request to the browser that started it.
+            BoundedAuthorizationRequestRepository authorizationRequests =
+                    new BoundedAuthorizationRequestRepository(secureCookies);
             http.oauth2Login(oauth2 -> {
                 oauth2.loginPage(LOGIN_PAGE)
                         .authorizationEndpoint(endpoint ->

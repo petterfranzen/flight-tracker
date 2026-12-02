@@ -1,0 +1,179 @@
+/* Optional sign-in (ui/profileMenu.ts, section9-hq #261 step 7). Rendered only
+   when the server has sign-in turned on. Desktop: a button in the header card
+   and the menu as the next card in the column. Compact: a 48px circle in the
+   control stack and the menu as a bottom sheet. Tokens only. */
+
+.profile-header-button {
+  margin-top: 8px;
+  padding: 6px 12px;
+  background: transparent;
+  color: var(--color-accent);
+  border: 1px solid var(--color-accent);
+  border-radius: 6px;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.profile-header-button:hover,
+.profile-header-button[aria-expanded="true"] {
+  background: var(--color-panel-border);
+}
+
+.profile-fab {
+  display: none;
+}
+
+.profile-menu {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  box-sizing: border-box;
+  width: 100%;
+  padding: 12px;
+  background: var(--color-panel);
+  color: var(--color-text);
+  border: 1px solid var(--color-panel-border);
+  border-radius: 8px;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.45);
+  font-size: 13px;
+}
+
+.profile-menu[hidden] {
+  display: none;
+}
+
+.profile-menu-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.profile-menu-title {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 700;
+}
+
+.profile-menu-close {
+  min-width: 32px;
+  min-height: 32px;
+  padding: 0;
+  background: none;
+  border: none;
+  color: var(--color-text-muted);
+  font: inherit;
+  cursor: pointer;
+}
+
+.profile-menu-sub,
+.profile-menu-confirm,
+.profile-menu-note,
+.profile-menu-status {
+  margin: 0;
+  line-height: 1.4;
+}
+
+.profile-menu-note {
+  color: var(--color-text-muted);
+  font-size: 12px;
+}
+
+.profile-menu-status {
+  color: var(--color-warn);
+}
+
+.profile-menu-status:empty {
+  display: none;
+}
+
+.profile-menu-item {
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+  padding: 8px 12px;
+  background: transparent;
+  color: var(--color-text);
+  border: 1px solid var(--color-panel-border);
+  border-radius: 6px;
+  font: inherit;
+  font-weight: 600;
+  text-align: left;
+  text-decoration: none;
+  cursor: pointer;
+}
+
+.profile-menu-item:hover {
+  background: var(--color-panel-border);
+}
+
+.profile-menu-item--danger {
+  color: var(--color-warn);
+  border-color: var(--color-warn);
+}
+
+/* Above the stack's other cards, and above MapLibre's controls when the sheet is up. */
+.left-overlay-stack:has(.profile-menu--open) {
+  z-index: 1001;
+}
+
+@media (max-width: 768px), (max-height: 500px) {
+  .profile-header-button {
+    display: none;
+  }
+
+  .profile-fab {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 48px;
+    height: 48px;
+    padding: 0;
+    background: var(--color-panel);
+    color: var(--color-text);
+    border: 1px solid var(--color-panel-border);
+    border-radius: 50%;
+    box-shadow: 0 4px 16px rgba(0, 0, 0, 0.45);
+    cursor: pointer;
+  }
+
+  .profile-fab--signed-in {
+    color: var(--color-accent);
+    border-color: var(--color-accent);
+  }
+
+  .profile-fab-icon {
+    width: 22px;
+    height: 22px;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 1.6;
+  }
+
+  /* The bottom sheet: full width, inside the safe area, scrolls if it must. */
+  .profile-menu {
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    width: auto;
+    max-height: calc(100dvh - var(--safe-top));
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    padding: 16px max(16px, env(safe-area-inset-right, 0px)) max(16px, env(safe-area-inset-bottom, 0px)) max(16px, env(safe-area-inset-left, 0px));
+    border-radius: 12px 12px 0 0;
+    border-bottom: none;
+    z-index: 1001;
+  }
+
+  .profile-menu-item,
+  .profile-menu-close {
+    min-height: 44px;
+  }
+
+  .profile-menu-close {
+    min-width: 44px;
+  }
+}
