@@ -210,19 +210,15 @@ test.describe("opening view in the app", () => {
   });
 
   test("a view the user settles on is saved, rounded, for the next visit", async ({ page }) => {
+    // A real clock, not freezeClock: no app timeout decides anything here (the
+    // opening view may keep the default under load; the test only needs a user
+    // move), and stepping a frozen clock renders every frame of each step in
+    // one go, which on a busy machine took longer than the test's whole budget.
     await mockFlightApi(page);
     await page.setViewportSize(DESKTOP);
-    await freezeClock(page);
     await page.goto("/");
     await waitForMapReady(page);
-    // The boot screen waves itself away on its own timers (bootScreen.ts), which
-    // a frozen clock holds. Its dismiss timer is only scheduled once the first
-    // data and the basemap are in, which can land after a single runFor on a
-    // busy machine, so keep running the clock until the screen is gone.
-    await expect(async () => {
-      await page.clock.runFor(1_000);
-      await expect(page.locator(".boot-screen")).toHaveCount(0, { timeout: 500 });
-    }).toPass({ timeout: 20_000 }); // it covers the map until then
+    await page.locator(".boot-screen").waitFor({ state: "detached", timeout: 20_000 }); // it covers the map until then
     const box = (await page.locator(".map-container").boundingBox())!;
     const cx = box.x + box.width / 2;
     const cy = box.y + box.height / 2;
@@ -230,14 +226,12 @@ test.describe("opening view in the app", () => {
     await page.mouse.down();
     await page.mouse.move(cx - 160, cy - 80, { steps: 8 });
     await page.mouse.up();
-    await page.clock.runFor(1_200); // past the save debounce (1 s)
-    await expect.poll(() => page.evaluate((key: string) => localStorage.getItem(key), SAVED_VIEW_KEY), { timeout: 5_000 }).not.toBeNull();
-    const raw = await page.evaluate((key: string) => localStorage.getItem(key), SAVED_VIEW_KEY);
-    const saved = JSON.parse(raw ?? "null");
-    const c = await withMap(page, (m) => m.getCenter());
-    expect(saved.lat).toBeCloseTo(c.lat, 2);
-    expect(saved.lon).toBeCloseTo(c.lon, 2);
-    expect(Number.isInteger(saved.zoom)).toBe(true);
+    // Saved 1 s (the debounce) after the drag and its inertia settle.
+    await expect.poll(() => page.evaluate((key: string) => localStorage.getItem(key), SAVED_VIEW_KEY)).not.toBeNull();
+    const saved = JSON.parse((await page.evaluate((key: string) => localStorage.getItem(key), SAVED_VIEW_KEY)) ?? "null");
+    const view = await withMap(page, (m) => ({ ...m.getCenter(), zoom: m.getZoom() }));
+    // Exactly the map's view, rounded (0.01° centre, whole zoom).
+    expect({ lat: saved.lat, lon: saved.lon, zoom: saved.zoom }).toEqual(roundView(view.lat, view.lon, view.zoom));
     expect(Number.isFinite(saved.savedAt)).toBe(true);
   });
 

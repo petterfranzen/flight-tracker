@@ -46,6 +46,18 @@ async function pointAndroid(page: Page, heading: number): Promise<void> {
   }, (360 - heading) % 360);
 }
 
+/**
+ * The first reading: the app only listens once requestPermission has answered
+ * (asynchronously, in Chromium too), so a single event can land before that and
+ * be lost. Repeat it until the readout shows the heading.
+ */
+async function pointAndroidOnceListening(page: Page, heading: number): Promise<void> {
+  await expect(async () => {
+    await pointAndroid(page, heading);
+    await expect(page.locator(".point-pick-heading")).toHaveText(`Heading ${heading}°`, { timeout: 1_000 });
+  }).toPass({ timeout: 10_000 });
+}
+
 function candidateIds(page: Page): Promise<string[]> {
   return page.locator(".point-pick-candidate").evaluateAll((els) => els.map((el) => el.getAttribute("data-icao24") ?? ""));
 }
@@ -66,8 +78,7 @@ test("ranks the planes by bearing from the user and selecting one selects that p
   const dialog = page.getByRole("dialog", { name: "Point at a plane" });
   await expect(dialog).toBeVisible();
 
-  await pointAndroid(page, 290);
-  await expect(page.locator(".point-pick-heading")).toHaveText("Heading 290°");
+  await pointAndroidOnceListening(page, 290);
   await expect.poll(() => candidateIds(page), { message: "cone around 290°, nearest in angle first" }).toEqual(["4b169a", "4aad15", "4aacaf", "4d00d9"]);
   await expect(page.locator(".point-pick-candidate").first()).toContainText("SWR589X");
   await expect(page.locator(".point-pick-candidate").first()).toContainText("km");
