@@ -1,6 +1,7 @@
 package com.flighttracker.config;
 
 import com.flighttracker.controller.AuthController;
+import com.flighttracker.controller.SessionSignOut;
 import com.flighttracker.controller.ProfileController;
 import com.flighttracker.profile.ProfileProperties;
 import jakarta.servlet.http.Cookie;
@@ -48,7 +49,7 @@ class ProfileLogoutTest {
     @SpringBootConfiguration
     @EnableAutoConfiguration(exclude = DataSourceAutoConfiguration.class)
     @EnableConfigurationProperties(ProfileProperties.class)
-    @Import({ProfileSecurityConfig.class, ProfileController.class, AuthController.class})
+    @Import({ProfileSecurityConfig.class, ProfileController.class, AuthController.class, SessionSignOut.class})
     static class MinimalApp {
 
         @RestController

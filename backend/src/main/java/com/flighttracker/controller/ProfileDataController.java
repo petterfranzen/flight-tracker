@@ -1,20 +1,27 @@
 package com.flighttracker.controller;
 
+import com.flighttracker.profile.ProfileExport;
 import com.flighttracker.profile.ProfileLimitException;
 import com.flighttracker.profile.ProfileLimits;
 import com.flighttracker.profile.ProfileReader;
 import com.flighttracker.profile.ProfileResolver;
 import com.flighttracker.profile.ProfileService;
 import com.flighttracker.profile.ProfileSnapshot;
+import com.flighttracker.profile.ProfileWriteRateLimiter;
 import com.flighttracker.repository.FavoriteRepository;
 import com.flighttracker.repository.WatchedFlightRepository;
+import jakarta.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.HttpServletResponse;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.http.ContentDisposition;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.oauth2.client.authentication.OAuth2AuthenticationToken;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.ExceptionHandler;
+import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
@@ -35,6 +42,8 @@ import java.util.Map;
  * removes one favourite, {@code PUT}/{@code DELETE /api/profile/watched}
  * does the same for one watched flight, and {@code POST /api/profile/merge}
  * (5b-3) union-merges a browser's local lists into the profile on first sign-in.
+ * {@code GET /api/profile/export} (5c-1) hands the person their data as a file, and
+ * {@code DELETE /api/profile} (5c-2) erases the account and ends the session.
  *
  * <p>The profile is resolved through {@link ProfileResolver} — the same
  * first-sight insert the read uses ({@code ProfileReader}) — so a write to a
@@ -59,11 +68,20 @@ import java.util.Map;
  * {@code data} over 2048 bytes. CSRF and the signed-out case are the flag-on
  * chain's job, not this controller's: a write with no token is a {@code 403},
  * an anonymous one a {@code 401}.
+ *
+ * <p>Every write — the four {@code PUT}/{@code DELETE}s and the merge — counts
+ * against {@link ProfileWriteRateLimiter} (5c-3) once the profile is resolved:
+ * past 120 in a minute it is a {@code 429} with the generic error body, and
+ * nothing is written. The account delete is exempt (a user must always be able
+ * to leave), and the export is a read, so neither counts.
  */
 @RestController
 @RequestMapping("/api/profile")
 @ConditionalOnProperty(prefix = "flighttracker.profile", name = "enabled", havingValue = "true")
 public class ProfileDataController {
+
+    /** The name a browser saves the export under. */
+    static final String EXPORT_FILENAME = "flight-tracker-profile.json";
 
     private final ProfileResolver resolver;
     private final FavoriteRepository favorites;
@@ -71,19 +89,25 @@ public class ProfileDataController {
     private final ProfileService profileService;
     private final ProfileReader reader;
     private final ObjectMapper json;
+    private final SessionSignOut signOut;
+    private final ProfileWriteRateLimiter writeLimiter;
 
     public ProfileDataController(ProfileResolver resolver,
                                  FavoriteRepository favorites,
                                  WatchedFlightRepository watchedFlights,
                                  ProfileService profileService,
                                  ProfileReader reader,
-                                 ObjectMapper json) {
+                                 ObjectMapper json,
+                                 SessionSignOut signOut,
+                                 ProfileWriteRateLimiter writeLimiter) {
         this.resolver = resolver;
         this.favorites = favorites;
         this.watchedFlights = watchedFlights;
         this.profileService = profileService;
         this.reader = reader;
         this.json = json;
+        this.signOut = signOut;
+        this.writeLimiter = writeLimiter;
     }
 
     /**
@@ -196,6 +220,40 @@ public class ProfileDataController {
         return ResponseEntity.ok(new MergeResponse(merged.favorites(), merged.watched()));
     }
 
+    /**
+     * The data export (5c-1, D4): {@code {provider, createdAt, favorites, watched}}
+     * as a JSON attachment, so a browser saves it as a file. Never the profile id,
+     * the subject or its hash. A profile the server has never seen is created
+     * first, as the read does.
+     */
+    @GetMapping("/export")
+    public ResponseEntity<ProfileExport> export(Authentication authentication) {
+        ContentDisposition attachment = ContentDisposition.attachment()
+                .filename(EXPORT_FILENAME)
+                .build();
+        return ResponseEntity.ok()
+                .header(HttpHeaders.CONTENT_DISPOSITION, attachment.toString())
+                .body(reader.export(provider(authentication), authentication.getName()));
+    }
+
+    /**
+     * The account delete (5c-2, design §2.1): erases the profile and its
+     * favourites and watched flights in one transaction ({@link
+     * ProfileService#deleteProfile}), then signs out — the session is
+     * invalidated and {@code FT_SESSION} cleared. Answers {@code 204} whether a
+     * profile existed or not; the lookup never creates one. Only profile rows are
+     * touched: {@code flight_position} has no link to a profile.
+     */
+    @DeleteMapping
+    public ResponseEntity<Void> deleteProfile(Authentication authentication,
+                                              HttpServletRequest request,
+                                              HttpServletResponse response) {
+        resolver.find(provider(authentication), authentication.getName())
+                .ifPresent(profile -> profileService.deleteProfile(profile.id()));
+        signOut.signOut(request, response);
+        return ResponseEntity.noContent().build();
+    }
+
     /** A merge list: present, at most {@code max} items, and no null item; a 400 otherwise. */
     private static <T> List<T> requireList(String field, List<T> items, int max) {
         if (items == null) {
@@ -225,9 +283,20 @@ public class ProfileDataController {
         return new WatchedFlightRepository.Key(profileId(authentication), flightNumber, flightDate, airport);
     }
 
-    /** The signed-in user's profile id, resolved on first sight and never exposed. */
+    /**
+     * The signed-in user's profile id for a write, resolved on first sight and never
+     * exposed; the write counts against the per-profile rate limit.
+     */
     private String profileId(Authentication authentication) {
-        return resolver.resolve(provider(authentication), authentication.getName()).id();
+        String id = resolver.resolve(provider(authentication), authentication.getName()).id();
+        checkWriteRate(id);
+        return id;
+    }
+
+    private void checkWriteRate(String profileId) {
+        if (!writeLimiter.tryWrite(profileId)) {
+            throw new WriteRateLimitedException();
+        }
     }
 
     /** The registration id for an OAuth2 login (google or github); the name otherwise, as the read does. */
@@ -262,6 +331,23 @@ public class ProfileDataController {
                 ? HttpStatus.CONFLICT
                 : HttpStatus.BAD_REQUEST;
         return ResponseEntity.status(status).body(Map.of("field", e.field(), "error", e.getMessage()));
+    }
+
+    /**
+     * A profile over its write rate (5c-3): {@code 429} with the same generic body
+     * {@code GenericErrorController} gives any error, so it names no profile.
+     */
+    @ExceptionHandler(WriteRateLimitedException.class)
+    public ResponseEntity<Map<String, String>> onWriteRateLimited() {
+        HttpStatus status = HttpStatus.TOO_MANY_REQUESTS;
+        return ResponseEntity.status(status).body(Map.of("error", status.getReasonPhrase()));
+    }
+
+    /** Thrown when a write is over the per-profile rate limit; carries nothing about the profile. */
+    static final class WriteRateLimitedException extends RuntimeException {
+        WriteRateLimitedException() {
+            super(null, null, false, false);
+        }
     }
 
     /** The body of a favourite write (D4): {@code {kind, itemKey, data}}. */
