@@ -48,6 +48,15 @@ import java.util.Map;
  * {@code SameSite=Lax} cookie scoped to the callback path; only its SHA-256 is
  * stored, and a callback resolves only when it carries the matching cookie. The
  * cookie is cleared once the callback consumes the request. No session is involved.
+ *
+ * <p>Sign-in handoff (section9-hq #485). A login started in the iOS home-screen app may
+ * come back in a Safari sheet or Safari, which have their own cookie jars and so no
+ * binding cookie. When the start carried a valid handoff ({@link SignInHandoffStore#attach}:
+ * the {@code handoff} id <em>and</em> its secret cookie), the pending request remembers it,
+ * and a callback without the binding cookie still resolves — but marked with
+ * {@link #HANDOFF_ATTRIBUTE}, so the code is exchanged to complete the handoff and that
+ * context is never signed in ({@link ProfileSecurityConfig}). A callback with the binding
+ * cookie behaves as before.
  */
 public class BoundedAuthorizationRequestRepository implements AuthorizationRequestRepository<OAuth2AuthorizationRequest> {
 
@@ -63,10 +72,17 @@ public class BoundedAuthorizationRequestRepository implements AuthorizationReque
     /** Sent only to the provider's callback ({@code /login/oauth2/code/*}). */
     static final String COOKIE_PATH = "/login/oauth2/code";
 
+    /**
+     * Set on a callback that resolved through a handoff rather than the binding cookie:
+     * its value is the handoff id, and the login must complete that handoff, not sign in.
+     */
+    static final String HANDOFF_ATTRIBUTE = BoundedAuthorizationRequestRepository.class.getName() + ".handoff";
+
     private static final SecureRandom RANDOM = new SecureRandom();
 
     private final Clock clock;
     private final boolean secureCookie;
+    private final SignInHandoffStore handoffs;
     private final Map<String, Pending> pending = new LinkedHashMap<>(16, 0.75f, true) {
         @Override
         protected boolean removeEldestEntry(Map.Entry<String, Pending> eldest) {
@@ -80,12 +96,22 @@ public class BoundedAuthorizationRequestRepository implements AuthorizationReque
 
     /** @param secureCookie whether the binding cookie is {@code Secure}, as the session cookie is */
     public BoundedAuthorizationRequestRepository(boolean secureCookie) {
-        this(Clock.systemUTC(), secureCookie);
+        this(Clock.systemUTC(), secureCookie, null);
+    }
+
+    /** @param handoffs the sign-in handoffs a start may attach, or {@code null} for none */
+    public BoundedAuthorizationRequestRepository(boolean secureCookie, SignInHandoffStore handoffs) {
+        this(Clock.systemUTC(), secureCookie, handoffs);
     }
 
     BoundedAuthorizationRequestRepository(Clock clock, boolean secureCookie) {
+        this(clock, secureCookie, null);
+    }
+
+    BoundedAuthorizationRequestRepository(Clock clock, boolean secureCookie, SignInHandoffStore handoffs) {
         this.clock = clock;
         this.secureCookie = secureCookie;
+        this.handoffs = handoffs;
     }
 
     /** The request this browser started with this {@code state}, without consuming it. */
@@ -127,25 +153,35 @@ public class BoundedAuthorizationRequestRepository implements AuthorizationReque
         byte[] bytes = new byte[32];
         RANDOM.nextBytes(bytes);
         String nonce = Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);
-        pending.put(state, new Pending(authorizationRequest, sha256(nonce), clock.millis()));
+        String handoffId = handoffs == null ? null : handoffs.attach(request);
+        pending.put(state, new Pending(authorizationRequest, sha256(nonce), clock.millis(), handoffId));
         setCookie(response, nonce, TTL);
     }
 
     /**
      * The request this browser started with this {@code state}, consumed once, and
      * the binding cookie cleared. A callback from any other browser resolves to
-     * nothing and leaves the pending request alone.
+     * nothing and leaves the pending request alone — unless the request carries a
+     * handoff: then it is consumed too and the callback is marked with
+     * {@link #HANDOFF_ATTRIBUTE}, so it completes the handoff without signing in.
      */
     @Override
     public synchronized OAuth2AuthorizationRequest removeAuthorizationRequest(HttpServletRequest request,
             HttpServletResponse response) {
         String state = state(request);
         Pending entry = state == null ? null : pending.get(state);
-        if (entry == null || !startedBy(request, entry)) {
+        if (entry == null) {
             return null;
         }
-        pending.remove(state);
-        setCookie(response, "", Duration.ZERO);
+        if (startedBy(request, entry)) {
+            pending.remove(state);
+            setCookie(response, "", Duration.ZERO);
+        } else if (entry.handoffId() != null) {
+            pending.remove(state);
+            request.setAttribute(HANDOFF_ATTRIBUTE, entry.handoffId());
+        } else {
+            return null;
+        }
         return isExpired(entry) ? null : entry.request();
     }
 
@@ -194,7 +230,11 @@ public class BoundedAuthorizationRequestRepository implements AuthorizationReque
         return clock.millis() - entry.savedAtMillis() > TTL.toMillis();
     }
 
-    /** One stored authorization request, the hash of its binding nonce, and the instant it was saved. */
-    private record Pending(OAuth2AuthorizationRequest request, byte[] nonceHash, long savedAtMillis) {
+    /**
+     * One stored authorization request, the hash of its binding nonce, the instant it was
+     * saved, and the sign-in handoff its start carried ({@code null} for none).
+     */
+    private record Pending(OAuth2AuthorizationRequest request, byte[] nonceHash, long savedAtMillis,
+            String handoffId) {
     }
 }

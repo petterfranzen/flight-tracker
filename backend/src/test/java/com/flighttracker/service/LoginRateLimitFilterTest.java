@@ -61,6 +61,16 @@ class LoginRateLimitFilterTest {
     }
 
     @Test
+    void theSignInHandoffStartSharesTheLoginBudgetAndTheClaimIsNotLimited() throws Exception {
+        LoginRateLimitFilter filter = filter(false);
+        for (int i = 0; i < 20; i++) {
+            assertThat(hit(filter, i % 2 == 0 ? "/api/auth/start" : AUTHORIZE, "203.0.113.9").getStatus()).isEqualTo(200);
+        }
+        assertThat(hit(filter, "/api/auth/start", "203.0.113.9").getStatus()).isEqualTo(429);
+        assertThat(hit(filter, "/api/auth/claim", "203.0.113.9").getStatus()).isEqualTo(200);
+    }
+
+    @Test
     void theDailyCapHoldsAcrossMinutes() throws Exception {
         LoginRateLimitFilter filter = filter(false);
         for (int i = 0; i < 300; i++) {

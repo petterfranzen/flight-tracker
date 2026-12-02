@@ -1,6 +1,7 @@
 package com.flighttracker.config;
 
 import com.flighttracker.controller.ProfileController;
+import com.flighttracker.controller.SignInHandoffController;
 import com.flighttracker.profile.ProfileProperties;
 import com.flighttracker.profile.ProfileReader;
 import com.flighttracker.profile.ProfileSnapshot;
@@ -26,6 +27,8 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.util.List;
 import java.util.Optional;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.anyString;
@@ -82,7 +85,7 @@ class OidcLoginRoundTripTest {
     @SpringBootConfiguration
     @EnableAutoConfiguration(exclude = DataSourceAutoConfiguration.class)
     @EnableConfigurationProperties(ProfileProperties.class)
-    @Import({ProfileSecurityConfig.class, ProfileController.class})
+    @Import({ProfileSecurityConfig.class, ProfileController.class, SignInHandoffController.class})
     static class MinimalApp {
 
         /**
@@ -187,6 +190,128 @@ class OidcLoginRoundTripTest {
         assertThat(refused.statusCode()).isEqualTo(302);
         assertThat(refused.headers().firstValue("Location")).contains("/?error");
         assertThat(sessionCookie(refused)).as("nobody is signed in").isEmpty();
+    }
+
+    // --- Sign-in handoff (section9-hq #485) ---------------------------------------------
+
+    private static final String BASE = "http://127.0.0.1:";
+
+    /** The app's handoff: its id and the FT_HANDOFF Set-Cookie the start answered with. */
+    private record Handoff(String id, String cookie) {
+    }
+
+    private static Handoff startHandoff(HttpClient app) throws Exception {
+        HttpResponse<String> started = post(app, BASE + PORT + "/api/auth/start", null);
+        assertThat(started.statusCode()).isEqualTo(200);
+        assertThat(sessionCookie(started)).as("starting a handoff creates no session").isEmpty();
+        Matcher id = Pattern.compile("\\{\"handoff\":\"([A-Za-z0-9_-]+)\"}").matcher(started.body());
+        assertThat(id.matches()).as(started.body()).isTrue();
+        String cookie = setCookie(started, SignInHandoffStore.COOKIE_NAME).orElseThrow();
+        assertThat(cookie).contains("HttpOnly", "SameSite=Strict", "Path=/", "Max-Age=300");
+        assertThat(cookie).as("the cookie carries a secret beyond the id").startsWith(SignInHandoffStore.COOKIE_NAME + "=" + id.group(1) + ".");
+        return new Handoff(id.group(1), cookie);
+    }
+
+    /** Starts the login in the app with {@code ?handoff=}, completes it at the provider, returns the start and the callback. */
+    private static String[] loginWithHandoff(HttpClient app, String handoffId, String handoffCookie) throws Exception {
+        HttpResponse<Void> started = get(app,
+                BASE + PORT + "/oauth2/authorization/fake?handoff=" + handoffId, handoffCookie);
+        assertThat(started.statusCode()).isEqualTo(302);
+        assertThat(sessionCookie(started)).isEmpty();
+        String binding = setCookie(started, BoundedAuthorizationRequestRepository.COOKIE_NAME).orElseThrow();
+        HttpResponse<Void> fromProvider = get(app, started.headers().firstValue("Location").orElseThrow(), null);
+        return new String[] {binding, fromProvider.headers().firstValue("Location").orElseThrow()};
+    }
+
+    @Test
+    void aHandoffCallbackInAnotherContextCompletesTheHandoffAndOnlyTheAppsClaimSignsIn() throws Exception {
+        HttpClient app = HttpClient.newBuilder().followRedirects(HttpClient.Redirect.NEVER).build();
+        Handoff handoff = startHandoff(app);
+        String callback = loginWithHandoff(app, handoff.id(), handoff.cookie())[1];
+
+        // The callback lands in a Safari sheet: no FT_OAUTH_BIND, no FT_HANDOFF.
+        HttpClient sheet = HttpClient.newBuilder().followRedirects(HttpClient.Redirect.NEVER).build();
+        HttpResponse<String> done = getBody(sheet, callback, null);
+        assertThat(done.statusCode()).isEqualTo(200);
+        assertThat(done.body()).contains("Signed in. Go back to the app.");
+        assertThat(done.headers().firstValue("Content-Type")).hasValueSatisfying(type -> assertThat(type).startsWith("text/html"));
+        assertThat(sessionCookie(done)).as("the other context is not signed in").isEmpty();
+
+        // Before the claim the app is still anonymous; the claim signs it in and clears FT_HANDOFF.
+        HttpResponse<String> claimed = post(app, BASE + PORT + "/api/auth/claim", handoff.cookie());
+        assertThat(claimed.statusCode()).isEqualTo(204);
+        String session = sessionCookie(claimed).orElseThrow();
+        assertThat(setCookie(claimed, SignInHandoffStore.COOKIE_NAME))
+                .hasValueSatisfying(cleared -> assertThat(cleared).contains("Max-Age=0"));
+        HttpResponse<String> profile = getBody(app, BASE + PORT + "/api/profile", session);
+        assertThat(profile.statusCode()).isEqualTo(200);
+        assertThat(profile.body()).contains("\"provider\":\"fake\"");
+
+        // Claimed once: a replay of the same cookie gets nothing.
+        HttpResponse<String> again = post(app, BASE + PORT + "/api/auth/claim", handoff.cookie());
+        assertThat(again.statusCode()).isEqualTo(204);
+        assertThat(sessionCookie(again)).isEmpty();
+        assertThat(setCookie(again, SignInHandoffStore.COOKIE_NAME)).isEmpty();
+    }
+
+    @Test
+    void aHandoffCallbackWithTheBindingCookieSignsInAsBefore() throws Exception {
+        HttpClient app = HttpClient.newBuilder().followRedirects(HttpClient.Redirect.NEVER).build();
+        Handoff handoff = startHandoff(app);
+        String[] login = loginWithHandoff(app, handoff.id(), handoff.cookie());
+
+        HttpResponse<Void> loggedIn = get(app, login[1], login[0]);
+        assertThat(loggedIn.statusCode()).isEqualTo(302);
+        assertThat(loggedIn.headers().firstValue("Location")).contains("/");
+        assertThat(sessionCookie(loggedIn)).as("the context that started the login is signed in").isPresent();
+
+        HttpResponse<String> claimed = post(app, BASE + PORT + "/api/auth/claim", handoff.cookie());
+        assertThat(claimed.statusCode()).isEqualTo(204);
+        assertThat(sessionCookie(claimed)).as("the handoff was never completed: nothing to claim").isEmpty();
+    }
+
+    @Test
+    void aHandoffIdWithoutItsSecretIsUseless() throws Exception {
+        // Login CSRF: the attacker learns the victim's handoff id and starts their own login
+        // with it, then finishes that login in a context without the binding cookie.
+        HttpClient victim = HttpClient.newBuilder().followRedirects(HttpClient.Redirect.NEVER).build();
+        Handoff handoff = startHandoff(victim);
+
+        HttpClient attacker = HttpClient.newBuilder().followRedirects(HttpClient.Redirect.NEVER).build();
+        String callback = loginWithHandoff(attacker, handoff.id(), null)[1];
+        HttpResponse<Void> refused = get(HttpClient.newBuilder().followRedirects(HttpClient.Redirect.NEVER).build(),
+                callback, null);
+        assertThat(refused.statusCode()).isEqualTo(302);
+        assertThat(refused.headers().firstValue("Location")).contains("/?error");
+        assertThat(sessionCookie(refused)).isEmpty();
+
+        HttpResponse<String> claimed = post(victim, BASE + PORT + "/api/auth/claim", handoff.cookie());
+        assertThat(claimed.statusCode()).isEqualTo(204);
+        assertThat(sessionCookie(claimed)).as("the victim's app claims nothing").isEmpty();
+    }
+
+    @Test
+    void aClaimWithoutTheCookieIsABare204() throws Exception {
+        HttpClient app = HttpClient.newBuilder().followRedirects(HttpClient.Redirect.NEVER).build();
+        HttpResponse<String> claimed = post(app, BASE + PORT + "/api/auth/claim", null);
+        assertThat(claimed.statusCode()).isEqualTo(204);
+        assertThat(sessionCookie(claimed)).isEmpty();
+        assertThat(setCookie(claimed, SignInHandoffStore.COOKIE_NAME)).isEmpty();
+    }
+
+    private static HttpResponse<String> post(HttpClient client, String url, String cookie) throws Exception {
+        HttpRequest.Builder request = HttpRequest.newBuilder(URI.create(url)).POST(HttpRequest.BodyPublishers.noBody());
+        if (cookie != null) {
+            request.header("Cookie", cookie.split(";", 2)[0]);
+        }
+        return client.send(request.build(), HttpResponse.BodyHandlers.ofString());
+    }
+
+    /** The Set-Cookie for {@code name}, if one was set. */
+    private static Optional<String> setCookie(HttpResponse<?> response, String name) {
+        return response.headers().allValues("Set-Cookie").stream()
+                .filter(header -> header.startsWith(name + "="))
+                .findFirst();
     }
 
     private static HttpResponse<String> getBody(HttpClient client, String url, String cookie) throws Exception {

@@ -2,6 +2,7 @@ package com.flighttracker.config;
 
 import com.flighttracker.controller.ProfileController;
 import com.flighttracker.controller.ProfileDataController;
+import com.flighttracker.controller.SignInHandoffController;
 import com.flighttracker.profile.ProfileProperties;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -47,7 +48,7 @@ class ProfileFlagOffMockMvcTest {
     @EnableAutoConfiguration(exclude = DataSourceAutoConfiguration.class)
     @EnableConfigurationProperties({ProfileProperties.class, OAuthClientProperties.class})
     @Import({ProfileSecurityConfig.class, OAuthClientConfig.class, ProfileController.class,
-            ProfileDataController.class})
+            ProfileDataController.class, SignInHandoffController.class})
     static class MinimalApp {
     }
 
@@ -95,6 +96,16 @@ class ProfileFlagOffMockMvcTest {
                         .contentType(org.springframework.http.MediaType.APPLICATION_JSON)
                         .content("{\"favorites\":[],\"watched\":[]}"))
                 .andExpect(status().isNotFound());
+    }
+
+    @Test
+    void theSignInHandoffPathsDoNotExistWithTheFlagOff() throws Exception {
+        // section9-hq #485: start and claim are flag-gated like the rest of sign-in.
+        mvc.perform(post("/api/auth/start")).andExpect(status().isNotFound())
+                .andExpect(result -> assertThat(result.getResponse().getHeaders("Set-Cookie")).isEmpty());
+        mvc.perform(post("/api/auth/claim")).andExpect(status().isNotFound());
+        assertThat(context.getBeanProvider(SignInHandoffStore.class).getIfAvailable())
+                .as("no handoff store with the flag off").isNull();
     }
 
     @Test

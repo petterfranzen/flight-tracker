@@ -19,7 +19,13 @@ import org.springframework.security.oauth2.client.userinfo.OAuth2UserService;
 import org.springframework.security.oauth2.core.user.OAuth2User;
 import org.springframework.security.web.RedirectStrategy;
 import org.springframework.security.web.authentication.SimpleUrlAuthenticationFailureHandler;
+import org.springframework.security.web.authentication.AuthenticationSuccessHandler;
 import org.springframework.security.web.authentication.SimpleUrlAuthenticationSuccessHandler;
+import org.springframework.security.web.context.DelegatingSecurityContextRepository;
+import org.springframework.security.web.context.HttpRequestResponseHolder;
+import org.springframework.security.web.context.HttpSessionSecurityContextRepository;
+import org.springframework.security.web.context.RequestAttributeSecurityContextRepository;
+import org.springframework.security.web.context.SecurityContextRepository;
 import org.springframework.security.web.csrf.CookieCsrfTokenRepository;
 import org.springframework.security.web.firewall.DefaultHttpFirewall;
 import org.springframework.security.web.servlet.util.matcher.PathPatternRequestMatcher;
@@ -28,7 +34,11 @@ import org.springframework.security.web.util.matcher.OrRequestMatcher;
 import org.springframework.security.web.util.matcher.RequestMatcher;
 
 import jakarta.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.HttpServletResponse;
+import org.springframework.security.core.context.DeferredSecurityContext;
+import org.springframework.security.core.context.SecurityContext;
 
+import java.nio.charset.StandardCharsets;
 import java.time.Clock;
 import java.util.List;
 import java.util.Set;
@@ -113,6 +123,13 @@ import java.util.Set;
  *   <li>The readable {@code XSRF-TOKEN} cookie is {@code SameSite=Strict}, and
  *       {@code Secure} whenever the session cookie is.</li>
  * </ul>
+ *
+ * <p><b>Sign-in handoff (section9-hq #485)</b>: a callback that resolved through a
+ * handoff rather than the {@code FT_OAUTH_BIND} cookie (see
+ * {@link BoundedAuthorizationRequestRepository#HANDOFF_ATTRIBUTE}) exchanges the code,
+ * completes the handoff in {@link SignInHandoffStore} and answers a short "Signed in. Go
+ * back to the app." page; its security context is never saved, so that browser context
+ * gets no session. Only the app's {@code POST /api/auth/claim} turns the login into one.
  *
  * <p><b>Still open before the flag is enabled</b> (not part of this slice):
  * no test drives a WebSocket handshake or an {@code Origin} rejection with the flag on.
@@ -199,8 +216,10 @@ public class ProfileSecurityConfig {
             HttpSecurity http,
             ObjectProvider<ClientRegistrationRepository> registrations,
             ObjectProvider<OAuth2UserService<OAuth2UserRequest, OAuth2User>> oauth2UserService,
+            ObjectProvider<SignInHandoffStore> handoffStore,
             @Value("${server.servlet.session.cookie.secure:true}") boolean secureCookies)
             throws Exception {
+        SignInHandoffStore handoffs = handoffStore.getIfAvailable();
         http
                 // One owner for the response headers: the app's own SecurityHeadersFilter.
                 // Spring Security's header writer would otherwise add its defaults on top
@@ -237,7 +256,10 @@ public class ProfileSecurityConfig {
                 // Sign-out is the app's own POST /api/auth/logout (AuthController); Spring
                 // Security's LogoutFilter and its generated GET /logout page stay off, so no
                 // extra unauthenticated route appears.
-                .logout(AbstractHttpConfigurer::disable);
+                .logout(AbstractHttpConfigurer::disable)
+                // A callback that only completes a sign-in handoff must not sign its own
+                // browser context in: its context is never saved (section9-hq #485).
+                .securityContext(context -> context.securityContextRepository(skippingHandoffCallbacks()));
         // A provider is "off" when no registration exists for it (design §4/§7): with no
         // client-id and secret supplied there is no ClientRegistrationRepository bean, so
         // the login filter is simply not installed — no sign-in offered, not a broken app.
@@ -247,13 +269,13 @@ public class ProfileSecurityConfig {
             // #404): the redirect and the callback that returns read the same instance. A
             // nonce cookie binds each pending request to the browser that started it.
             BoundedAuthorizationRequestRepository authorizationRequests =
-                    new BoundedAuthorizationRequestRepository(secureCookies);
+                    new BoundedAuthorizationRequestRepository(secureCookies, handoffs);
             http.oauth2Login(oauth2 -> {
                 oauth2.loginPage(LOGIN_PAGE)
                         .authorizationEndpoint(endpoint ->
                                 endpoint.authorizationRequestRepository(authorizationRequests))
                         .authorizedClientRepository(new DiscardingAuthorizedClientRepository())
-                        .successHandler(loginSuccessRedirect())
+                        .successHandler(loginSuccess(handoffs))
                         .failureHandler(loginFailureRedirect());
                 // GitHub is plain OAuth2 and its /user returns a login, a name, an avatar
                 // and an email even at no scope; keep only the account id (design §1.5).
@@ -287,6 +309,77 @@ public class ProfileSecurityConfig {
         return (request, response, url) -> {
             response.setStatus(HttpStatus.FOUND.value());
             response.setHeader(org.springframework.http.HttpHeaders.LOCATION, url);
+        };
+    }
+
+    /** The store behind {@code POST /api/auth/start} and {@code /claim} (section9-hq #485). */
+    @Bean
+    @ConditionalOnProperty(prefix = "flighttracker.profile", name = "enabled", havingValue = "true")
+    SignInHandoffStore signInHandoffStore(ObjectProvider<Clock> clock,
+            @Value("${server.servlet.session.cookie.secure:true}") boolean secureCookies) {
+        return new SignInHandoffStore(clock.getIfAvailable(Clock::systemUTC), secureCookies);
+    }
+
+    /**
+     * Spring's default security context repository (request attribute, then session), except
+     * that a callback marked {@link BoundedAuthorizationRequestRepository#HANDOFF_ATTRIBUTE}
+     * saves nothing: it completed a handoff for another context and signs this one in nowhere.
+     */
+    static SecurityContextRepository skippingHandoffCallbacks() {
+        SecurityContextRepository standard = new DelegatingSecurityContextRepository(
+                new RequestAttributeSecurityContextRepository(), new HttpSessionSecurityContextRepository());
+        return new SecurityContextRepository() {
+            @Override
+            public DeferredSecurityContext loadDeferredContext(HttpServletRequest request) {
+                return standard.loadDeferredContext(request);
+            }
+
+            @Override
+            @SuppressWarnings("deprecation")
+            public SecurityContext loadContext(HttpRequestResponseHolder holder) {
+                return standard.loadContext(holder);
+            }
+
+            @Override
+            public void saveContext(SecurityContext context, HttpServletRequest request, HttpServletResponse response) {
+                if (request.getAttribute(BoundedAuthorizationRequestRepository.HANDOFF_ATTRIBUTE) == null) {
+                    standard.saveContext(context, request, response);
+                }
+            }
+
+            @Override
+            public boolean containsContext(HttpServletRequest request) {
+                return standard.containsContext(request);
+            }
+        };
+    }
+
+    /** The tiny page a handoff callback answers with; it names no account. */
+    private static final String HANDOFF_DONE_PAGE = "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\">"
+            + "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">"
+            + "<title>Signed in</title></head><body><p>Signed in. Go back to the app.</p></body></html>";
+
+    /**
+     * An ordinary login redirects to the SPA ({@link #loginSuccessRedirect()}). A callback that
+     * resolved through a sign-in handoff completes it instead and answers
+     * {@link #HANDOFF_DONE_PAGE}; if the handoff is gone by then (expired, evicted, already
+     * completed) it lands on {@code /?error} like a failed login.
+     */
+    private static AuthenticationSuccessHandler loginSuccess(SignInHandoffStore handoffs) {
+        SimpleUrlAuthenticationSuccessHandler signIn = loginSuccessRedirect();
+        return (request, response, authentication) -> {
+            Object handoff = request.getAttribute(BoundedAuthorizationRequestRepository.HANDOFF_ATTRIBUTE);
+            if (handoff == null) {
+                signIn.onAuthenticationSuccess(request, response, authentication);
+                return;
+            }
+            if (handoffs == null || !handoffs.complete((String) handoff, authentication)) {
+                relativeRedirect().sendRedirect(request, response, LOGIN_PAGE + "?error");
+                return;
+            }
+            response.setStatus(HttpStatus.OK.value());
+            response.setContentType("text/html;charset=UTF-8");
+            response.getOutputStream().write(HANDOFF_DONE_PAGE.getBytes(StandardCharsets.UTF_8));
         };
     }
 
