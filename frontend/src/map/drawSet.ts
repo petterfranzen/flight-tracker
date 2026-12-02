@@ -48,17 +48,9 @@ export function pickDrawSet(input: DrawSetInput): DrawSet {
   // empty edges before moveend re-renders). `positions` can hold a wider
   // area than the view — a cached parent view when zooming in.
   const view = traffic.bounds ? padBounds(traffic.bounds, RENDER_MARGIN) : null;
-  // Zoomed out the server's thinned-out overview is the source; zoomed in,
-  // the viewport's /live snapshot. Each stands in for the other until its
-  // own data arrives, so a zoom never blanks the map.
-  const zoomedOut = traffic.zoom < CLUSTER_FETCH_MAX_ZOOM;
-  const useOverview = traffic.overviewPlanes.length > 0 && (zoomedOut || traffic.positions.size === 0);
+  const useOverview = usesOverview(traffic, CLUSTER_FETCH_MAX_ZOOM);
   const source = useOverview ? traffic.overviewPlanes : Array.from(traffic.positions.values());
-  // Watched flights' own live positions (see pollWatched): a watched plane may
-  // sit outside the current viewport's data, and it is drawn either way.
-  const knownIds = new Set(source.map((p) => p.icao24));
-  const watchedExtra = Array.from(watchedLive.values()).filter((p) => p.icao24 !== selectedId && !knownIds.has(p.icao24));
-  const all = watchedExtra.length > 0 ? source.concat(watchedExtra) : source;
+  const all = withWatchedExtra(source, watchedLive, selectedId);
   const inView = all.filter((p) => p.icao24 !== selectedId && (!view || inBounds(view, p.latitude, p.longitude)));
   // An aircraft with a newer one on top of it is a ghost: not drawn at all
   // (see map/staleness.ts). Only where 20 m is visible. A watched plane is
@@ -69,11 +61,10 @@ export function pickDrawSet(input: DrawSetInput): DrawSet {
   // map/landed.ts). A plane a provider put at a gate is kept (its gate is
   // known, and the gate display draws it there once selected), and a watched
   // plane is kept regardless.
-  const hidden = hiddenLandedIds(inView, nowMs);
-  const shown = hidden.size > 0 ? inView.filter((p) => !hidden.has(p.icao24) || watchedIds.has(p.icao24)) : inView;
+  const shown = dropUnlessWatched(inView, hiddenLandedIds(inView, nowMs), watchedIds);
   const shadowStart = performance.now();
   const shadowed = traffic.zoom >= OVERLAP_MIN_ZOOM ? findShadowedIds(shown) : null;
-  const candidates = shadowed && shadowed.size > 0 ? shown.filter((p) => !shadowed.has(p.icao24) || watchedIds.has(p.icao24)) : shown;
+  const candidates = dropUnlessWatched(shown, shadowed, watchedIds);
   perf.parts.shadowed += performance.now() - shadowStart;
 
   // Where two planes' icons would overlap, only the first discovered is
@@ -101,15 +92,44 @@ export function pickDrawSet(input: DrawSetInput): DrawSet {
   const spacingKeyFor = spacingKey(useOverview ? "overview" : "live", traffic.zoom, maxDrawn);
   const declutterStart = performance.now();
   const keep = pickNonOverlapping(points, fixed, spacingBox, maxDrawn, memory, spacingKeyFor);
-  const declutterMs = performance.now() - declutterStart;
-  perf.parts.declutter += declutterMs;
-  perf.declutter.calls++;
-  perf.declutter.totalMs += declutterMs;
-  perf.declutter.lastMs = declutterMs;
-  if (declutterMs > perf.declutter.maxMs) perf.declutter.maxMs = declutterMs;
+  recordDeclutterTime(performance.now() - declutterStart);
   // A watched plane is always drawn: exempt from the marker cap and declutter.
   const filterStart = performance.now();
   const drawn = candidates.filter((p) => keep.has(p.icao24) || watchedIds.has(p.icao24));
   perf.parts.filter += performance.now() - filterStart;
   return { drawn, spacingBox, spacingKey: spacingKeyFor };
+}
+
+/**
+ * Zoomed out the server's thinned-out overview is the source; zoomed in,
+ * the viewport's /live snapshot. Each stands in for the other until its
+ * own data arrives, so a zoom never blanks the map.
+ */
+function usesOverview(traffic: TrafficState, clusterFetchMaxZoom: number): boolean {
+  if (traffic.overviewPlanes.length === 0) return false;
+  return traffic.zoom < clusterFetchMaxZoom || traffic.positions.size === 0;
+}
+
+/**
+ * Watched flights' own live positions (see pollWatched): a watched plane may
+ * sit outside the current viewport's data, and it is drawn either way.
+ */
+function withWatchedExtra(source: AsOfMarker[], watchedLive: Map<string, AsOfMarker>, selectedId: string | null): AsOfMarker[] {
+  const knownIds = new Set(source.map((p) => p.icao24));
+  const watchedExtra = Array.from(watchedLive.values()).filter((p) => p.icao24 !== selectedId && !knownIds.has(p.icao24));
+  return watchedExtra.length > 0 ? source.concat(watchedExtra) : source;
+}
+
+/** `planes` without those in `ids`, except watched ones (kept regardless). */
+function dropUnlessWatched(planes: AsOfMarker[], ids: Set<string> | null, watchedIds: Set<string>): AsOfMarker[] {
+  if (!ids || ids.size === 0) return planes;
+  return planes.filter((p) => !ids.has(p.icao24) || watchedIds.has(p.icao24));
+}
+
+function recordDeclutterTime(ms: number): void {
+  perf.parts.declutter += ms;
+  perf.declutter.calls++;
+  perf.declutter.totalMs += ms;
+  perf.declutter.lastMs = ms;
+  if (ms > perf.declutter.maxMs) perf.declutter.maxMs = ms;
 }
