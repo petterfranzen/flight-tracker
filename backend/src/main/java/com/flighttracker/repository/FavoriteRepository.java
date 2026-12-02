@@ -98,6 +98,32 @@ public class FavoriteRepository {
         }
     }
 
+    /**
+     * Adds one favourite only when the profile does not hold its key yet; an
+     * existing row is left untouched (the merge's "server row wins", step 5b-3).
+     * The statement is a write from the start, so inside a transaction it takes
+     * SQLite's write lock first instead of upgrading a read snapshot (which fails
+     * with SQLITE_BUSY_SNAPSHOT once another connection has committed). A new key
+     * past the cap writes nothing and throws {@link ProfileLimitException}.
+     */
+    public void insertIfAbsent(Key key, String data) {
+        ProfileLimits.checkFavorite(key.kind(), key.itemKey(), data);
+        int written = key.bind(jdbcClient.sql("""
+                INSERT INTO favorite (profile_id, kind, item_key, data, updated_at)
+                SELECT :profileId, :kind, :itemKey, :data, :now
+                WHERE (SELECT COUNT(*) FROM favorite WHERE profile_id = :profileId) < :max
+                ON CONFLICT (profile_id, kind, item_key) DO NOTHING
+                """))
+                .param("data", data)
+                .param("now", clock.millis())
+                .param("max", ProfileLimits.MAX_FAVORITES_PER_PROFILE)
+                .update();
+        if (written == 0 && find(key).isEmpty()) {
+            throw new ProfileLimitException(ProfileLimitException.Reason.TOO_MANY_ROWS, "favorites",
+                    "a profile may hold at most " + ProfileLimits.MAX_FAVORITES_PER_PROFILE + " favorites");
+        }
+    }
+
     public int delete(Key key) {
         return forKey("DELETE", key).update();
     }
