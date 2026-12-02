@@ -366,6 +366,26 @@ class CoverageGapEstimatorTest {
     }
 
     @Test
+    void descendingTowardItsDestinationOffEveryApproachFallsBackToTheNearestDestinationRunway() {
+        // 10 km west of 19R's threshold, flying east: lined up with no runway
+        double[] loss = dest(R19R.thresholdLat(), R19R.thresholdLon(), 270, 10_000);
+        List<TrackPoint> pts = backwards(loss, 90, 80, ESSA_ELEV + 600, -4, LOSS, 40, 15);
+        GapEstimate e = estimator.estimate(new GapInput(pts, ESSA, "ESSA", null, null, LOSS.plusSeconds(60)));
+        assertThat(e.landingAirportIcao()).isEqualTo("ESSA");
+        assertThat(e.landingRunway()).isNotNull();
+        assertThat(e.geometry().headingDiffDeg()).isNotNull();
+    }
+
+    @Test
+    void noRunwayListIsTreatedAsNoRunways() {
+        double[] loss = dest(R19R.thresholdLat(), R19R.thresholdLon(), 13.5, 8_000);
+        List<TrackPoint> pts = backwards(loss, 193.5, 75, ESSA_ELEV + 450, -3.5, LOSS, 40, 15);
+        GapEstimate e = estimator.estimate(input(pts, null, LOSS.plusSeconds(600)));
+        assertThat(e.state()).isEqualTo(TrackState.COVERAGE_LOST);
+        assertThat(e.landingProbability()).isEqualTo(0.0);
+    }
+
+    @Test
     void emptyHistoryIsRejected() {
         assertThatThrownBy(() -> estimator.estimate(input(List.of(), List.of(), LOSS)))
                 .isInstanceOf(IllegalArgumentException.class);
