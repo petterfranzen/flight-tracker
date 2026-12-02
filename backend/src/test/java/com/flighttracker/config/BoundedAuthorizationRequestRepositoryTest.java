@@ -1,6 +1,7 @@
 package com.flighttracker.config;
 
 import org.junit.jupiter.api.Test;
+import jakarta.servlet.http.Cookie;
 import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.mock.web.MockHttpServletResponse;
 import org.springframework.security.oauth2.core.endpoint.OAuth2AuthorizationRequest;
@@ -19,7 +20,9 @@ import static org.assertj.core.api.Assertions.assertThat;
  * <p>Its whole job is to keep an anonymous {@code /oauth2/authorization/*} start
  * from touching the session, so the tests below pin the two properties that make
  * that safe to leave running unattended: a request round-trips by {@code state},
- * and the store stays bounded in both count and age.
+ * and the store stays bounded in both count and age. A pending request is also bound
+ * to the browser that started it by a nonce cookie, so a callback carrying someone
+ * else's {@code state} (login CSRF) resolves to nothing.
  */
 class BoundedAuthorizationRequestRepositoryTest {
 
@@ -43,17 +46,68 @@ class BoundedAuthorizationRequestRepositoryTest {
         return new MockHttpServletResponse();
     }
 
+    /** Starts a login for {@code state} and returns its callback, carrying the cookie the start set. */
+    private static MockHttpServletRequest start(BoundedAuthorizationRequestRepository repository, String state) {
+        MockHttpServletResponse started = response();
+        repository.saveAuthorizationRequest(request(state), new MockHttpServletRequest(), started);
+        MockHttpServletRequest callback = callback(state);
+        callback.setCookies(started.getCookie(BoundedAuthorizationRequestRepository.COOKIE_NAME));
+        return callback;
+    }
+
     @Test
     void aSavedRequestRoundTripsAndIsConsumedOnce() {
         BoundedAuthorizationRequestRepository repository = new BoundedAuthorizationRequestRepository();
-        repository.saveAuthorizationRequest(request("state-1"), callback("state-1"), response());
+        MockHttpServletRequest callback = start(repository, "state-1");
+
+        assertThat(repository.loadAuthorizationRequest(callback))
+                .as("the request is readable before the callback consumes it").isNotNull();
+        MockHttpServletResponse consumed = response();
+        assertThat(repository.removeAuthorizationRequest(callback, consumed))
+                .as("the callback consumes it").isNotNull();
+        assertThat(consumed.getCookie(BoundedAuthorizationRequestRepository.COOKIE_NAME).getMaxAge())
+                .as("and clears the binding cookie").isZero();
+        assertThat(repository.removeAuthorizationRequest(callback, response()))
+                .as("and only once — a replayed state resolves to nothing").isNull();
+    }
+
+    @Test
+    void startingALoginSetsAShortLivedHardenedBindingCookie() {
+        MockHttpServletResponse started = response();
+        new BoundedAuthorizationRequestRepository(true)
+                .saveAuthorizationRequest(request("state-1"), new MockHttpServletRequest(), started);
+
+        String header = started.getHeader("Set-Cookie");
+        assertThat(header).startsWith(BoundedAuthorizationRequestRepository.COOKIE_NAME + "=")
+                .contains("Path=/login/oauth2/code", "Max-Age=600", "HttpOnly", "Secure", "SameSite=Lax");
+    }
+
+    @Test
+    void aCallbackFromAnotherBrowserResolvesToNothing() {
+        // Login CSRF: an attacker starts a login, then has a victim's browser land on the
+        // callback with the attacker's code and state. The victim's browser does not hold
+        // the attacker's binding cookie, so the request must not resolve there.
+        BoundedAuthorizationRequestRepository repository = new BoundedAuthorizationRequestRepository();
+        MockHttpServletRequest attackers = start(repository, "state-1");
+        MockHttpServletRequest victimsOwn = start(repository, "state-2");
 
         assertThat(repository.loadAuthorizationRequest(callback("state-1")))
-                .as("the request is readable before the callback consumes it").isNotNull();
+                .as("a callback with no binding cookie").isNull();
         assertThat(repository.removeAuthorizationRequest(callback("state-1"), response()))
-                .as("the callback consumes it").isNotNull();
-        assertThat(repository.removeAuthorizationRequest(callback("state-1"), response()))
-                .as("and only once — a replayed state resolves to nothing").isNull();
+                .as("a callback with no binding cookie").isNull();
+
+        MockHttpServletRequest otherBrowser = callback("state-1");
+        otherBrowser.setCookies(victimsOwn.getCookies());
+        assertThat(repository.removeAuthorizationRequest(otherBrowser, response()))
+                .as("a callback carrying another login's binding cookie").isNull();
+
+        MockHttpServletRequest forged = callback("state-1");
+        forged.setCookies(new Cookie(BoundedAuthorizationRequestRepository.COOKIE_NAME, "forged"));
+        assertThat(repository.removeAuthorizationRequest(forged, response()))
+                .as("a callback carrying a made-up binding cookie").isNull();
+
+        assertThat(repository.removeAuthorizationRequest(attackers, response()))
+                .as("the browser that started it can still finish it").isNotNull();
     }
 
     @Test
@@ -69,36 +123,36 @@ class BoundedAuthorizationRequestRepositoryTest {
     void aCancelledStartClearsThePendingRequest() {
         // Spring calls save(null, ...) to cancel a start; the request must not linger.
         BoundedAuthorizationRequestRepository repository = new BoundedAuthorizationRequestRepository();
-        repository.saveAuthorizationRequest(request("state-1"), callback("state-1"), response());
-        repository.saveAuthorizationRequest(null, callback("state-1"), response());
+        MockHttpServletRequest callback = start(repository, "state-1");
+        repository.saveAuthorizationRequest(null, callback, response());
 
-        assertThat(repository.loadAuthorizationRequest(callback("state-1"))).isNull();
+        assertThat(repository.loadAuthorizationRequest(callback)).isNull();
     }
 
     @Test
     void theStoreEvictsTheOldestPastItsCap() {
         BoundedAuthorizationRequestRepository repository = new BoundedAuthorizationRequestRepository();
-        for (int i = 0; i <= BoundedAuthorizationRequestRepository.MAX_PENDING; i++) {
-            String state = "state-" + i;
-            repository.saveAuthorizationRequest(request(state), callback(state), response());
+        MockHttpServletRequest first = start(repository, "state-0");
+        MockHttpServletRequest last = first;
+        for (int i = 1; i <= BoundedAuthorizationRequestRepository.MAX_PENDING; i++) {
+            last = start(repository, "state-" + i);
         }
 
-        assertThat(repository.loadAuthorizationRequest(callback("state-0")))
+        assertThat(repository.loadAuthorizationRequest(first))
                 .as("the least-recently-used entry is evicted").isNull();
-        assertThat(repository.loadAuthorizationRequest(
-                callback("state-" + BoundedAuthorizationRequestRepository.MAX_PENDING)))
+        assertThat(repository.loadAuthorizationRequest(last))
                 .as("the newest entry is kept").isNotNull();
     }
 
     @Test
     void aPendingRequestExpiresAfterItsTtl() {
         TestClock clock = new TestClock();
-        BoundedAuthorizationRequestRepository repository = new BoundedAuthorizationRequestRepository(clock);
-        repository.saveAuthorizationRequest(request("state-1"), callback("state-1"), response());
+        BoundedAuthorizationRequestRepository repository = new BoundedAuthorizationRequestRepository(clock, true);
+        MockHttpServletRequest callback = start(repository, "state-1");
 
         clock.advance(BoundedAuthorizationRequestRepository.TTL.plusSeconds(1));
 
-        assertThat(repository.loadAuthorizationRequest(callback("state-1")))
+        assertThat(repository.loadAuthorizationRequest(callback))
                 .as("a request older than the TTL is gone").isNull();
     }
 
