@@ -129,7 +129,11 @@ class SecurityHeadersAndOriginTest {
         assertThat(h.firstValue("X-Content-Type-Options")).contains("nosniff");
         assertThat(h.firstValue("Referrer-Policy")).contains("strict-origin-when-cross-origin");
         assertThat(h.firstValue("X-Frame-Options")).contains("DENY");
-        assertThat(h.firstValue("Permissions-Policy")).isPresent();
+        // The page itself must keep camera and geolocation ("locate me", "Point at a plane").
+        assertThat(h.firstValue("Permissions-Policy")).hasValueSatisfying(pp -> {
+            assertThat(pp).contains("camera=(self)", "geolocation=(self)", "microphone=()");
+            assertThat(pp).doesNotContain("camera=()", "geolocation=()");
+        });
         assertThat(h.firstValue("Content-Security-Policy")).hasValueSatisfying(csp -> {
             assertThat(csp).contains("frame-ancestors 'none'", "script-src 'self'",
                     "connect-src 'self' https://tiles.openfreemap.org", "worker-src 'self' blob:");
