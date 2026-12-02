@@ -341,6 +341,12 @@ write_files:
       # GOOGLE_CLIENT_SECRET=
       # GITHUB_CLIENT_ID=
       # GITHUB_CLIENT_SECRET=
+      # Turns optional sign-in on (default false). Set true only once the values above and
+      # the pepper below are in place.
+      # FLIGHTTRACKER_PROFILE_ENABLED=
+      # Key for the stored subject hashes (openssl rand -base64 32). Required when the flag
+      # is on; never change it afterwards, or existing profiles become unreachable.
+      # FLIGHTTRACKER_SUBJECT_PEPPER=
   - path: /etc/apt/apt.conf.d/52unattended-upgrades-local
     permissions: "0644"
     content: |
