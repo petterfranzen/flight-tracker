@@ -3,10 +3,13 @@ package com.flighttracker.config;
 import com.flighttracker.controller.ProfileDataController;
 import com.flighttracker.model.Profile;
 import com.flighttracker.profile.ProfileProperties;
+import com.flighttracker.profile.ProfileReader;
 import com.flighttracker.profile.ProfileResolver;
+import com.flighttracker.profile.ProfileService;
 import com.flighttracker.profile.SubjectHash;
 import com.flighttracker.repository.FavoriteRepository;
 import com.flighttracker.repository.ProfileRepository;
+import com.flighttracker.repository.WatchedFlightRepository;
 import jakarta.servlet.http.Cookie;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -82,7 +85,8 @@ class ProfileFavoriteWriteMockMvcTest {
     @EnableAutoConfiguration(exclude = DataSourceAutoConfiguration.class)
     @EnableConfigurationProperties({ProfileProperties.class, OAuthClientProperties.class})
     @Import({ProfileSecurityConfig.class, OAuthClientConfig.class, ProfileDataController.class,
-            ProfileResolver.class, SubjectHash.class, ProfileRepository.class, FavoriteRepository.class})
+            ProfileResolver.class, SubjectHash.class, ProfileRepository.class, FavoriteRepository.class,
+            WatchedFlightRepository.class, ProfileService.class, ProfileReader.class})
     static class MinimalApp {
 
         /** A throwaway SQLite file; the app's own schema.sql runs against it at startup. */
