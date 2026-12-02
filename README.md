@@ -109,24 +109,39 @@ flights across devices. Anonymous use is unchanged.
 **What is stored:** the provider, a keyed hash (HMAC-SHA256 with
 `FLIGHTTRACKER_SUBJECT_PEPPER`) of the provider's subject id, and the two
 lists. Only the `openid` scope is requested, so no email, name or avatar ever
-reaches the server. Sessions live in memory (cookie `FT_SESSION`), so a deploy
-signs everyone out.
+reaches the server. Sessions live in memory (cookie `FT_SESSION`: HttpOnly,
+SameSite=Lax, idle for 24 h, at most 30 days in all), so a deploy signs
+everyone out. Only a completed login sets that cookie.
 
 | Endpoint | Does |
 |---|---|
+| `GET /api/auth/providers` | `{"enabled":false}` when the flag is off, else `{"enabled":true,"providers":["google","github"]}` (only configured ones); always 200, public, cached 5 min |
+| `GET /oauth2/authorization/{google,github}` | start sign-in (302 to the provider); the provider returns to `/login/oauth2/code/{google,github}`, which redirects to `/` (`/?error` on failure) |
 | `GET /api/profile` | provider, favorites, watched (503 when the flag is off, 401 when signed out) |
-| `PUT`/`DELETE /api/profile/favorite` | add or remove a favorite |
-| `PUT`/`DELETE /api/profile/watched` | add or remove a watched flight |
+| `PUT`/`DELETE /api/profile/favorite` | add or remove a favorite (PUT 200, DELETE 204) |
+| `PUT`/`DELETE /api/profile/watched` | add or remove a watched flight (PUT 200, DELETE 204) |
 | `POST /api/profile/merge` | first-sign-in union of the browser lists and the server lists |
 | `GET /api/profile/export` | download everything stored, as JSON |
-| `DELETE /api/profile` | delete the profile and end the session |
-| `POST /api/auth/logout` | sign out |
+| `DELETE /api/profile` | delete the profile and end the session (204) |
+| `POST /api/auth/logout` | sign out (204) |
 
-Writes need the CSRF token (`X-XSRF-TOKEN`).
+With the flag off only `GET /api/auth/providers` and `GET /api/profile` (503)
+exist; every other path above is absent.
+
+**Cookies:** `FT_SESSION` (session); `XSRF-TOKEN` (readable, SameSite=Strict:
+the SPA echoes it as `X-XSRF-TOKEN`); `FT_OAUTH_BIND` (HttpOnly, SameSite=Lax,
+10 min, only on the callback path: it ties a pending sign-in to the browser
+that started it, and is cleared when the callback is consumed). Writes under
+`/api/profile` and `POST /api/auth/logout` need the CSRF token (403 without
+it); a signed-out call is 401.
 
 **Limits:** 200 favorites, 50 watched flights, 2048 bytes per favorite (see
-above); 120 writes per minute per profile; sign-in paths 20 per minute and 300
-per day per client IP. Over a cap the API answers 409, over a rate limit 429.
+above); 120 writes per minute per profile (every PUT, DELETE of a favorite or
+watched flight, and merge; `DELETE /api/profile` and the export are exempt);
+sign-in paths (start and callback together) 20 per minute and 300 per day per
+client IP. Request bodies: 16 KiB, merge 512 KiB (413 above). Over a cap, or a
+merge whose union is over one, the API answers 409; a bad row 400; over a rate
+limit 429.
 
 Operators: the one-time setup is in `deploy/hetzner/README.md`.
 

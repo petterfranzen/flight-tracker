@@ -46,11 +46,15 @@ so the callback URLs are final. `<host>` is the production domain.
    pepper from `openssl rand -base64 32` as `FLIGHTTRACKER_SUBJECT_PEPPER`.
    A provider with no id and secret simply stays off. Keep the pepper: changing
    it makes every existing profile unreachable. Never commit any of these.
-4. Set `FLIGHTTRACKER_PROFILE_ENABLED=true` in the same file. The app refuses
+4. Decide D3 (whether a further security review is needed; section9-hq #261).
+5. Test sign-in in the iOS home-screen app (section9-hq #485).
+6. Set `FLIGHTTRACKER_PROFILE_ENABLED=true` in the same file. The app refuses
    to start with the flag on and no pepper.
-5. `sudo systemctl restart flight-tracker`, then check
-   `curl -fsS https://<host>/api/health` reports the expected `version`.
-6. Rollback: set the flag to `false` (or remove it) and restart. Stored
+7. `sudo systemctl restart flight-tracker`, then check
+   `curl -fsS https://<host>/api/health` reports the expected `version` and
+   `curl -fsS https://<host>/api/auth/providers` lists the providers you set up.
+   A restart signs everyone out.
+8. Rollback: set the flag to `false` (or remove it) and restart. Stored
    profiles stay in the database.
 
 ## Logs
