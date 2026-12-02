@@ -62,6 +62,12 @@ frontend fetches it alongside the world traffic summary under the same short
 boot timeout, so it never delays the boot screen (`applyOpeningView` in
 `map/openingView.ts`, `map/initialView.ts`). A VPN shows its exit location.
 
+When the visitor has already allowed location for the site (it is never
+asked for at start), the browser's own rough fix (low accuracy, Wi-Fi/IP,
+up to 10 minutes old, under the same timeout) beats that guess: it replaces
+`/api/geo`'s location, and moves a saved last view that is more than 50 km
+away (`coarseFix` in `map/openingView.ts`). It stays in the browser.
+
 ## Favorites and watched flights
 
 Favorites (routes and aircraft) and the Watch list are stored in the browser
