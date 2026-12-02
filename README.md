@@ -59,8 +59,8 @@ toggle (country only) is on, mapped to the country's capital. The result is coar
 never stored or logged, and answered `no-store`. With no headers (local dev)
 it returns 204 and the frontend keeps its default view (Stockholm). The
 frontend fetches it alongside the world traffic summary under the same short
-boot timeout, so it never delays the boot screen (`applyInitialView` in
-`main.ts`, `map/initialView.ts`). A VPN shows its exit location.
+boot timeout, so it never delays the boot screen (`applyOpeningView` in
+`map/openingView.ts`, `map/initialView.ts`). A VPN shows its exit location.
 
 ## Favorites and watched flights
 
