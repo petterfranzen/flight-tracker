@@ -68,7 +68,7 @@ export function mount(root: HTMLElement, store: AppStore): () => void {
 
   /** A new selection (every one starts with the user: a click, a search, a favourite, a watch). */
   function onSelected(opened: boolean, focusWasInPanel: boolean): void {
-    if (opened && !focusWasInPanel) {
+    if (isFreshOpen(opened, focusWasInPanel)) {
       const active = activeElement();
       opener = active === document.body ? null : active;
     }
@@ -82,8 +82,7 @@ export function mount(root: HTMLElement, store: AppStore): () => void {
     const back = opener;
     opener = null;
     if (focusMovedElsewhere(focusWasInPanel)) return;
-    const target = back && isShown(back) ? back : document.querySelector<HTMLElement>(".maplibregl-canvas");
-    target?.focus({ preventScroll: true });
+    returnTarget(back)?.focus({ preventScroll: true });
   }
 
   function updateNowMs(): void {
@@ -139,6 +138,23 @@ function focusMovedElsewhere(focusWasInPanel: boolean): boolean {
   if (focusWasInPanel) return false;
   const current = activeElement();
   return current !== null && current !== document.body;
+}
+
+/** The panel opened from nothing (not one selection replacing another) while focus was outside it. */
+function isFreshOpen(opened: boolean, focusWasInPanel: boolean): boolean {
+  if (!opened) return false;
+  return !focusWasInPanel;
+}
+
+/** Where focus goes when the panel closes: the control that opened it if it is still on screen, else the map. */
+function returnTarget(back: HTMLElement | null): HTMLElement | null {
+  if (back === null) return mapCanvas();
+  if (!isShown(back)) return mapCanvas();
+  return back;
+}
+
+function mapCanvas(): HTMLElement | null {
+  return document.querySelector<HTMLElement>(".maplibregl-canvas");
 }
 
 function isShown(el: HTMLElement): boolean {
