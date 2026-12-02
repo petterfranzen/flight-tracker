@@ -97,49 +97,61 @@ export function pickNonOverlapping(
   memory: DeclutterMemory = newDeclutterMemory(),
   key = "",
 ): Set<string> {
-  const order = candidates.map((c) => ({ c, rank: discoveryRank(c.icao24), held: memory.drawn.has(c.icao24) }));
-  order.sort((a, b) => (a.c.active === b.c.active ? a.rank - b.rank : a.c.active ? -1 : 1));
-
+  const order = priorityOrder(candidates, memory);
   const base = Math.max(1, boxPx * OVERLAP_FRACTION);
+  if (memory.key !== key) return pickAfresh(order, fixed, base, maxCount, memory, key);
+  return pickKeepingHeld(order, fixed, base, maxCount, memory);
+}
 
-  if (memory.key !== key) {
-    // A new zoom level or cap: the spacing starts over, thinned evenly across
-    // the screen (area scales with spacing squared, so this lands close to the
-    // cap in one or two more passes).
-    let factor = 1;
-    let shown = pickOnce(order, fixed, base);
-    for (let pass = 0; shown.size > maxCount && pass < 6; pass++) {
-      factor *= Math.max(1.08, Math.sqrt(shown.size / maxCount));
-      shown = pickOnce(order, fixed, base * factor);
-    }
-    memory.key = key;
-    memory.spacing = factor;
-    memory.drawn = shown;
-    return shown;
+/** Active before inactive, then discovery order; each marked with whether it was drawn last time. */
+function priorityOrder(candidates: Candidate[], memory: DeclutterMemory): Ranked[] {
+  const order = candidates.map((c) => ({ c, rank: discoveryRank(c.icao24), held: memory.drawn.has(c.icao24) }));
+  order.sort(byPriority);
+  return order;
+}
+
+function byPriority(a: { c: Candidate; rank: number }, b: { c: Candidate; rank: number }): number {
+  if (a.c.active !== b.c.active) return a.c.active ? -1 : 1;
+  return a.rank - b.rank;
+}
+
+/** How much further apart the next pass spaces planes, `shownCount` over the cap. */
+function widenStep(shownCount: number, maxCount: number): number {
+  return Math.max(1.08, Math.sqrt(shownCount / maxCount));
+}
+
+/**
+ * A new zoom level or cap: the spacing starts over, thinned evenly across
+ * the screen (area scales with spacing squared, so this lands close to the
+ * cap in one or two more passes).
+ */
+function pickAfresh(order: Ranked[], fixed: ScreenPoint[], base: number, maxCount: number, memory: DeclutterMemory, key: string): Set<string> {
+  let factor = 1;
+  let shown = pickOnce(order, fixed, base);
+  for (let pass = 0; shown.size > maxCount && pass < 6; pass++) {
+    factor *= widenStep(shown.size, maxCount);
+    shown = pickOnce(order, fixed, base * factor);
   }
+  memory.key = key;
+  memory.spacing = factor;
+  memory.drawn = shown;
+  return shown;
+}
 
-  // The same zoom level and cap: the planes drawn last time keep the spacing
-  // they had, and the newcomers (which have no place to keep yet) fill the room
-  // between them, spaced further apart only as far as the cap needs. This is
-  // what stops a pan into denser traffic from dropping planes all over the map.
-  //
-  // Few of them are still on screen — a pan out of a dense area, or most of the
-  // drawn planes leaving the view - so the widening was for a density that is
-  // gone: relax it back to the zoom's own spacing. Nothing already drawn drops,
-  // because the held planes were laid out at least the wide spacing apart and
-  // so are still clear of each other at the narrower one; only the room the
-  // widening held open fills in. (Relaxed only, never re-widened, so it cannot
-  // start changing the spacing on every frame again.)
-  let heldCount = 0;
-  for (const o of order) if (o.held) heldCount++;
-  if (memory.spacing > 1 && heldCount * 2 < maxCount) memory.spacing = 1;
-
+/**
+ * The same zoom level and cap: the planes drawn last time keep the spacing
+ * they had, and the newcomers (which have no place to keep yet) fill the room
+ * between them, spaced further apart only as far as the cap needs. This is
+ * what stops a pan into denser traffic from dropping planes all over the map.
+ */
+function pickKeepingHeld(order: Ranked[], fixed: ScreenPoint[], base: number, maxCount: number, memory: DeclutterMemory): Set<string> {
+  relaxSpacingIfMostlyGone(order, maxCount, memory);
   const heldMin = base * memory.spacing;
   let newMin = heldMin;
   const spacing = (held: boolean): number => (held ? heldMin : newMin);
   let shown = pickOnce(order, fixed, heldMin, spacing);
   for (let pass = 0; shown.size > maxCount && pass < 6; pass++) {
-    newMin *= Math.max(1.08, Math.sqrt(shown.size / maxCount));
+    newMin *= widenStep(shown.size, maxCount);
     shown = pickOnce(order, fixed, heldMin, spacing);
   }
   // Widen the newcomers only so far: if the held planes alone fill the cap,
@@ -147,6 +159,22 @@ export function pickNonOverlapping(
   if (shown.size > maxCount) shown = dropNewcomers(order, shown, maxCount);
   memory.drawn = shown;
   return shown;
+}
+
+/**
+ * Few of the drawn planes are still on screen — a pan out of a dense area, or
+ * most of the drawn planes leaving the view - so the widening was for a
+ * density that is gone: relax it back to the zoom's own spacing. Nothing
+ * already drawn drops, because the held planes were laid out at least the
+ * wide spacing apart and so are still clear of each other at the narrower
+ * one; only the room the widening held open fills in. (Relaxed only, never
+ * re-widened, so it cannot start changing the spacing on every frame again.)
+ */
+function relaxSpacingIfMostlyGone(order: Ranked[], maxCount: number, memory: DeclutterMemory): void {
+  if (memory.spacing <= 1) return;
+  let heldCount = 0;
+  for (const o of order) if (o.held) heldCount++;
+  if (heldCount * 2 < maxCount) memory.spacing = 1;
 }
 
 /** Over the cap at the widest spacing that still leaves room for the held planes: drop the lowest-priority newcomers, never a plane already drawn. */
