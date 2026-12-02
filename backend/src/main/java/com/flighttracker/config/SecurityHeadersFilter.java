@@ -120,8 +120,10 @@ public class SecurityHeadersFilter extends OncePerRequestFilter implements Order
                                     FilterChain chain) throws ServletException, IOException {
         response.setHeader("X-Content-Type-Options", "nosniff");
         response.setHeader("Referrer-Policy", "strict-origin-when-cross-origin");
+        // camera and geolocation stay allowed for the app's own origin: "locate me"
+        // and "Point at a plane" need them; "()" would disable them for the page too.
         response.setHeader("Permissions-Policy",
-                "camera=(), microphone=(), geolocation=(), payment=(), usb=(), interest-cohort=()");
+                "camera=(self), microphone=(), geolocation=(self), payment=(), usb=(), interest-cohort=()");
         // Legacy twin of frame-ancestors 'none'.
         response.setHeader("X-Frame-Options", "DENY");
         response.setHeader(cspHeader, CSP);
