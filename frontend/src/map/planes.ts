@@ -1,5 +1,6 @@
 import type { ExpressionSpecification, GeoJSONSource } from "maplibre-gl";
-import { beats, type FlightMap, type MapHit, type Point, type RenderedPlane } from "./map";
+import type { FlightMap, MapHit, Point, RenderedPlane } from "./map";
+import { beats } from "./hit";
 import type { LiveMarker, SelectedPosition } from "../types/flight";
 import { canvas, cssToken, drawLabel, measureLabel, serveImages, withAlpha, type DrawnImage, type LabelStyle } from "./glImages";
 import { COMPACT_QUERY } from "../ui/a11y";

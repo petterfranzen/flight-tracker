@@ -4,6 +4,7 @@ import { basemapOptions, whenBasemapReady } from "./maplibreBasemap";
 import { minZoomFor, WORLD_BOUNDS } from "./zoomLimits";
 import { distanceM, geometryPoint } from "./gatePlacement";
 import { gateFromIndex } from "./gateIndex";
+import { beats } from "./hit";
 
 // Zoom a selection's flyTo treats as "close enough" to stop zooming
 // further in.
@@ -78,12 +79,6 @@ export interface MapHit {
   /** From the pointer to the target's anchor, px. */
   distance: number;
   activate(): void;
-}
-
-/** Whether `hit` beats `best`: a lower priority outright, else nearer within the same priority. */
-export function beats(hit: MapHit, best: MapHit | null): boolean {
-  if (!best || hit.priority < best.priority) return true;
-  return hit.priority === best.priority && hit.distance < best.distance;
 }
 
 type GateFeature = ReturnType<MaplibreMap["querySourceFeatures"]>[number];
