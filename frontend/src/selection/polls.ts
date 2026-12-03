@@ -91,24 +91,35 @@ export function createSelectionPolls(deps: SelectionPollsDeps): SelectionPolls {
     if (trailHasReports()) appendTrail(moved);
     renderAircraftLayer();
   }
+  /** How often this status wants its own refetch; 0 means only with the priority poll. */
+  function statusRefetchMs(status: TrackStatus | null): number {
+    if (status?.state === "COVERAGE_LOST") return COVERAGE_LOST_REFETCH_MS;
+    if (status?.state === "LANDED_INFERRED" || status?.state === "LANDED_CONFIRMED") return LANDED_REFETCH_MS;
+    return 0;
+  }
+  /** Keeps the status timer at `wantedMs`: restarts it when the interval changed, stops it at 0. */
+  function scheduleStatusRefetch(icao24: string, wantedMs: number): void {
+    if (statusTimer && statusTimerMs !== wantedMs) {
+      clearInterval(statusTimer);
+      statusTimer = null;
+    }
+    if (wantedMs && !statusTimer) {
+      statusTimerMs = wantedMs;
+      statusTimer = setInterval(() => refreshStatus(icao24), wantedMs);
+    }
+  }
+  function applyStatus(icao24: string, status: TrackStatus | null): void {
+    store.set("trackStatus", status);
+    uncertaintyLayer.update(status);
+    if (status?.estimate) moveSelectedToEstimate(icao24, status);
+    onGateStatus(status);
+    scheduleStatusRefetch(icao24, statusRefetchMs(status));
+  }
   function refreshStatus(icao24: string): void {
     const seq = ++statusSeq;
     fetchFlightStatus(icao24).then((status) => {
       if (seq !== statusSeq || icao24 !== store.get("selectedId")) return; // superseded, or another plane is selected now
-      store.set("trackStatus", status);
-      uncertaintyLayer.update(status);
-      if (status?.estimate) moveSelectedToEstimate(icao24, status);
-      onGateStatus(status);
-      const landed = status?.state === "LANDED_INFERRED" || status?.state === "LANDED_CONFIRMED";
-      const wantedMs = status?.state === "COVERAGE_LOST" ? COVERAGE_LOST_REFETCH_MS : landed ? LANDED_REFETCH_MS : 0;
-      if (statusTimer && statusTimerMs !== wantedMs) {
-        clearInterval(statusTimer);
-        statusTimer = null;
-      }
-      if (wantedMs && !statusTimer) {
-        statusTimerMs = wantedMs;
-        statusTimer = setInterval(() => refreshStatus(icao24), wantedMs);
-      }
+      applyStatus(icao24, status);
     });
   }
 
