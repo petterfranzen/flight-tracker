@@ -80,6 +80,41 @@ public class LiveStateStore {
         this.confirmationStore = confirmationStore;
     }
 
+    // Two cheap steps instead of window functions over every row in the window
+    // (about a day of positions, millions of rows, which made each restart wait
+    // ~10-20 s): the newest report per aircraft comes from a GROUP BY that the
+    // (icao24, observed_at, agent_source) index covers, and the landed streak
+    // is only worked out for the aircraft whose newest report is on the ground,
+    // by two indexed lookups each: the last airborne report, then the first
+    // ground report after it (no airborne report in the window = the first
+    // ground report in the window). Same result as the LAG()/ROW_NUMBER()
+    // formulation it replaced (SqlitePersistenceIntegrationTest pins the
+    // streak cases), about 0.5 s instead of 8-18 s on 2.7M rows.
+    private static final String WARM_UP_SQL = """
+            WITH params(cut) AS (SELECT ?),
+            last AS (
+                SELECT icao24, MAX(observed_at) AS observed_at
+                FROM flight_position
+                WHERE observed_at > (SELECT cut FROM params)
+                GROUP BY icao24
+            )
+            SELECT p.icao24, p.callsign, p.observed_at, p.latitude, p.longitude, p.altitude_m,
+                   p.velocity_ms, p.heading_deg, p.vertical_rate_ms, p.on_ground, p.agent_source,
+                   CASE WHEN p.on_ground = 1 THEN (
+                       SELECT MIN(g.observed_at) FROM flight_position g
+                       WHERE g.icao24 = p.icao24 AND g.on_ground = 1
+                         AND g.observed_at > (SELECT cut FROM params)
+                         AND g.observed_at > COALESCE((
+                             SELECT MAX(a.observed_at) FROM flight_position a
+                             WHERE a.icao24 = p.icao24 AND a.on_ground = 0
+                               AND a.observed_at > (SELECT cut FROM params)
+                               AND a.observed_at <= p.observed_at), 0)
+                   ) END AS landed_since
+            FROM last l
+            JOIN flight_position p ON p.icao24 = l.icao24 AND p.observed_at = l.observed_at
+            GROUP BY p.icao24
+            """;
+
     /**
      * Rebuilds the live set from flight_position on startup — this map
      * otherwise starts empty on every restart, which used to be fine when
@@ -108,64 +143,39 @@ public class LiveStateStore {
     void warmUp() {
         long startedNanos = System.nanoTime();
         Instant cutoff = clock.instant().minus(LiveVisibilityWindows.LONGEST_VISIBILITY);
-        // Two cheap steps instead of window functions over every row in the window
-        // (about a day of positions, millions of rows, which made each restart wait
-        // ~10-20 s): the newest report per aircraft comes from a GROUP BY that the
-        // (icao24, observed_at, agent_source) index covers, and the landed streak
-        // is only worked out for the aircraft whose newest report is on the ground,
-        // by two indexed lookups each: the last airborne report, then the first
-        // ground report after it (no airborne report in the window = the first
-        // ground report in the window). Same result as the LAG()/ROW_NUMBER()
-        // formulation it replaced (SqlitePersistenceIntegrationTest pins the
-        // streak cases), about 0.5 s instead of 8-18 s on 2.7M rows.
-        String sql = """
-            WITH params(cut) AS (SELECT ?),
-            last AS (
-                SELECT icao24, MAX(observed_at) AS observed_at
-                FROM flight_position
-                WHERE observed_at > (SELECT cut FROM params)
-                GROUP BY icao24
-            )
-            SELECT p.icao24, p.callsign, p.observed_at, p.latitude, p.longitude, p.altitude_m,
-                   p.velocity_ms, p.heading_deg, p.vertical_rate_ms, p.on_ground, p.agent_source,
-                   CASE WHEN p.on_ground = 1 THEN (
-                       SELECT MIN(g.observed_at) FROM flight_position g
-                       WHERE g.icao24 = p.icao24 AND g.on_ground = 1
-                         AND g.observed_at > (SELECT cut FROM params)
-                         AND g.observed_at > COALESCE((
-                             SELECT MAX(a.observed_at) FROM flight_position a
-                             WHERE a.icao24 = p.icao24 AND a.on_ground = 0
-                               AND a.observed_at > (SELECT cut FROM params)
-                               AND a.observed_at <= p.observed_at), 0)
-                   ) END AS landed_since
-            FROM last l
-            JOIN flight_position p ON p.icao24 = l.icao24 AND p.observed_at = l.observed_at
-            GROUP BY p.icao24
-            """;
+        int loaded = loadNewestReports(cutoff);
+        log.info("LiveStateStore warm-up: loaded {} aircraft from flight_position in {} ms", loaded, (System.nanoTime() - startedNanos) / 1_000_000);
+    }
 
+    /** Runs WARM_UP_SQL and puts one LiveAircraft per row into the map; returns how many. */
+    private int loadNewestReports(Instant cutoff) {
         int[] loaded = {0};
-        jdbcTemplate.query(sql, (ResultSet rs) -> {
-            boolean onGround = rs.getInt("on_ground") != 0;
-            Long landedSinceMillis = onGround ? (Long) rs.getObject("landed_since") : null;
-            LiveAircraft aircraft = new LiveAircraft(
-                    idSequence.incrementAndGet(),
-                    rs.getString("icao24"),
-                    rs.getString("callsign"),
-                    Timestamps.fromEpochMilli(rs.getLong("observed_at")),
-                    rs.getDouble("latitude"),
-                    rs.getDouble("longitude"),
-                    nullableDouble(rs, "altitude_m"),
-                    nullableDouble(rs, "velocity_ms"),
-                    nullableDouble(rs, "heading_deg"),
-                    nullableDouble(rs, "vertical_rate_ms"),
-                    onGround,
-                    rs.getString("agent_source"),
-                    Timestamps.fromEpochMilli(landedSinceMillis),
-                    null, null, null, null); // no estimate to restore — EstimatorAgent recomputes on its own next cycle
+        jdbcTemplate.query(WARM_UP_SQL, (ResultSet rs) -> {
+            LiveAircraft aircraft = aircraftFromWarmUpRow(rs);
             byIcao24.put(aircraft.icao24(), aircraft);
             loaded[0]++;
         }, cutoff.toEpochMilli());
-        log.info("LiveStateStore warm-up: loaded {} aircraft from flight_position in {} ms", loaded[0], (System.nanoTime() - startedNanos) / 1_000_000);
+        return loaded[0];
+    }
+
+    private LiveAircraft aircraftFromWarmUpRow(ResultSet rs) throws SQLException {
+        boolean onGround = rs.getInt("on_ground") != 0;
+        Long landedSinceMillis = onGround ? (Long) rs.getObject("landed_since") : null;
+        return new LiveAircraft(
+                idSequence.incrementAndGet(),
+                rs.getString("icao24"),
+                rs.getString("callsign"),
+                Timestamps.fromEpochMilli(rs.getLong("observed_at")),
+                rs.getDouble("latitude"),
+                rs.getDouble("longitude"),
+                nullableDouble(rs, "altitude_m"),
+                nullableDouble(rs, "velocity_ms"),
+                nullableDouble(rs, "heading_deg"),
+                nullableDouble(rs, "vertical_rate_ms"),
+                onGround,
+                rs.getString("agent_source"),
+                Timestamps.fromEpochMilli(landedSinceMillis),
+                null, null, null, null); // no estimate to restore — EstimatorAgent recomputes on its own next cycle
     }
 
     private static Double nullableDouble(ResultSet rs, String column) throws SQLException {
