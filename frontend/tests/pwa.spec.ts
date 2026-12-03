@@ -1,5 +1,6 @@
 import { expect, test } from "@playwright/test";
 import { mockFlightApi } from "./helpers";
+import { DEV_URL } from "./ports";
 
 // #85: installability. These are the checks Chrome's install criteria and
 // Lighthouse's installable audit read, kept hermetic: the dev server serves
@@ -72,7 +73,7 @@ test.describe("PWA installability", () => {
       const registration = await navigator.serviceWorker.ready;
       return { scope: registration.scope, active: registration.active?.state ?? null };
     });
-    expect(state.scope).toBe("http://localhost:5174/");
+    expect(state.scope).toBe(`${DEV_URL}/`);
     expect(state.active).toBe("activated");
 
     // The worker's contract: no cache, so no stale shell can survive a deploy.
