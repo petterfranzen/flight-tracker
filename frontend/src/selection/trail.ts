@@ -13,8 +13,8 @@ import { newerReport, notOlderReport } from "../map/reportOrder";
  * Inert at construction: nothing reads the store or touches the layer until a
  * method is called. The store, the route layer and the gate display arrive
  * through `deps`, so this module keeps no import of main.ts or of the other
- * selection modules. The selection sequence counter stays in boot(): the
- * history fetch only asks `isCurrent()`.
+ * selection modules. The selection sequence counter stays in
+ * ./lifecycle.ts: the history fetch only asks `isCurrent()`.
  */
 export interface TrailDeps {
   store: AppStore;

@@ -57,6 +57,154 @@ function watchedRow(w: WatchedFlight, airborne: boolean, onClick: () => void): H
 
 const PANEL_MODAL_ATTRS: Record<string, string> = { role: "dialog", "aria-modal": "true", "aria-label": "Search flights" };
 
+/** The primary flight-number/callsign box's input. */
+const FLIGHT_INPUT_ATTRS = {
+  type: "text",
+  inputMode: "search",
+  className: "flight-search-input",
+  placeholder: "Search by flight number…",
+  role: "combobox",
+  "aria-controls": "flight-search-listbox",
+  "aria-autocomplete": "list",
+  "aria-label": "Search for a flight by number",
+};
+
+/** The airport box's input. */
+const AIRPORT_INPUT_ATTRS = {
+  type: "text",
+  className: "flight-search-input flight-search-airport-input",
+  placeholder: "Search by airport…",
+  role: "combobox",
+  "aria-controls": "flight-search-route-listbox",
+  "aria-autocomplete": "list",
+  "aria-label": "Search by origin or destination airport (name, IATA or ICAO code)",
+};
+
+/** The airport box: origin or destination airport by name, IATA or ICAO code. */
+function airportSearchBox(attach: (list: HTMLElement) => void, onChoose: (p: FlightPosition) => void, onEscape: () => void): SearchBox {
+  return new SearchBox({
+    inputAttrs: AIRPORT_INPUT_ATTRS,
+    listboxId: "flight-search-route-listbox",
+    optionIdPrefix: "flight-search-route-option",
+    search: searchFlightsByAirport,
+    attach,
+    onChoose,
+    onEscape,
+  });
+}
+
+/** The control-stack button that opens the phone overlay. */
+function searchFab(): HTMLElement {
+  return h(
+    "button",
+    {
+      type: "button",
+      className: "flight-search-fab control-stack-button",
+      "aria-controls": "flight-search-panel",
+      onClick: () => toggleControlPanel("search"),
+    },
+    searchIconSvg(),
+  );
+}
+
+/** The panel: a close button (shown on the phone overlay), the eyebrow, then `body` in order. */
+function searchPanel(...body: HTMLElement[]): HTMLElement {
+  const panelClose = h(
+    "button",
+    { type: "button", className: "flight-search-panel-close control-panel-close", onClick: () => closeControlPanel("search") },
+    "Close search ✕",
+  );
+  const eyebrow = h("span", { className: "flight-search-eyebrow" }, "Query // Flight No.");
+  return h("div", { id: "flight-search-panel", className: "flight-search-panel control-panel" }, panelClose, eyebrow, ...body);
+}
+
+/** Watched flights matching the typed query, by IATA number (SK528) or ICAO callsign (SAS528). */
+function watchedMatches(
+  watched: WatchedFlight[],
+  watchedStatus: Record<string, ScheduledFlight | null>,
+  q: string,
+): { w: WatchedFlight; row: ScheduledFlight | null }[] {
+  return watched
+    .map((w) => ({ w, row: watchedStatus[watchKey(w)] ?? null }))
+    .filter(({ w, row }) => watchedMatchesQuery(w, row, q));
+}
+
+/** The compact watched list under the search box: one chip per watched flight. */
+function renderWatchedChips(
+  chips: HTMLElement,
+  watched: WatchedFlight[],
+  watchedStatus: Record<string, ScheduledFlight | null>,
+  goToWatched: (w: WatchedFlight) => void,
+): void {
+  clear(chips);
+  for (const w of watched) {
+    chips.appendChild(watchedChip(w, isAirborne(watchedStatus[watchKey(w)] ?? null), () => goToWatched(w)));
+  }
+  chips.hidden = watched.length === 0;
+}
+
+/** Fills the watched rows listed first in the results; empty unless the flight box is open with a query. */
+function renderWatchedRows(
+  watchedList: HTMLElement,
+  flightBox: SearchBox,
+  watched: WatchedFlight[],
+  watchedStatus: Record<string, ScheduledFlight | null>,
+  goToWatched: (w: WatchedFlight) => void,
+): void {
+  clear(watchedList);
+  const q = flightBox.query.trim();
+  const matches = flightBox.open && q ? watchedMatches(watched, watchedStatus, q) : [];
+  for (const { w, row } of matches) {
+    const airborne = isAirborne(row);
+    watchedList.appendChild(
+      watchedRow(w, airborne, () => {
+        if (airborne) goToWatched(w);
+      }),
+    );
+  }
+  watchedList.hidden = matches.length === 0;
+}
+
+/** The FAB and the panel's open/closed classes and labels. */
+function syncOpenState(panel: HTMLElement, fab: HTMLElement, open: boolean): void {
+  panel.classList.toggle("control-panel--open", open);
+  panel.classList.toggle("flight-search-panel--open", open);
+  fab.setAttribute("aria-expanded", String(open));
+  fab.setAttribute("aria-label", open ? "Close search" : "Search flights");
+}
+
+/**
+ * Keeps the focus trap in step with the panel's own open state: the phone
+ * overlay is modal (Tab stays inside, Escape closes, focus returns to the
+ * FAB), the desktop dropdown is not. Called from renderAll, so every path
+ * that opens or closes the panel (the FAB, the close button, a selection,
+ * Escape, a tap outside) goes through here. Returns the trap now in force.
+ */
+function syncModal(panel: HTMLElement, fab: HTMLElement, open: boolean, trap: ModalHandle | null): ModalHandle | null {
+  const modal = open && isPhone();
+  if (modal && !trap) {
+    // A full-screen overlay is a modal dialog to assistive tech; on desktop
+    // the same element is an inline dropdown and carries neither attribute.
+    for (const [name, value] of Object.entries(PANEL_MODAL_ATTRS)) panel.setAttribute(name, value);
+    return activateModal(panel, { onEscape: () => closeControlPanel("search"), returnTo: fab });
+  }
+  if (!modal && trap) {
+    trap.release();
+    for (const name of Object.keys(PANEL_MODAL_ATTRS)) panel.removeAttribute(name);
+    return null;
+  }
+  return trap;
+}
+
+/** Calls `handler` on every pointerdown outside `container`; returns the remover. */
+function onPointerDownOutside(container: HTMLElement, handler: () => void): () => void {
+  const listener = (e: PointerEvent): void => {
+    if (!container.contains(e.target as Node)) handler();
+  };
+  document.addEventListener("pointerdown", listener);
+  return () => document.removeEventListener("pointerdown", listener);
+}
+
 /**
  * Two independent search modes sharing one component: the flight-number/
  * callsign box and, right under it, an airport box (both always visible).
@@ -71,8 +219,8 @@ export function mount(root: HTMLElement, store: AppStore): () => void {
     // Close first: closing the phone overlay hands focus back to its FAB, and
     // the selection then moves it on to the dossier's heading (#421).
     closeControlPanel("search");
-    input.value = "";
-    airportInput.value = "";
+    flightBox.input.value = "";
+    airportBox.input.value = "";
     renderAll();
     store.get("selectAircraft")(p);
   }
@@ -98,102 +246,30 @@ export function mount(root: HTMLElement, store: AppStore): () => void {
   // --- DOM ---
   // The primary flight-number/callsign box.
   const flightBox = new SearchBox({
-    inputAttrs: {
-      type: "text",
-      inputMode: "search",
-      className: "flight-search-input",
-      placeholder: "Search by flight number…",
-      role: "combobox",
-      "aria-controls": "flight-search-listbox",
-      "aria-autocomplete": "list",
-      "aria-label": "Search for a flight by number",
-    },
+    inputAttrs: FLIGHT_INPUT_ATTRS,
     listboxId: "flight-search-listbox",
     optionIdPrefix: "flight-search-option",
     search: searchFlights,
     attach: (list) => panel.insertBefore(list, airportPanel),
     onChoose: choose,
     onEscape,
-    beforeRender: renderWatchedRows,
+    beforeRender: () => renderWatchedRows(watchedList, flightBox, watched, watchedStatus, goToWatched),
     hasOtherMatches: () => !watchedList.hidden,
   });
-  const input = flightBox.input;
 
   // The airport box.
-  const airportBox = new SearchBox({
-    inputAttrs: {
-      type: "text",
-      className: "flight-search-input flight-search-airport-input",
-      placeholder: "Search by airport…",
-      role: "combobox",
-      "aria-controls": "flight-search-route-listbox",
-      "aria-autocomplete": "list",
-      "aria-label": "Search by origin or destination airport (name, IATA or ICAO code)",
-    },
-    listboxId: "flight-search-route-listbox",
-    optionIdPrefix: "flight-search-route-option",
-    search: searchFlightsByAirport,
-    attach: (list) => airportPanel.appendChild(list),
-    onChoose: choose,
-    onEscape,
-  });
-  const airportInput = airportBox.input;
+  const airportBox = airportSearchBox((list) => airportPanel.appendChild(list), choose, onEscape);
 
-  const airportPanel = h("div", { className: "flight-search-airport" }, airportInput);
+  const airportPanel = h("div", { className: "flight-search-airport" }, airportBox.input);
 
   // A compact watched list, reachable without opening the whole Watch panel:
   // one chip per watched flight, under the search box.
   const chips = h("div", { className: "flight-search-watched" });
   const watchedList = h("ul", { className: "flight-search-results flight-search-results--watched", role: "listbox", id: "flight-search-watched-listbox" });
 
-  const fab = h(
-    "button",
-    {
-      type: "button",
-      className: "flight-search-fab control-stack-button",
-      "aria-controls": "flight-search-panel",
-      onClick: () => toggleControlPanel("search"),
-    },
-    searchIconSvg(),
-  );
-  const panelClose = h(
-    "button",
-    { type: "button", className: "flight-search-panel-close control-panel-close", onClick: () => closeControlPanel("search") },
-    "Close search ✕",
-  );
-  const eyebrow = h("span", { className: "flight-search-eyebrow" }, "Query // Flight No.");
-  const panel = h("div", { id: "flight-search-panel", className: "flight-search-panel control-panel" }, panelClose, eyebrow, input, chips, watchedList, airportPanel, flightBox.status, airportBox.status);
+  const fab = searchFab();
+  const panel = searchPanel(flightBox.input, chips, watchedList, airportPanel, flightBox.status, airportBox.status);
   const container = h("div", { className: "flight-search" }, fab, panel);
-
-  /** Watched flights matching the typed query, by IATA number (SK528) or ICAO callsign (SAS528). */
-  function watchedMatches(q: string): { w: WatchedFlight; row: ScheduledFlight | null }[] {
-    return watched
-      .map((w) => ({ w, row: watchedStatus[watchKey(w)] ?? null }))
-      .filter(({ w, row }) => watchedMatchesQuery(w, row, q));
-  }
-
-  function renderWatchedChips(): void {
-    clear(chips);
-    for (const w of watched) {
-      chips.appendChild(watchedChip(w, isAirborne(watchedStatus[watchKey(w)] ?? null), () => goToWatched(w)));
-    }
-    chips.hidden = watched.length === 0;
-  }
-
-  function renderWatchedRows(): void {
-    clear(watchedList);
-    const q = flightBox.query.trim();
-    const matches = flightBox.open && q ? watchedMatches(q) : [];
-    for (const { w, row } of matches) {
-      const airborne = isAirborne(row);
-      watchedList.appendChild(
-        watchedRow(w, airborne, () => {
-          if (airborne) goToWatched(w);
-        }),
-      );
-    }
-    watchedList.hidden = matches.length === 0;
-  }
 
   function closeDropdowns(): void {
     flightBox.open = false;
@@ -208,49 +284,20 @@ export function mount(root: HTMLElement, store: AppStore): () => void {
     renderAll();
   }
 
-  function closeMobilePanel(): void {
-    closeControlPanel("search");
-  }
-
-  /**
-   * Keeps the focus trap in step with the panel's own open state: the phone
-   * overlay is modal (Tab stays inside, Escape closes, focus returns to the
-   * FAB), the desktop dropdown is not. Called from renderAll, so every path
-   * that opens or closes the panel (the FAB, the close button, a selection,
-   * Escape, a tap outside) goes through here.
-   */
-  function syncModal(): void {
-    const modal = mobilePanelOpen && isPhone();
-    if (modal && !trap) {
-      // A full-screen overlay is a modal dialog to assistive tech; on desktop
-      // the same element is an inline dropdown and carries neither attribute.
-      for (const [name, value] of Object.entries(PANEL_MODAL_ATTRS)) panel.setAttribute(name, value);
-      trap = activateModal(panel, { onEscape: closeMobilePanel, returnTo: fab });
-    } else if (!modal && trap) {
-      trap.release();
-      trap = null;
-      for (const name of Object.keys(PANEL_MODAL_ATTRS)) panel.removeAttribute(name);
-    }
-  }
-
   function renderAll(): void {
-    panel.classList.toggle("control-panel--open", mobilePanelOpen);
-    panel.classList.toggle("flight-search-panel--open", mobilePanelOpen);
-    fab.setAttribute("aria-expanded", String(mobilePanelOpen));
-    fab.setAttribute("aria-label", mobilePanelOpen ? "Close search" : "Search flights");
+    syncOpenState(panel, fab, mobilePanelOpen);
     flightBox.syncInput();
     airportBox.syncInput();
-    renderWatchedChips();
+    renderWatchedChips(chips, watched, watchedStatus, goToWatched);
     flightBox.render();
     airportBox.render();
-    syncModal();
+    trap = syncModal(panel, fab, mobilePanelOpen, trap);
   }
   renderAll();
 
-  function handlePointerDown(e: PointerEvent): void {
-    if (container.contains(e.target as Node)) return;
-    // The map (or another stack button): close the phone panel through the
-    // shared stack, and drop the desktop dropdown on the same tap.
+  // A tap on the map (or another stack button): close the phone panel through
+  // the shared stack, and drop the desktop dropdown on the same tap.
+  function handleOutsideTap(): void {
     if (mobilePanelOpen) {
       closeControlPanel("search");
       return;
@@ -260,7 +307,7 @@ export function mount(root: HTMLElement, store: AppStore): () => void {
       renderAll();
     }
   }
-  document.addEventListener("pointerdown", handlePointerDown);
+  const removePointerDown = onPointerDownOutside(container, handleOutsideTap);
 
   // A watch added/removed, or a status refresh from the background poll:
   // re-render the chips and the matching rows.
@@ -280,7 +327,7 @@ export function mount(root: HTMLElement, store: AppStore): () => void {
   return () => {
     unregister();
     unsubscribeWatched();
-    document.removeEventListener("pointerdown", handlePointerDown);
+    removePointerDown();
     flightBox.dispose();
     airportBox.dispose();
     trap?.release();
