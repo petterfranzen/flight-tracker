@@ -81,7 +81,7 @@ export interface MapHit {
 }
 
 /** Whether `hit` beats `best`: a lower priority outright, else nearer within the same priority. */
-function beats(hit: MapHit, best: MapHit | null): boolean {
+export function beats(hit: MapHit, best: MapHit | null): boolean {
   if (!best || hit.priority < best.priority) return true;
   return hit.priority === best.priority && hit.distance < best.distance;
 }

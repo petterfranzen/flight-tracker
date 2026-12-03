@@ -1,5 +1,5 @@
 import type { ExpressionSpecification, GeoJSONSource } from "maplibre-gl";
-import type { FlightMap, MapHit, Point, RenderedPlane } from "./map";
+import { beats, type FlightMap, type MapHit, type Point, type RenderedPlane } from "./map";
 import type { LiveMarker, SelectedPosition } from "../types/flight";
 import { canvas, cssToken, drawLabel, measureLabel, serveImages, withAlpha, type DrawnImage, type LabelStyle } from "./glImages";
 import { COMPACT_QUERY } from "../ui/a11y";
@@ -376,12 +376,6 @@ function addPlaneLayers(gl: FlightMap["gl"], mobile: boolean, unselectedData: Ge
     // A paint property, so the gap to the plane follows its size every frame of a zoom.
     paint: { "icon-translate": labelTranslate(mobile), "icon-translate-anchor": "viewport" },
   });
-}
-
-/** Lower priority wins outright (the selected plane is 0); within a priority the nearest wins. */
-function beats(hit: MapHit, best: MapHit | null): boolean {
-  if (!best || hit.priority < best.priority) return true;
-  return hit.priority === best.priority && hit.distance < best.distance;
 }
 
 /**
