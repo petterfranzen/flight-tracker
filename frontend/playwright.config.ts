@@ -1,4 +1,5 @@
 import { defineConfig } from "@playwright/test";
+import { DEV_PORT, DEV_URL, PREVIEW_PORT, PREVIEW_URL } from "./tests/ports";
 
 // These tests never talk to the real backend — every request the app
 // makes (REST, WebSocket) is intercepted and served from tests/fixtures/
@@ -15,7 +16,7 @@ export default defineConfig({
   retries: process.env.CI ? 1 : 0,
   reporter: process.env.CI ? [["list"], ["github"]] : "list",
   use: {
-    baseURL: "http://localhost:5174",
+    baseURL: DEV_URL,
     trace: "retain-on-failure",
     // Set by scripts/cloud-setup.sh in cloud sessions whose network can't
     // reach Playwright's browser CDN: use the image's pre-installed
@@ -34,13 +35,13 @@ export default defineConfig({
       // VITE_NOTIFY is a build-time flag, off by default in production. The
       // e2e dev server turns it on so the notification specs exercise the
       // shipped code path; the production preview below stays flag-off.
-      command: "VITE_NOTIFY=true npm run dev -- --port 5174 --strictPort",
-      url: "http://localhost:5174",
+      command: `VITE_NOTIFY=true npm run dev -- --port ${DEV_PORT} --strictPort`,
+      url: DEV_URL,
       reuseExistingServer: !process.env.CI,
     },
     {
-      command: "npm run build && npx vite preview --port 4173 --strictPort",
-      url: "http://localhost:4173",
+      command: `npm run build && npx vite preview --port ${PREVIEW_PORT} --strictPort`,
+      url: PREVIEW_URL,
       reuseExistingServer: !process.env.CI,
     },
   ],
