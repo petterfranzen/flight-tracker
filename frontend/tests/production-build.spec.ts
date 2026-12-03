@@ -1,4 +1,5 @@
 import { test, expect } from "@playwright/test";
+import { PREVIEW_URL } from "./ports";
 
 /**
  * Runs against a real production build (see playwright.config.ts's second
@@ -18,7 +19,6 @@ import { test, expect } from "@playwright/test";
  * narrowest signal that tile *parsing* actually reached the worker, and it
  * fails loudly for exactly the class of bug that failed silently.
  */
-const PREVIEW_URL = "http://localhost:4173/";
 
 test("production build fetches real vector tiles, not just the style", async ({ page }) => {
   const tiles: number[] = [];

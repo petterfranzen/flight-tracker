@@ -1,13 +1,13 @@
 import { test, expect } from "@playwright/test";
+import { PREVIEW_URL } from "./ports";
 import { LIVE_FIXTURE, freezeClock, mockFlightApi, seedWatched, waitForMapReady } from "./helpers";
 
 // VITE_NOTIFY is a build-time flag, off by default in production. The dev
-// server every other spec uses turns it on; the production preview at 4173 runs
+// server every other spec uses turns it on; the production preview (tests/ports.ts) runs
 // the flag-off bundle. This spec pins the flag-off request pattern for the watch
 // poll: a watched flight that is not airborne must make no per-flight /live
 // fetch. That fetch exists only to feed the notification detector (its on-ground
 // ticks are what prove a landing), so the default build must not pay for it.
-const PREVIEW_URL = "http://localhost:4173/";
 const plane = LIVE_FIXTURE.find((p) => p.callsign === "SAS2112")!;
 
 const row = {
