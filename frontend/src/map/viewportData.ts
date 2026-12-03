@@ -1,8 +1,9 @@
 import type { AppStore } from "../state/appState";
 import type { Bounds, LiveMarker } from "../types/flight";
 import { fetchLiveOverview, fetchLivePositions } from "../api/flightApi";
-import { inBounds, newerOf, padBounds, stamp, type AsOfMarker, type AsOfOverview } from "./asOf";
+import { inBounds, padBounds, stamp, type AsOfMarker, type AsOfOverview } from "./asOf";
 import { keepCellWinners } from "./cellWinners";
+import { opensFillWindow, replaceWithSnapshot, selectedPosFrom } from "./liveSnapshot";
 import { declutterCellDeg } from "./declutter";
 import { holdOverviewFrame, newOverviewHold } from "./overviewHold";
 import { planeBoxSize } from "./planes";
@@ -103,32 +104,25 @@ export function createViewportData(deps: ViewportDataDeps): ViewportData {
   function applyLiveSnapshot(list: AsOfMarker[]): void {
     // The snapshot is the whole truth for this view: frames held for it are
     // superseded. It opens the fill window only for a view change that lands a
-    // real set; the opening view, and an empty or sparse snapshot, never hold
-    // anything back.
+    // real set (see opensFillWindow).
     clearArrivals();
-    traffic.fillUntil = traffic.liveSnapshotSeen && traffic.viewChanged && list.length >= FILL_MIN_SNAPSHOT ? Date.now() + FILL_SETTLE_MS : 0;
+    traffic.fillUntil = opensFillWindow(traffic.liveSnapshotSeen, traffic.viewChanged, list.length, FILL_MIN_SNAPSHOT) ? Date.now() + FILL_SETTLE_MS : 0;
     traffic.liveSnapshotSeen = true;
     traffic.viewChanged = false;
     if (traffic.overviewPlanes.length > 0) setOverviewPlanes(traffic, []); // the snapshot is the source from here on
     traffic.drawnSource = "live";
     const selectedId = store.get("selectedId");
     const selectedKept = selectedId ? traffic.positions.get(selectedId) : undefined;
-    const previous = new Map(traffic.positions);
-    traffic.positions.clear();
-    for (const p of list) {
-      const existing = previous.get(p.icao24);
-      traffic.positions.set(p.icao24, newerOf(existing, p));
-    }
-    // The selected aircraft stays even if it just left the viewport — its
-    // own priority poll keeps it current.
-    if (selectedKept && !traffic.positions.has(selectedKept.icao24)) traffic.positions.set(selectedKept.icao24, selectedKept);
+    replaceWithSnapshot(traffic.positions, list, selectedKept);
     renderAircraftLayer();
     const current = selectedId ? traffic.positions.get(selectedId) : null;
-    if (current) {
-      const prev = store.get("selectedPos");
-      store.set("selectedPos", prev ? { ...prev, ...current } : { ...current, altitudeM: null, velocityMs: null, verticalRateMs: null });
-      appendTrail(current);
-    }
+    if (current) updateSelected(current);
+  }
+
+  /** A snapshot carries the selected plane: its marker fields and its trail. */
+  function updateSelected(current: AsOfMarker): void {
+    store.set("selectedPos", selectedPosFrom(store.get("selectedPos"), current));
+    appendTrail(current);
   }
 
   function findCachedView(now: number): CachedView<AsOfOverview> | CachedView<AsOfMarker[]> | null {
@@ -196,48 +190,61 @@ export function createViewportData(deps: ViewportDataDeps): ViewportData {
     viewportAbort?.abort();
     const controller = new AbortController();
     viewportAbort = controller;
-    const requestZoom = traffic.zoom < CLUSTER_FETCH_MAX_ZOOM ? overviewZoom(traffic.zoom) : Math.round(traffic.zoom);
-    const done = (): void => {
-      if (viewportAbort === controller) viewportAbort = null;
-      store.set("firstLoadDone", true);
-    };
-    if (traffic.zoom < CLUSTER_FETCH_MAX_ZOOM) {
-      const grid = declutterCellDeg(requestZoom, planeBoxSize(requestZoom));
-      const requestBounds = snapBounds(traffic.bounds, grid * 2);
-      // The frame drawn for this zoom and bbox last time (see ViewCache): its
-      // cells keep their winners until they are no longer live and in-cell.
-      const previous = clusterCache.find(requestBounds, (z) => z === requestZoom, now)?.data.planes ?? [];
-      fetchLiveOverview(requestBounds, grid, controller.signal)
-        .then((overview) => {
-          const fetchedAt = Date.now();
-          // Only the response's planes are stamped with this fetch time: a cell
-          // winner kept from `previous` stays where it was drawn, with the older
-          // as-of it was drawn at.
-          const planes: AsOfMarker[] = keepCellWinners(previous, stamp(overview.planes, fetchedAt), grid, fetchedAt);
-          const entry = { zoom: requestZoom, bbox: requestBounds, data: { ...overview, planes }, fetchedAt };
-          clusterCache.put(entry);
-          if (controller.signal.aborted || traffic.zoom >= CLUSTER_FETCH_MAX_ZOOM || overviewZoom(traffic.zoom) !== requestZoom) return;
-          lastAppliedView = entry;
-          applyOverview(planes);
-          prefetchNeighbourOverviews();
-        })
-        .catch(() => {})
-        .finally(done);
-      return;
-    }
-    const requestBounds = traffic.bounds;
-    fetchLivePositions(requestBounds, controller.signal)
-      .then((list) => {
-        const fetchedAt = Date.now();
-        const entry = { zoom: requestZoom, bbox: requestBounds, data: stamp(list, fetchedAt), fetchedAt };
-        liveCache.put(entry);
-        if (controller.signal.aborted || traffic.zoom < CLUSTER_FETCH_MAX_ZOOM) return;
-        lastAppliedView = entry;
-        applyLiveSnapshot(entry.data);
-        prefetchNeighbourOverviews();
-      })
+    const request = traffic.zoom < CLUSTER_FETCH_MAX_ZOOM ? fetchOverviewView(traffic.bounds, controller.signal, now) : fetchLiveView(traffic.bounds, controller.signal);
+    request
       .catch(() => {})
-      .finally(done);
+      .finally(() => {
+        if (viewportAbort === controller) viewportAbort = null;
+        store.set("firstLoadDone", true);
+      });
+  }
+
+  /** fetchViewport's overview request: drawn if the map is still at its level when it lands. */
+  function fetchOverviewView(bounds: Bounds, signal: AbortSignal, now: number): Promise<void> {
+    const requestZoom = overviewZoom(traffic.zoom);
+    return requestOverview(requestZoom, bounds, signal, now).then((entry) => {
+      if (signal.aborted || traffic.zoom >= CLUSTER_FETCH_MAX_ZOOM || overviewZoom(traffic.zoom) !== requestZoom) return;
+      lastAppliedView = entry;
+      applyOverview(entry.data.planes);
+      prefetchNeighbourOverviews();
+    });
+  }
+
+  /** fetchViewport's /live request: drawn if the map is still zoomed in when it lands. */
+  function fetchLiveView(bounds: Bounds, signal: AbortSignal): Promise<void> {
+    const requestZoom = Math.round(traffic.zoom);
+    return fetchLivePositions(bounds, signal).then((list) => {
+      const fetchedAt = Date.now();
+      const entry = { zoom: requestZoom, bbox: bounds, data: stamp(list, fetchedAt), fetchedAt };
+      liveCache.put(entry);
+      if (signal.aborted || traffic.zoom < CLUSTER_FETCH_MAX_ZOOM) return;
+      lastAppliedView = entry;
+      applyLiveSnapshot(entry.data);
+      prefetchNeighbourOverviews();
+    });
+  }
+
+  /**
+   * Requests the overview for whole level `z` over `view` (snapped to the
+   * level's cell grid) and caches the frame it lands. Shared by fetchViewport
+   * and the neighbour-level prefetch.
+   */
+  function requestOverview(z: number, view: Bounds, signal: AbortSignal, now: number): Promise<CachedView<AsOfOverview>> {
+    const grid = declutterCellDeg(z, planeBoxSize(z));
+    const requestBounds = snapBounds(view, grid * 2);
+    // The frame drawn for this zoom and bbox last time (see ViewCache): its
+    // cells keep their winners until they are no longer live and in-cell.
+    const previous = clusterCache.find(requestBounds, (cz) => cz === z, now)?.data.planes ?? [];
+    return fetchLiveOverview(requestBounds, grid, signal).then((overview) => {
+      const fetchedAt = Date.now();
+      // Only the response's planes are stamped with this fetch time: a cell
+      // winner kept from `previous` stays where it was drawn, with the older
+      // as-of it was drawn at.
+      const planes: AsOfMarker[] = keepCellWinners(previous, stamp(overview.planes, fetchedAt), grid, fetchedAt);
+      const entry = { zoom: z, bbox: requestBounds, data: { ...overview, planes }, fetchedAt };
+      clusterCache.put(entry);
+      return entry;
+    });
   }
 
   // Fetches the zoomed-out overview for the zoom level either side of the one
@@ -265,16 +272,7 @@ export function createViewportData(deps: ViewportDataDeps): ViewportData {
         const view = boundsAt(z);
         const cached = clusterCache.find(view, (cz) => cz === z, Date.now());
         if (cached && Date.now() - cached.fetchedAt < VIEW_CACHE_FRESH_MS) continue;
-        const grid = declutterCellDeg(z, planeBoxSize(z));
-        const requestBounds = snapBounds(view, grid * 2);
-        const previous = clusterCache.find(requestBounds, (cz) => cz === z, Date.now())?.data.planes ?? [];
-        fetchLiveOverview(requestBounds, grid, controller.signal)
-          .then((overview) => {
-            const fetchedAt = Date.now();
-            const planes: AsOfMarker[] = keepCellWinners(previous, stamp(overview.planes, fetchedAt), grid, fetchedAt);
-            clusterCache.put({ zoom: z, bbox: requestBounds, data: { ...overview, planes }, fetchedAt });
-          })
-          .catch(() => {});
+        requestOverview(z, view, controller.signal, Date.now()).catch(() => {});
       }
     }, PREFETCH_DELAY_MS);
   }
