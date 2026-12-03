@@ -74,39 +74,34 @@ export function mount(root: HTMLElement): () => void {
     remove();
   };
 
-  const render = (kind: "install" | "ios"): void => {
-    remove();
-    if (isStandalone()) return;
-    if (kind === "install" && !deferred) return;
-    if (kind === "install" && readFlag(INSTALL_DISMISSED_KEY)) return;
-    if (kind === "ios" && readFlag(IOS_HINT_DISMISSED_KEY)) return;
+  /** Whether the banner of this kind may be shown right now. */
+  const canShow = (kind: "install" | "ios"): boolean => {
+    if (isStandalone()) return false;
+    if (kind === "ios") return !readFlag(IOS_HINT_DISMISSED_KEY);
+    return deferred != null && !readFlag(INSTALL_DISMISSED_KEY);
+  };
 
-    const text = kind === "install"
-      ? "Install Netwatch Skygrid for a full-screen app."
-      : "Install on iPhone: tap Share, then “Add to Home Screen”.";
+  const installButton = (): HTMLElement =>
+    h("button", {
+      type: "button",
+      className: "install-banner-action",
+      onClick: async () => {
+        if (!deferred) return;
+        const event = deferred;
+        deferred = null;
+        remove();
+        try {
+          await event.prompt();
+          await event.userChoice;
+        } catch {
+          // The prompt can only be called once; a rejection here just
+          // means the browser changed its mind. Stay silent.
+        }
+      },
+    }, "Install app");
 
-    const dismissKey = kind === "install" ? INSTALL_DISMISSED_KEY : IOS_HINT_DISMISSED_KEY;
-    const action = kind === "install"
-      ? h("button", {
-          type: "button",
-          className: "install-banner-action",
-          onClick: async () => {
-            if (!deferred) return;
-            const event = deferred;
-            deferred = null;
-            remove();
-            try {
-              await event.prompt();
-              await event.userChoice;
-            } catch {
-              // The prompt can only be called once; a rejection here just
-              // means the browser changed its mind. Stay silent.
-            }
-          },
-        }, "Install app")
-      : null;
-
-    el = h(
+  const banner = (text: string, action: HTMLElement | null, dismissKey: string): HTMLElement =>
+    h(
       "div",
       { className: "install-banner", role: "status", "aria-live": "polite" },
       h("span", { className: "install-banner-text" }, text),
@@ -123,6 +118,13 @@ export function mount(root: HTMLElement): () => void {
         "×",
       ),
     );
+
+  const render = (kind: "install" | "ios"): void => {
+    remove();
+    if (!canShow(kind)) return;
+    el = kind === "install"
+      ? banner("Install Netwatch Skygrid for a full-screen app.", installButton(), INSTALL_DISMISSED_KEY)
+      : banner("Install on iPhone: tap Share, then “Add to Home Screen”.", null, IOS_HINT_DISMISSED_KEY);
     root.appendChild(el);
   };
 
