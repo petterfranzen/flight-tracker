@@ -89,6 +89,11 @@ curl -sf -X POST http://127.0.0.1:8080/api/agents/restart
 BASE_URL=http://127.0.0.1:8080 node --test 'blackbox-tests/**/*.test.js'
 ```
 
+**Several checkouts on one machine:** Playwright reuses whatever server is
+already on its port (5174 dev, 4173 preview), even another checkout's. Give
+each checkout its own `PW_PORT` (e.g. `PW_PORT=5391`: dev server on 5391,
+preview on 5392; see `frontend/tests/ports.ts`).
+
 **Cloud sessions:** the SessionStart hook (`scripts/cloud-setup.sh`)
 installs the toolchain. Playwright's browser CDN is unreachable from the
 cloud, so the hook exports `PW_CHROMIUM_PATH=/opt/pw-browsers/chromium`,
