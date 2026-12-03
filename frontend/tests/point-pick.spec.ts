@@ -19,10 +19,11 @@ import { LIVE_FIXTURE, mockFlightApi, setMapView, waitForMapReady, waitForPlanes
  *
  * From USER (south-east of the fixture's Stockholm traffic) the planes sit at
  * fixed bearings. Heading 290°: SWR589X 294.3°, SEKHU 296.2°, SEKEO 297.9° are
- * inside the cone in that order; LGL8SA (279.2°) would also fall in the cone
- * but is 62 km away, past the range. The three decoys (ESTDEC 291°, STALED
- * 293°, GRNDEE 294°) are in the cone and near, but estimated, stale and
- * grounded, so none is offered.
+ * inside the cone in that order. The four decoys all sit in the cone and rank
+ * nearer in angle than the kept planes, so each absence is the filter alone:
+ * ESTDEC 291° (estimated), STALED 293° (stale), GRNDEE 294° (grounded) and
+ * RANGEY 290.5° at 60 km (past the range). LGL8SA (279.2°) is in the cone too,
+ * further out.
  */
 test.describe.configure({ timeout: 120_000 });
 
@@ -54,6 +55,9 @@ function pointPickFixture(now: number): PointPickPlane[] {
     plane("e57002", "STALED", 59.2976, 17.84602, stale),
     // Fresh and near, bearing 294°, but on the ground.
     plane("e57003", "GRNDEE", 59.31604, 17.7848, fresh, { onGround: true }),
+    // Fresh, observed and 60 km out on 290.5°: nearer in angle than any kept
+    // plane, so it would rank first — its absence is the range check alone.
+    plane("e57004", "RANGEY", 59.38521, 17.30751, fresh),
   ];
 }
 
@@ -84,6 +88,18 @@ async function pointAndroid(page: Page, heading: number): Promise<void> {
   }, (360 - heading) % 360);
 }
 
+/**
+ * The first reading: the app only listens once requestPermission has answered
+ * (asynchronously, in Chromium too), so a single event can land before that and
+ * be lost. Repeat it until the readout shows the heading.
+ */
+async function pointAndroidOnceListening(page: Page, heading: number): Promise<void> {
+  await expect(async () => {
+    await pointAndroid(page, heading);
+    await expect(page.locator(".point-pick-heading")).toHaveText(`Heading ${heading}°`, { timeout: 1_000 });
+  }).toPass({ timeout: 10_000 });
+}
+
 function candidateIds(page: Page): Promise<string[]> {
   return page.locator(".point-pick-candidate").evaluateAll((els) => els.map((el) => el.getAttribute("data-icao24") ?? ""));
 }
@@ -104,13 +120,13 @@ test("offers only fresh observed planes in the cone, and selecting one selects t
   const dialog = page.getByRole("dialog", { name: "Point at a plane" });
   await expect(dialog).toBeVisible();
 
-  await pointAndroid(page, 290);
-  await expect(page.locator(".point-pick-heading")).toHaveText("Heading 290°");
+  await pointAndroidOnceListening(page, 290);
   await expect.poll(() => candidateIds(page), { message: "cone around 290°, nearest in angle first" }).toEqual(["4b169a", "4aad15", "4aacaf"]);
   const ids = await candidateIds(page);
   expect(ids, "estimated, stale, grounded and 60 km planes are not offered").not.toContain("e57001");
   expect(ids).not.toContain("e57002");
   expect(ids).not.toContain("e57003");
+  expect(ids, "RANGEY is nearest in angle, so only the range filter can drop it").not.toContain("e57004");
   expect(ids).not.toContain("4d00d9");
   expect(ids.length).toBeLessThanOrEqual(3);
   await expect(page.locator(".point-pick-candidate").first()).toContainText("SWR589X");
