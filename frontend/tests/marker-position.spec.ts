@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { findMarkerNear, getMapLatLngToContainerPoint, getRoutePathScreenPoints, HISTORIES, LIVE_FIXTURE, mockFlightApi, setMapView, waitForMapReady, waitForPlanes } from "./helpers";
+import { findMarkerNear, getMapLatLngToContainerPoint, getRoutePathScreenPoints, HISTORIES, LIVE_FIXTURE, mockFlightApi, planeTarget, setMapView, trackRequests, waitForMapReady, waitForPlanes } from "./helpers";
 
 // Fixture data captured from the real API (see tests/fixtures/ and the
 // scripts that produced them — a straight `/live` poll and `/history`
@@ -34,6 +34,8 @@ test.describe("aircraft marker positions", () => {
   });
 
   test("marker stays pinned to its true position across a pan", async ({ page }) => {
+    // Registered before the app boots, so it sees every viewport request.
+    const live = trackRequests(page, /\/api\/flights\/live\?/);
     await mockFlightApi(page);
     await page.goto("/");
     await waitForMapReady(page);
@@ -46,17 +48,28 @@ test.describe("aircraft marker positions", () => {
     // every request, so this isolates whether *panning itself* corrupts
     // marker placement from whether stale/fresh data races do (covered by
     // the selection-race test below, which is where that bug actually was).
+    // The away view's own /live response lands before the pan back, so the
+    // two moves are really two views, not one debounced fetch.
+    const sentBefore = live.sent.length;
     await setMapView(page, target.latitude + 0.3, target.longitude + 0.3, 11);
-    await page.waitForTimeout(300);
+    await expect
+      .poll(() => live.sent.length > sentBefore && live.landed.length === live.sent.length, { timeout: 10_000, message: "the away view's /live response landed" })
+      .toBe(true);
     await setMapView(page, target.latitude, target.longitude, 11);
-    await page.waitForTimeout(300);
 
-    const expected = await getMapLatLngToContainerPoint(page, target.latitude, target.longitude);
-    const marker = await findMarkerNear(page, target.latitude, target.longitude);
-    const box = await marker.boundingBox();
-    const actual = { x: box!.x + box!.width / 2, y: box!.y + box!.height / 2 };
-    expect(Math.abs(actual.x - expected.x)).toBeLessThan(3);
-    expect(Math.abs(actual.y - expected.y)).toBeLessThan(3);
+    // Back on the first view the plane is redrawn from the data (a setData,
+    // the worker, then a frame's placement), which can take longer than any
+    // fixed wait on a busy machine: wait until it is drawn, then it must sit
+    // on its true position.
+    const marker = planeTarget(page, target.icao24);
+    await expect(async () => {
+      const expected = await getMapLatLngToContainerPoint(page, target.latitude, target.longitude);
+      const box = await marker.boundingBox();
+      expect(box, "4aad15 drawn").not.toBeNull();
+      const actual = { x: box!.x + box!.width / 2, y: box!.y + box!.height / 2 };
+      expect(Math.abs(actual.x - expected.x)).toBeLessThan(3);
+      expect(Math.abs(actual.y - expected.y)).toBeLessThan(3);
+    }).toPass({ timeout: 10_000 });
   });
 
   test("switching selection before the first aircraft's history loads doesn't splice the two trails together", async ({ page }) => {
