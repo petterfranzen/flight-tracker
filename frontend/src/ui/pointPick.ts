@@ -233,48 +233,55 @@ export function mount(root: HTMLElement, store: AppStore, livePlanes: () => Iter
     }, RENDER_MS);
   }
 
-  function render(): void {
-    if (!overlay) return;
-    headingOut.textContent = heading == null ? "Heading —" : `Heading ${Math.round(heading) % 360}°`;
-
-    let message = geoNote || orientationNote;
-    let candidates: Candidate[] = [];
-    if (!message) {
-      if (!user) message = "Finding your location…";
-      else if (heading == null) message = "Waiting for the compass… Hold the phone upright and move it in a figure eight if it stays empty.";
-      else {
-        candidates = rankCandidates(livePlanes(), user, heading);
-        if (candidates.length === 0) message = `No aircraft within ±${CONE_DEG}°. Turn slowly, or zoom the map to your area first.`;
-      }
+  /** What the status line says, and the planes to list (none until the position and heading are known). */
+  function pickState(): { message: string; candidates: Candidate[] } {
+    const note = geoNote || orientationNote;
+    if (note) return { message: note, candidates: [] };
+    if (!user) return { message: "Finding your location…", candidates: [] };
+    if (heading == null) {
+      return { message: "Waiting for the compass… Hold the phone upright and move it in a figure eight if it stays empty.", candidates: [] };
     }
-    status.textContent = [message, cameraNote].filter(Boolean).join(" ");
+    const candidates = rankCandidates(livePlanes(), user, heading);
+    if (candidates.length === 0) return { message: `No aircraft within ±${CONE_DEG}°. Turn slowly, or zoom the map to your area first.`, candidates };
+    return { message: "", candidates };
+  }
 
+  function candidateItem(c: Candidate): HTMLElement {
+    const name = c.marker.callsign?.trim() || c.marker.icao24.toUpperCase();
+    const km = c.distanceKm < 10 ? c.distanceKm.toFixed(1) : String(Math.round(c.distanceKm));
+    return h(
+      "li",
+      null,
+      h(
+        "button",
+        {
+          type: "button",
+          className: "point-pick-candidate",
+          "data-icao24": c.marker.icao24,
+          "aria-label": `Select ${name}, ${km} kilometres away`,
+          onClick: () => choose(c.marker),
+        },
+        h("span", { className: "point-pick-callsign" }, name),
+        h("span", { className: "point-pick-distance" }, `${km} km`),
+      ),
+    );
+  }
+
+  /** Rebuilds the list only when the planes or their rounded distances changed. */
+  function renderList(candidates: Candidate[]): void {
     const key = candidates.map((c) => `${c.marker.icao24}:${Math.round(c.distanceKm)}`).join(",");
     if (key === lastKey) return;
     lastKey = key;
     clear(list);
-    for (const c of candidates) {
-      const name = c.marker.callsign?.trim() || c.marker.icao24.toUpperCase();
-      const km = c.distanceKm < 10 ? c.distanceKm.toFixed(1) : String(Math.round(c.distanceKm));
-      list.appendChild(
-        h(
-          "li",
-          null,
-          h(
-            "button",
-            {
-              type: "button",
-              className: "point-pick-candidate",
-              "data-icao24": c.marker.icao24,
-              "aria-label": `Select ${name}, ${km} kilometres away`,
-              onClick: () => choose(c.marker),
-            },
-            h("span", { className: "point-pick-callsign" }, name),
-            h("span", { className: "point-pick-distance" }, `${km} km`),
-          ),
-        ),
-      );
-    }
+    for (const c of candidates) list.appendChild(candidateItem(c));
+  }
+
+  function render(): void {
+    if (!overlay) return;
+    headingOut.textContent = heading == null ? "Heading —" : `Heading ${Math.round(heading) % 360}°`;
+    const { message, candidates } = pickState();
+    status.textContent = [message, cameraNote].filter(Boolean).join(" ");
+    renderList(candidates);
   }
 
   function open(): void {
