@@ -1,10 +1,15 @@
 import { expect, test, type Page } from "@playwright/test";
-import { LIVE_FIXTURE, mockFlightApi, setMapView, waitForMapReady, waitForPlanes } from "./helpers";
+import { LIVE_FIXTURE, mockFlightApi, setMapView, waitForMapReady, waitForPlanes, type FlightPositionFixture } from "./helpers";
 
 /**
- * "Point at a plane" (section9-hq#462 MVP): the phone's position and compass
- * heading rank the planes the app holds by bearing, inside a ±15° cone,
- * and tapping one selects it through the usual funnel.
+ * "Point at a plane" (section9-hq#462 MVP; confidence filter section9-hq#495):
+ * the phone's position and compass heading rank the planes the app holds by
+ * bearing, inside a ±15° cone, and tapping one selects it through the usual
+ * funnel. Only planes we can be confident are really there are offered: an
+ * observed fix (state LIVE, or no state and not onGround) that is fresh
+ * (observedAt within MAX_AGE_S) and close (within MAX_RANGE_KM). The dataset
+ * below plants one plane of every kind the filter has to drop — estimated,
+ * stale, grounded and 60 km away — beside the fresh LIVE planes that must stay.
  *
  * Geolocation is mocked with context.setGeolocation; the compass with
  * synthetic orientation events (Android's deviceorientationabsolute, or iOS's
@@ -12,19 +17,52 @@ import { LIVE_FIXTURE, mockFlightApi, setMapView, waitForMapReady, waitForPlanes
  * granted, so getUserMedia fails and the overlay says so — the list must work
  * without it.
  *
- * From USER (south-east of the fixture's Stockholm traffic) the fixture planes
- * sit at fixed bearings; mocked positions never move (no live pushes).
- * Heading 290°: SWR589X 294.3°, SEKHU 296.2°, SEKEO 297.9°, LGL8SA 279.2° are
- * inside the cone in that order; DFL5980 (317.5°) and SAS2112 (214.9°) are not.
+ * From USER (south-east of the fixture's Stockholm traffic) the planes sit at
+ * fixed bearings. Heading 290°: SWR589X 294.3°, SEKHU 296.2°, SEKEO 297.9° are
+ * inside the cone in that order; LGL8SA (279.2°) would also fall in the cone
+ * but is 62 km away, past the range. The three decoys (ESTDEC 291°, STALED
+ * 293°, GRNDEE 294°) are in the cone and near, but estimated, stale and
+ * grounded, so none is offered.
  */
 test.describe.configure({ timeout: 120_000 });
 
 const PHONE = { width: 390, height: 844 };
 const USER = { latitude: 59.2, longitude: 18.3 };
 
+/** A fixture plane; `state` is the live snapshot's TrackState, absent on partial sources. */
+type PointPickPlane = FlightPositionFixture & { state?: string };
+
+function plane(icao24: string, callsign: string, latitude: number, longitude: number, observedAt: string, over: Partial<PointPickPlane> = {}): PointPickPlane {
+  return { id: 0, icao24, callsign, observedAt, latitude, longitude, altitudeM: 10_000, velocityMs: 230, headingDeg: 0, verticalRateMs: 0, onGround: false, agentSource: "point-pick", ...over };
+}
+
+/**
+ * The planes "Point at a plane" judges: the fresh LIVE planes that must be
+ * offered (real fixture geometry) plus one plane of each kind the filter has
+ * to drop, planted inside the 290° cone so its absence is meaningful.
+ */
+function pointPickFixture(now: number): PointPickPlane[] {
+  const fresh = new Date(now).toISOString();
+  const stale = new Date(now - 5 * 60_000).toISOString();
+  const kept = ["4b169a", "4aad15", "4aacaf", "4d00d9", "06a2e8", "4ab561"];
+  const base = LIVE_FIXTURE.filter((p) => kept.includes(p.icao24)).map((p) => ({ ...p, observedAt: fresh }));
+  return [
+    ...base,
+    // Estimated (COVERAGE_LOST), fresh and 25 km out on 291°: in the cone, dropped.
+    plane("e57001", "ESTDEC", 59.27993, 17.88911, fresh, { state: "COVERAGE_LOST" }),
+    // Observed but stale: last seen five minutes ago, bearing 293°.
+    plane("e57002", "STALED", 59.2976, 17.84602, stale),
+    // Fresh and near, bearing 294°, but on the ground.
+    plane("e57003", "GRNDEE", 59.31604, 17.7848, fresh, { onGround: true }),
+  ];
+}
+
 async function openWithTraffic(page: Page): Promise<void> {
   await page.setViewportSize(PHONE);
   await mockFlightApi(page);
+  // Registered after mockFlightApi's own /live route, so this one wins.
+  const fixture = pointPickFixture(Date.now());
+  await page.route("**/api/flights/live*", (route) => route.fulfill({ json: fixture }));
   await page.goto("/");
   await waitForMapReady(page, 60_000);
   // Individual-marker zoom over the whole fixture, so the app holds every plane.
@@ -46,23 +84,11 @@ async function pointAndroid(page: Page, heading: number): Promise<void> {
   }, (360 - heading) % 360);
 }
 
-/**
- * The first reading: the app only listens once requestPermission has answered
- * (asynchronously, in Chromium too), so a single event can land before that and
- * be lost. Repeat it until the readout shows the heading.
- */
-async function pointAndroidOnceListening(page: Page, heading: number): Promise<void> {
-  await expect(async () => {
-    await pointAndroid(page, heading);
-    await expect(page.locator(".point-pick-heading")).toHaveText(`Heading ${heading}°`, { timeout: 1_000 });
-  }).toPass({ timeout: 10_000 });
-}
-
 function candidateIds(page: Page): Promise<string[]> {
   return page.locator(".point-pick-candidate").evaluateAll((els) => els.map((el) => el.getAttribute("data-icao24") ?? ""));
 }
 
-test("ranks the planes by bearing from the user and selecting one selects that plane", async ({ page, context }) => {
+test("offers only fresh observed planes in the cone, and selecting one selects that plane", async ({ page, context }) => {
   // Chromium gates orientation behind requestPermission too, answered by these.
   await context.grantPermissions(["geolocation", "accelerometer", "gyroscope", "magnetometer"]);
   await context.setGeolocation(USER);
@@ -78,21 +104,31 @@ test("ranks the planes by bearing from the user and selecting one selects that p
   const dialog = page.getByRole("dialog", { name: "Point at a plane" });
   await expect(dialog).toBeVisible();
 
-  await pointAndroidOnceListening(page, 290);
-  await expect.poll(() => candidateIds(page), { message: "cone around 290°, nearest in angle first" }).toEqual(["4b169a", "4aad15", "4aacaf", "4d00d9"]);
+  await pointAndroid(page, 290);
+  await expect(page.locator(".point-pick-heading")).toHaveText("Heading 290°");
+  await expect.poll(() => candidateIds(page), { message: "cone around 290°, nearest in angle first" }).toEqual(["4b169a", "4aad15", "4aacaf"]);
+  const ids = await candidateIds(page);
+  expect(ids, "estimated, stale, grounded and 60 km planes are not offered").not.toContain("e57001");
+  expect(ids).not.toContain("e57002");
+  expect(ids).not.toContain("e57003");
+  expect(ids).not.toContain("4d00d9");
+  expect(ids.length).toBeLessThanOrEqual(3);
   await expect(page.locator(".point-pick-candidate").first()).toContainText("SWR589X");
   await expect(page.locator(".point-pick-candidate").first()).toContainText("km");
 
-  // Across north: 5° finds BLX612 (356.1°) then NJE074P (353.6°); NOZ9HZ is
-  // 10.7° off but 105 km away, past the range.
+  // Across north: 5° finds SAS2132 (351.9°) then QTR27E (351.8°), both fresh
+  // observed fixes inside the range; the decoys are west of the user.
   await pointAndroid(page, 5);
-  await expect.poll(async () => (await candidateIds(page)).slice(0, 2)).toEqual(["4ac9c5", "494106"]);
-  expect(await candidateIds(page)).not.toContain("4791ac");
-  expect((await candidateIds(page)).length).toBeLessThanOrEqual(5);
+  await expect.poll(() => candidateIds(page)).toEqual(["4ab561", "06a2e8"]);
+
+  // No plane we can see clearly the other way: the message says so, list empty.
+  await pointAndroid(page, 180);
+  await expect(page.locator(".point-pick-status")).toContainText("No plane we can see clearly in that direction");
+  await expect(page.locator(".point-pick-candidate")).toHaveCount(0);
 
   // Back to 290 and pick the third: the overlay closes and that plane's details panel opens.
   await pointAndroid(page, 290);
-  await expect.poll(() => candidateIds(page)).toEqual(["4b169a", "4aad15", "4aacaf", "4d00d9"]);
+  await expect.poll(() => candidateIds(page)).toEqual(["4b169a", "4aad15", "4aacaf"]);
   const target = LIVE_FIXTURE.find((p) => p.icao24 === "4aacaf")!;
   await page.locator('.point-pick-candidate[data-icao24="4aacaf"]').click();
   await expect(dialog).toHaveCount(0);
@@ -121,7 +157,7 @@ test("iOS: asks for orientation permission from the tap and reads webkitCompassH
     Object.defineProperty(e, "webkitCompassHeading", { value: 290 });
     window.dispatchEvent(e);
   });
-  await expect.poll(() => candidateIds(page)).toEqual(["4b169a", "4aad15", "4aacaf", "4d00d9"]);
+  await expect.poll(() => candidateIds(page)).toEqual(["4b169a", "4aad15", "4aacaf"]);
 
   // No camera was granted: the overlay says so and still lists the planes.
   await expect(page.locator(".point-pick-status")).toContainText(/camera/i);
