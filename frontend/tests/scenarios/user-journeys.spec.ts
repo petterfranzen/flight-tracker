@@ -131,12 +131,16 @@ test.describe("user journeys @scenario", () => {
     const h = await startHarness(page, testInfo);
     await h.step("boot", () => boot(page));
 
-    await h.step("type a flight number", () => page.getByPlaceholder("Search by flight number…").fill("BRX10"));
-    const hits = page.locator("#flight-search-listbox .flight-search-callsign");
+    await h.step("search a flight number", async () => {
+      await page.getByPlaceholder("Search by flight number…").fill("BRX10");
+      await page.getByPlaceholder("Search by flight number…").press("Enter");
+    });
+    // The simulated world has no schedule boards: the hits are the live callsign matches.
+    const hits = page.locator(".flight-search-hit--live");
     await expect(hits.first()).toBeVisible();
-    const pickedByNumber = (await hits.first().textContent())!.trim();
+    const pickedByNumber = (await hits.first().locator(".flight-search-name").textContent())!.trim();
     await page.waitForTimeout(6_000); // the result's position ages while the user reads the list
-    await h.step(`select ${pickedByNumber} from the results`, () => hits.first().click());
+    await h.step(`go to ${pickedByNumber} from the results`, () => hits.first().getByRole("button", { name: "Go to" }).click());
     await expectCentredOn(page, h, pickedByNumber, "after picking a flight-number result");
     await page.locator(".details-panel-close").click();
 

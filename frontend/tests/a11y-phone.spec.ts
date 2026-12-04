@@ -154,7 +154,7 @@ test.describe("phone accessibility", () => {
     await waitForChrome(page);
 
     // Icon-only controls carry an explicit accessible name.
-    for (const name of ["Search flights", "Favorites", "Legend", "Watch flights"]) {
+    for (const name of ["Search flights", "Favorites", "Legend"]) {
       await expect(page.getByRole("button", { name, exact: true })).toBeVisible();
     }
 
@@ -235,7 +235,7 @@ test.describe("phone accessibility", () => {
     // Collapsed chrome. (The bottom dock is deliberately display:none on a
     // phone — see Dock.css — so it is not on the phone's hit map at all.)
     await expect(page.locator(".dock-wrap")).toBeHidden();
-    await expectTargets(page, [".flight-search-fab", ".favorites-panel-fab", ".watch-panel-toggle", ".map-legend-fab"]);
+    await expectTargets(page, [".flight-search-fab", ".favorites-panel-fab", ".map-legend-fab"]);
 
     // Install pill: headless Chromium never fires beforeinstallprompt, so raise
     // it by hand — the same event the browser would send — and measure both
@@ -250,24 +250,20 @@ test.describe("phone accessibility", () => {
     await page.locator(".install-banner-dismiss").click();
     await expect(page.locator(".install-banner")).toHaveCount(0);
 
-    // Search overlay: close button, both fields, the watched chip.
+    // Search overlay: close button, the fields, the search button, a result's
+    // Watch and the watched flight's stop-watching ✕.
     await page.locator(".flight-search-fab").click();
     await expect(page.locator(".flight-search-input").first()).toBeVisible();
-    await expectTargets(page, [".flight-search-panel-close", ".flight-search-input", ".flight-search-chip"]);
+    await page.getByRole("textbox", { name: "Flight number" }).fill("SK528");
+    await page.locator(".flight-search-submit").click();
+    await expect(page.locator(".flight-search-watch")).toBeVisible({ timeout: 5_000 });
+    await expectTargets(page, [".flight-search-panel-close", ".flight-search-input", ".flight-search-submit", ".flight-search-watch", ".flight-search-remove"]);
     await page.keyboard.press("Escape");
 
     // Favorites drawer: close, the row's select and its remove ✕.
     await page.locator(".favorites-panel-fab").click();
     await expect(page.locator(".favorites-panel-item")).toHaveCount(1);
     await expectTargets(page, [".favorites-panel-body-close", ".favorites-panel-item-select", ".favorites-panel-item-remove"]);
-    await page.keyboard.press("Escape");
-
-    // Watch panel: search button, the stop-watching ✕, and the result's Watch.
-    await page.locator(".watch-panel-toggle").click();
-    await page.locator(".watch-panel-flight").fill("SK528");
-    await page.locator(".watch-panel-search").click();
-    await expect(page.locator(".watch-panel-watch")).toBeVisible({ timeout: 5_000 });
-    await expectTargets(page, [".watch-panel-search", ".watch-panel-watch", ".watch-panel-remove"]);
     await page.keyboard.press("Escape");
 
     // Legend: close button and every swatch row.
@@ -317,9 +313,9 @@ test.describe("phone accessibility", () => {
     await waitForMapReady(page, 60_000);
     await waitForChrome(page);
 
-    await page.locator(".watch-panel-toggle").click();
-    await expect(page.locator(".watch-panel-remove")).toBeVisible();
-    await expectTargets(page, [".watch-panel-remove", ".watch-panel-search"]);
+    await page.locator(".flight-search-fab").click();
+    await expect(page.locator(".flight-search-remove")).toBeVisible();
+    await expectTargets(page, [".flight-search-remove", ".flight-search-submit"]);
     await page.keyboard.press("Escape");
 
     await page.locator(".map-legend-fab").click();
@@ -348,16 +344,11 @@ test.describe("phone accessibility", () => {
       await waitForMapReady(page, 60_000);
       await waitForChrome(page);
 
-      // Search overlay: both text fields.
+      // Search overlay: flight, from, to, the date and the airport box.
       await page.locator(".flight-search-fab").click();
+      await expect(page.locator(".flight-search-date")).toBeVisible();
       await expect(page.locator(".flight-search-airport-input")).toBeVisible();
       await expectFieldsAtLeast16(page, `search @ ${vp.name}`);
-      await page.keyboard.press("Escape");
-
-      // Watch panel: flight, from, to and the date field.
-      await page.locator(".watch-panel-toggle").click();
-      await expect(page.locator(".watch-panel-date")).toBeVisible();
-      await expectFieldsAtLeast16(page, `watch @ ${vp.name}`);
       await page.keyboard.press("Escape");
     });
   }

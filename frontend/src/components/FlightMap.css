@@ -565,6 +565,15 @@ html.standalone .app-shell {
    corner. Bumping this wrapper's own z-index whenever a child drawer is
    open — not just the drawer's — lets the whole subtree clear every
    same-level sibling instead of only what's nested underneath it. */
+/* Desktop: the column stops above the dock (Dock.css: 56px + its 44px tiles),
+   and the search card, the one that can grow long, scrolls itself to fit
+   (FlightSearch.css). */
+@media (min-width: 769px) and (min-height: 501px) {
+  .left-overlay-stack {
+    max-height: calc(100vh - var(--safe-top) - 112px);
+  }
+}
+
 .left-overlay-stack:has(.control-panel--open) {
   z-index: 1001;
 }

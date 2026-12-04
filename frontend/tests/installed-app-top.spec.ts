@@ -153,7 +153,6 @@ test.describe("installed app: map edge to edge, controls clear of the status-bar
     const panels: { button: string; panel: string }[] = [
       { button: ".flight-search-fab", panel: "#flight-search-panel" },
       { button: ".favorites-panel-fab", panel: "#favorites-panel-body" },
-      { button: ".watch-panel-toggle", panel: ".watch-panel-content" },
       { button: ".map-legend-fab", panel: "#map-legend-body" },
     ];
 

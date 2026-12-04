@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { LIVE_FIXTURE, mockFlightApi, waitForMapReady } from "./helpers";
+import { LIVE_FIXTURE, mockFlightApi, searchFlight, waitForMapReady } from "./helpers";
 import {
   cookieNameFor,
   encodedLength,
@@ -178,10 +178,7 @@ test.describe("persist helpers (pure)", () => {
 /** Search for the callsign, select the result, and favorite the aircraft in its details panel. */
 async function addFavoriteThroughUi(page: import("@playwright/test").Page): Promise<FavoriteAircraft> {
   const target = LIVE_FIXTURE.find((p) => p.icao24 === "4aad15")!;
-  await page.locator(".flight-search-input").first().fill(target.callsign!);
-  const option = page.locator(".flight-search-option", { hasText: target.callsign! });
-  await option.waitFor({ timeout: 5_000 });
-  await option.click();
+  await (await searchFlight(page, target.callsign!)).getByRole("button", { name: "Go to" }).click();
   await page.getByText(`ICAO24 ${target.icao24.toUpperCase()}`).waitFor({ timeout: 5_000 });
   await page.getByRole("button", { name: "Favorite this aircraft", exact: true }).click();
   return { icao24: target.icao24, callsign: target.callsign! };

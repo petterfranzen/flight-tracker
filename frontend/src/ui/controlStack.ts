@@ -1,12 +1,12 @@
 /**
- * One open panel at a time across the control stack (search, favourites,
- * watch, info — and the locate button to come). Each panel registers its own
+ * One open panel at a time across the control stack (search, favourites
+ * and info — and the locate button to come). Each panel registers its own
  * open/close callbacks plus the panel element and its stack button; this
- * module decides which one is open, so the four buttons behave identically:
+ * module decides which one is open, so the stack buttons behave identically:
  * the same button toggles, another switches, and tapping the map closes.
  */
 
-export type ControlPanelId = "search" | "favorites" | "watch" | "info";
+export type ControlPanelId = "search" | "favorites" | "info";
 
 export interface ControlPanelEntry {
   panel: HTMLElement;

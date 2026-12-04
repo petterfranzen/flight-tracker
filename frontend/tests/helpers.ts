@@ -105,6 +105,10 @@ export async function mockFlightApi(
     return route.fulfill({ json: [] });
   });
 
+  // The schedule (Swedavia boards): no rows unless a test registers its own route,
+  // so a flight-number search lists only the live callsign hits above.
+  await page.route("**/api/schedule/search*", (route: Route) => route.fulfill({ json: [] }));
+
   // The coverage-gap status (fetchFlightStatus): unknown aircraft (404) unless a test registers its own route.
   await page.route("**/api/flights/*/status", (route: Route) => route.fulfill({ status: 404, json: null }));
 
@@ -388,6 +392,20 @@ export async function seedWatched(page: Page, list: unknown[]): Promise<void> {
       // best-effort, like the app
     }
   }, list);
+}
+
+/**
+ * Searches the panel's flight-number field (Enter submits) and returns the
+ * hit for `name`; the search panel must already be showing (on a phone, open
+ * it with `.flight-search-fab` first). A live plane's hit is its callsign.
+ */
+export async function searchFlight(page: Page, query: string, name = query): Promise<Locator> {
+  const input = page.getByRole("textbox", { name: "Flight number" });
+  await input.fill(query);
+  await input.press("Enter");
+  const hit = page.locator(".flight-search-hit", { has: page.locator(".flight-search-name", { hasText: name }) }).first();
+  await hit.waitFor();
+  return hit;
 }
 
 /** Waits until at least `min` planes are drawn. */

@@ -78,6 +78,8 @@ export interface AppState extends Record<string, unknown> {
   unwatchFlight: (w: WatchedFlight) => void;
   /** Select the watched flight's plane and fly to it (no-op until it is airborne). */
   goToWatched: (w: WatchedFlight) => void;
+  /** Select a schedule row's plane and fly to it (no-op unless it is airborne); the row need not be watched. */
+  goToFlight: (row: ScheduledFlight | null) => void;
   dismissDepartureToast: () => void;
   dismissWatchNotice: () => void;
 }

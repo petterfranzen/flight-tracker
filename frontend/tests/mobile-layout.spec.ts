@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { findMarkerNear, LIVE_FIXTURE, mockFlightApi, setMapView, settledBox, waitForMapReady, waitForPlanes } from "./helpers";
+import { findMarkerNear, LIVE_FIXTURE, mockFlightApi, searchFlight, setMapView, settledBox, waitForMapReady, waitForPlanes } from "./helpers";
 
 // Verifies the mobile hide-by-default/reveal-on-demand treatment (see
 // MOBILE_BREAKPOINT_PX in FlightMap.tsx) without disturbing desktop: every
@@ -358,7 +358,7 @@ test.describe("mobile layout", () => {
     // screen, not the chrome (same wait as helpers.clickAt).
     await page.locator(".boot-screen").waitFor({ state: "detached", timeout: 20_000 });
 
-    const buttons = [".flight-search-fab", ".favorites-panel-fab", ".watch-panel-toggle", ".map-legend-fab", ".map-locate-button"];
+    const buttons = [".flight-search-fab", ".favorites-panel-fab", ".map-legend-fab", ".map-locate-button"];
     for (const sel of buttons) {
       const loc = page.locator(sel);
       await expect(loc, `${sel} visible`).toBeVisible();
@@ -496,10 +496,7 @@ test.describe("mobile layout", () => {
 
     const target = LIVE_FIXTURE.find((p) => p.icao24 === "4aad15")!;
     await page.locator(".flight-search-fab").click();
-    const flightBox = page.getByRole("combobox", { name: "Search for a flight by number" });
-    await flightBox.fill(target.callsign!);
-    await page.locator(".flight-search-option", { hasText: target.callsign! }).waitFor();
-    await flightBox.press("Enter");
+    await (await searchFlight(page, target.callsign!)).getByRole("button", { name: "Go to" }).click();
     await expect(page.locator(".details-panel-title")).toHaveText(target.callsign!);
 
     await page.locator(".details-panel-expand-toggle").click();
