@@ -123,7 +123,7 @@ function cameraIcon(): SVGElement {
 }
 
 /**
- * Mounts the entry button at the foot of the flight search panel in `root`
+ * Mounts the entry button at the top of the flight search panel in `root`
  * (the control stack): "near flight search", and on a phone it adds no FAB to
  * a stack that already fills the left edge. `livePlanes` returns the aircraft
  * the app holds right now (the drawn markers and the overview set); it is
@@ -137,7 +137,7 @@ export function mount(root: HTMLElement, store: AppStore, livePlanes: () => Iter
     "Point at a plane",
   );
   const container = h("div", { className: "point-pick" }, button);
-  (root.querySelector<HTMLElement>(".flight-search-tools") ?? root).appendChild(container);
+  (root.querySelector<HTMLElement>(".flight-search-pick") ?? root).appendChild(container);
 
   let overlay: HTMLElement | null = null;
   let modal: ModalHandle | null = null;

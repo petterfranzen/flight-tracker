@@ -52,6 +52,12 @@ test("a flight number shows its schedule row; Watch lists it and badges the magn
 
   await fab.click();
   await expect(page.locator(".flight-search-panel")).toHaveAttribute("role", "dialog");
+  // "Point at a plane" heads the panel, above the flight-number field, so the
+  // results and the growing watch list never push it below the fold.
+  const pick = (await page.locator(".point-pick-button").boundingBox())!;
+  const field = (await page.getByRole("textbox", { name: "Flight number" }).boundingBox())!;
+  expect(pick.y + pick.height).toBeLessThanOrEqual(field.y);
+  expect(pick.y + pick.height).toBeLessThanOrEqual(844);
   await searchFlight(page, "Sk527");
 
   const hit = page.locator(".flight-search-hit");

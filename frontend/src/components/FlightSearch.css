@@ -191,9 +191,9 @@
 
 /* --- The schedule search (flight number or route) and the watch list --- */
 .flight-search-panel { font-size: 12px; color: var(--color-text); }
-.flight-search-tools { display: flex; flex-direction: column; }
+.flight-search-airport { display: flex; flex-direction: column; }
 .flight-search-panel > div:empty { display: none; } /* no hits, or nothing watched: no gap either */
-.flight-search-tools .point-pick { margin-top: 6px; }
+.flight-search-pick .point-pick { margin-top: 0; }
 
 .flight-search-form { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
 /* The route fields; the flight-number field keeps the primary .flight-search-input look. */

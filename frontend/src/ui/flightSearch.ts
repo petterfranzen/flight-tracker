@@ -83,8 +83,9 @@ async function runSearch(query: ScheduleQuery): Promise<{ rows: ScheduledFlight[
  * boards (/api/schedule/search): each hit can be watched, and offers Go to
  * once airborne. A flight number also lists live planes with that callsign
  * that no board knows. The airport box lists live planes to or from an
- * airport, anywhere. The watched flights come right after the hits; "Point at
- * a plane" (pointPick.ts mounts into .flight-search-tools) is at the foot.
+ * airport, anywhere. "Point at a plane" (pointPick.ts mounts into
+ * .flight-search-pick) heads the panel, so it is never below the fold on a
+ * phone; the watched flights come right after the hits.
  *
  * The watch list itself lives in the store (state/appState.ts), so the map
  * highlight, the departure toast and this panel read the same list and the
@@ -176,9 +177,8 @@ export function mount(root: HTMLElement, store: AppStore): () => void {
   // One element from mount whose text changes (#421): a live region inserted with its text is often missed.
   const messageEl = h("p", { className: "flight-search-message", role: "status" });
   const hits = h("div"); // rebuilt after a search or a watch change (the form keeps focus)
-  const airportBox = airportSearchBox((list) => tools.insertBefore(list, airportBox.input.nextSibling), chooseLive, onEscape);
-  // pointPick.ts appends its button here, under the airport box at the foot of the panel.
-  const tools = h("div", { className: "flight-search-tools" }, airportBox.input);
+  const airportBox = airportSearchBox((list) => airportEl.appendChild(list), chooseLive, onEscape);
+  const airportEl = h("div", { className: "flight-search-airport" }, airportBox.input);
   const watchedEl = h("div");
   const fab = h(
     "button",
@@ -189,12 +189,14 @@ export function mount(root: HTMLElement, store: AppStore): () => void {
     "div",
     { id: "flight-search-panel", className: "flight-search-panel control-panel" },
     h("button", { type: "button", className: "flight-search-panel-close control-panel-close", onClick: () => closeControlPanel("search") }, "Close search ✕"),
+    // pointPick.ts appends its "Point at a plane" button here, at the top of the panel.
+    h("div", { className: "flight-search-pick" }),
     h("span", { className: "flight-search-eyebrow" }, "Query // Flight No."),
     form,
     messageEl,
     hits,
     watchedEl,
-    tools,
+    airportEl,
     airportBox.status,
   );
   const container = h("div", { className: "flight-search" }, fab, panel);
