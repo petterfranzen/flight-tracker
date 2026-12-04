@@ -20,9 +20,15 @@ import "../components/PointPick.css";
 
 /** Half-width of the line-of-sight cone, degrees. */
 export const CONE_DEG = 15;
-/** Planes further than this are not something you can point at. */
-export const MAX_RANGE_KM = 100;
-export const MAX_CANDIDATES = 5;
+/**
+ * Planes further than this are not something you can point at: beyond it a
+ * cruising plane sits only a few degrees above the horizon, so it cannot be
+ * picked out of the scene.
+ */
+export const MAX_RANGE_KM = 50;
+export const MAX_CANDIDATES = 3;
+/** How old an observation may be before it is a guess, not where the plane is. */
+export const MAX_AGE_S = 60;
 /** The list is rebuilt at most this often while the heading moves. */
 const RENDER_MS = 250;
 
@@ -50,13 +56,31 @@ export function bearingDeg(lat1: number, lon1: number, lat2: number, lon2: numbe
   return (Math.atan2(y, x) / RAD + 360) % 360;
 }
 
+/**
+ * A marker we can be confident is really there: an observed fix, not an
+ * estimate, and fresh enough that the plane is still about where it reports.
+ * `state` is absent on markers from older or partial sources, so a marker
+ * without it counts as observed unless it is explicitly on the ground.
+ */
+function isConfident(m: LiveMarker, now: number): boolean {
+  const observed = m.state === "LIVE" || (m.state == null && m.onGround !== true);
+  const at = Date.parse(m.observedAt);
+  return observed && Number.isFinite(at) && now - at <= MAX_AGE_S * 1000;
+}
+
 /** The planes inside the cone around `heading`, nearest in angle first. */
-export function rankCandidates(markers: Iterable<LiveMarker>, user: { lat: number; lon: number }, heading: number): Candidate[] {
+export function rankCandidates(
+  markers: Iterable<LiveMarker>,
+  user: { lat: number; lon: number },
+  heading: number,
+  now: number = Date.now(),
+): Candidate[] {
   const seen = new Set<string>();
   const out: Candidate[] = [];
   for (const m of markers) {
     if (seen.has(m.icao24)) continue;
     seen.add(m.icao24);
+    if (!isConfident(m, now)) continue;
     const d = distanceKm(user.lat, user.lon, m.latitude, m.longitude);
     if (d > MAX_RANGE_KM) continue;
     const diff = Math.abs(bearingDeg(user.lat, user.lon, m.latitude, m.longitude) - heading) % 360;
@@ -242,7 +266,7 @@ export function mount(root: HTMLElement, store: AppStore, livePlanes: () => Iter
       return { message: "Waiting for the compass… Hold the phone upright and move it in a figure eight if it stays empty.", candidates: [] };
     }
     const candidates = rankCandidates(livePlanes(), user, heading);
-    if (candidates.length === 0) return { message: `No aircraft within ±${CONE_DEG}°. Turn slowly, or zoom the map to your area first.`, candidates };
+    if (candidates.length === 0) return { message: "No plane we can see clearly in that direction. Turn slowly.", candidates };
     return { message: "", candidates };
   }
 
