@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { mockFlightApi, planeTarget, renderedPlanes, setMapView, waitForMapReady, withMap } from "./helpers";
+import { mockFlightApi, planeTarget, renderedPlanes, searchFlight, setMapView, waitForMapReady, withMap } from "./helpers";
 
 // Planes are drawn by the map itself (map/planes.ts): symbol layers on the GL
 // canvas, not DOM elements. These check what that drawing has to get right:
@@ -49,8 +49,7 @@ const callsigns = async (page: Page) => (await renderedPlanes(page)).map((p) => 
 
 /** Selects a plane the way a user can whether or not it is drawn: the flight-number search. */
 async function selectBySearch(page: Page, callsign: string) {
-  await page.getByPlaceholder("Search by flight number…").fill(callsign);
-  await page.locator("#flight-search-listbox .flight-search-callsign", { hasText: callsign }).first().click();
+  await (await searchFlight(page, callsign)).getByRole("button", { name: "Go to" }).click();
   await expect(page.locator(".details-panel")).toBeVisible();
 }
 

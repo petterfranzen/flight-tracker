@@ -1,5 +1,5 @@
 /* "Point at a plane" (ui/pointPick.ts, section9-hq#462 MVP). The entry button
-   sits at the foot of the flight search panel, desktop card and phone panel
+   sits at the foot of the flight search panel, under its airport box, desktop card and phone panel
    alike, at least 44px tall. The overlay is a
    full-screen viewfinder with a bottom sheet listing the candidates. Tokens
    only — no new colours. */

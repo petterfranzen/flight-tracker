@@ -36,7 +36,6 @@ import * as scaleBar from "./ui/scaleBar";
 import * as dock from "./ui/dock";
 import * as flightSearch from "./ui/flightSearch";
 import * as favoritesPanel from "./ui/favoritesPanel";
-import * as watchPanel from "./ui/watchPanel";
 import * as watchToast from "./ui/watchToast";
 import * as legend from "./ui/legend";
 import * as locate from "./ui/locate";
@@ -430,6 +429,7 @@ function wireStoreActions(store: AppStore, actions: SelectionActions, feeds: Fee
   store.set("watchFlight", watchFollow.watchFlight);
   store.set("unwatchFlight", watchFollow.unwatchFlight);
   store.set("goToWatched", watchFollow.goToWatched);
+  store.set("goToFlight", watchFollow.goToFlight);
   store.set("dismissDepartureToast", watchFollow.dismissDepartureToast);
   store.set("dismissWatchNotice", watchFollow.dismissWatchNotice);
 }
@@ -446,7 +446,6 @@ function mountUi(shell: Shell, store: AppStore, map: FlightMap, traffic: Traffic
   // "Point at a plane" (section9-hq#462): its button goes in the search panel (so after it); ranks these planes by compass bearing.
   pointPick.mount(leftOverlayStack, store, () => [...traffic.positions.values(), ...traffic.overviewPlanes]);
   favoritesPanel.mount(leftOverlayStack, store);
-  watchPanel.mount(leftOverlayStack, store);
   legend.mount(leftOverlayStack); // no store slots — its open/closed state is purely local (see ui/legend.ts)
   // "Go to my location" (section9-hq#263): asks the browser, flies the map
   // there and marks it with a GL dot. Nothing leaves the page.
@@ -570,7 +569,7 @@ function startFeeds(store: AppStore, feeds: Feeds): void {
   subscribeLiveFeed(feeds.livePushes.onLivePush, { onReconnect: feeds.livePushes.clearArrivals });
 
   feeds.fetchCycle.restart(); // generation 0
-  feeds.watchFollow.startWatchPoll(); // watched flights, independently of the Watch panel
+  feeds.watchFollow.startWatchPoll(); // watched flights, whether or not the search panel is open
   if (NOTIFY_ENABLED) {
     // #82 design §2: prune expired notification state on load and once an hour.
     // The disposer runs on pagehide so the interval is cleared when the page

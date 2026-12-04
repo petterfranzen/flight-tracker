@@ -1,10 +1,10 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
-import { mockFlightApi, settledBox, waitForMapReady } from "./helpers";
+import { mockFlightApi, seedWatched, settledBox, waitForMapReady } from "./helpers";
 
 // One layout for every control-stack panel (section9-hq#264): each button
 // opens the same shared, anchored container beside the stack — never a
 // full-screen sheet, never moving the other buttons — and only one is open at
-// a time. The four panels are search, favourites, watch and info.
+// a time. The three panels are search (which holds the watch list), favourites and info.
 
 const PHONE = { width: 390, height: 844 };
 const DESKTOP = { width: 1440, height: 900 };
@@ -12,7 +12,6 @@ const DESKTOP = { width: 1440, height: 900 };
 const PANELS = [
   { name: "search", button: ".flight-search-fab", panel: ".flight-search-panel" },
   { name: "favorites", button: ".favorites-panel-fab", panel: ".favorites-panel-body" },
-  { name: "watch", button: ".watch-panel-toggle", panel: ".watch-panel-content" },
   { name: "info", button: ".map-legend-fab", panel: ".map-legend-body" },
 ] as const;
 
@@ -35,7 +34,7 @@ async function activeClass(page: Page): Promise<string> {
 }
 
 test.describe("phone control panels", () => {
-  test("all four open the same anchored panel beside the stack, never full screen", async ({ page }) => {
+  test("all three open the same anchored panel beside the stack, never full screen", async ({ page }) => {
     await bootPhone(page);
     const vp = page.viewportSize()!;
 
@@ -96,7 +95,7 @@ test.describe("phone control panels", () => {
       await expect(fab).toHaveAttribute("aria-expanded", "false");
     }
 
-    // All four share radius, border and background tokens.
+    // All three share radius, border and background tokens.
     expect(new Set(looks).size, `panel looks: ${looks.join(" / ")}`).toBe(1);
   });
 
@@ -112,7 +111,7 @@ test.describe("phone control panels", () => {
       }
     }
     // The last one opened is still the only one open.
-    await expect(page.locator(PANELS[3].panel)).toHaveClass(/control-panel--open/);
+    await expect(page.locator(PANELS[PANELS.length - 1].panel)).toHaveClass(/control-panel--open/);
   });
 
   test("each panel closes on a map tap and on Escape, returning focus to its button", async ({ page }) => {
@@ -138,30 +137,32 @@ test.describe("phone control panels", () => {
   // WebKit regression (section9-hq#390): iOS Safari lays input[type=date] out at
   // the native control's own intrinsic width and centres its value, so the field
   // ran past the panel's right edge and was wider than the text fields above it.
-  // The old `width: 100%` on `.watch-panel-form input` fixed that in Chromium
-  // only; WatchPanel.css now also resets `appearance` on the field. The suite
+  // The old `width: 100%` on `.flight-search-form input` fixed that in Chromium
+  // only; FlightSearch.css now also resets `appearance` on the field. The suite
   // has no WebKit project and CI installs Chromium alone (build-deploy.yml), so
   // this asserts the geometry at the phone viewport in the engine CI runs; the
   // same assertions hold in WebKit, where the reset is what makes them true.
   test("the date field sits inside its panel and matches the text fields' box", async ({ page }) => {
     await bootPhone(page);
-    const panelBox = await openPanel(page, ".watch-panel-toggle", ".watch-panel-content");
-    const date = await settledBox(page.locator(".watch-panel-date"));
-    const flight = await settledBox(page.locator(".watch-panel-flight"));
+    const panelBox = await openPanel(page, ".flight-search-fab", ".flight-search-panel");
+    const date = await settledBox(page.locator(".flight-search-date"));
+    const flight = await settledBox(page.locator(".flight-search-from"));
     expect(date.x).toBeGreaterThanOrEqual(panelBox.x);
     expect(date.x + date.width).toBeLessThanOrEqual(panelBox.x + panelBox.width + 0.5);
     expect(date.height).toBeGreaterThanOrEqual(44);
-    // The same box as the Flight field above it, not a wider native control.
+    // The same box as the From field above it, not a wider native control.
     expect(Math.abs(date.x - flight.x)).toBeLessThanOrEqual(1);
     expect(Math.abs(date.width - flight.width)).toBeLessThanOrEqual(1);
     // Left-aligned value, like the text fields; iOS centres a native date value.
-    expect(await page.locator(".watch-panel-date").evaluate((el) => getComputedStyle(el).textAlign)).toBe("left");
+    expect(await page.locator(".flight-search-date").evaluate((el) => getComputedStyle(el).textAlign)).toBe("left");
   });
 
 });
 
-test("desktop keeps all four panels as inline cards in the left column, none full screen", async ({ page }) => {
+test("desktop keeps the panels as inline cards in the left column, none full screen, all above the dock", async ({ page }) => {
   await page.setViewportSize(DESKTOP);
+  // Enough watched flights to make the search card longer than the screen.
+  await seedWatched(page, Array.from({ length: 12 }, (_, i) => ({ flightNumber: `SK${500 + i}`, date: "2026-11-07", airport: "ARN", label: "ARN → LHR" })));
   await mockFlightApi(page);
   await page.goto("/");
   await waitForMapReady(page, 60_000);
@@ -177,11 +178,13 @@ test("desktop keeps all four panels as inline cards in the left column, none ful
   await expect(page.locator(".flight-search-panel")).toBeVisible();
   await expect(page.locator(".favorites-panel-body")).toBeVisible();
 
-  // Open the one collapsible card and check every visible panel stays in the column.
-  await page.locator(".watch-panel-toggle").click();
-  await expect(page.locator(".watch-panel-content")).toBeVisible();
+  // The search card scrolls itself rather than pushing the rest of the column under the dock.
+  await expect(page.locator(".flight-search-item")).toHaveCount(12);
+  const dock = (await page.locator(".dock").boundingBox())!;
+  const lastCard = (await page.locator(".left-overlay-stack > *:visible").last().boundingBox())!;
+  expect(lastCard.y + lastCard.height, "the column ends above the dock").toBeLessThanOrEqual(dock.y);
 
-  for (const sel of [".flight-search-panel", ".favorites-panel-body", ".watch-panel-content"]) {
+  for (const sel of [".flight-search-panel", ".favorites-panel-body"]) {
     const b = (await page.locator(sel).boundingBox())!;
     expect(b.x, `${sel} inside the column`).toBeGreaterThanOrEqual(column.x - 1);
     expect(b.x + b.width, `${sel} inside the column`).toBeLessThanOrEqual(column.x + column.width + 1);

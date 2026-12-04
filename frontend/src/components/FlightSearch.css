@@ -15,7 +15,6 @@
   border-radius: 8px;
   padding: 10px 12px;
   font-size: 14px;
-  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.45);
 }
 
 .flight-search-input::placeholder {
@@ -71,20 +70,8 @@
   font-size: 11px;
 }
 
-/* The airport box, directly under the flight-number box. */
-.flight-search-airport {
-  margin-top: 6px;
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-
-.flight-search-airport-input {
-  box-shadow: none;
-}
-
-/* Desktop: hidden entirely — the panel below is just always visible there,
-   there's nothing to expand. Mobile shows this instead of the panel by
+/* Desktop: hidden entirely — the panel below is always visible there as a
+   card, there's nothing to expand. Mobile shows this instead of the panel by
    default (see the media query below). */
 .flight-search-fab {
   display: none;
@@ -98,9 +85,7 @@
    the same literal, not a shared constant) — hide-by-default/reveal-on-
    demand: the search UI collapses to a floating button that opens the shared
    anchored panel beside the stack (ControlPanel.css), never a full-screen
-   sheet. Desktop is untouched: .flight-search-panel carries no styling
-   outside this media query, so on desktop it's an unstyled wrapper div and
-   every child renders exactly as it did before this was introduced. */
+   sheet. Desktop gets its own card (the min-width query below). */
 @media (max-width: 768px), (max-height: 500px) {
   .flight-search {
     width: auto;
@@ -113,6 +98,7 @@
   }
 
   .flight-search-fab {
+    position: relative;
     display: flex;
     align-items: center;
     justify-content: center;
@@ -130,6 +116,21 @@
   .flight-search-fab svg {
     width: 22px;
     height: 22px;
+  }
+
+  /* How many flights are watched, on the magnifier. */
+  .flight-search-count {
+    position: absolute;
+    top: -2px;
+    right: -2px;
+    min-width: 18px;
+    padding: 1px 5px;
+    border-radius: 9px;
+    background: var(--color-accent);
+    color: var(--color-bg);
+    font-size: 11px;
+    line-height: 16px;
+    text-align: center;
   }
 
   /* With the panel open the FAB stays visible and in place: the panel is
@@ -150,50 +151,173 @@
    placeholder text already says what the field is for, so this only
    ever shows up for cyberpunk theme's own labeled-field look. */
 
-/* Compact watched list, under the search box: one chip per watched flight. */
-.flight-search-watched {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px;
-  margin-top: 6px;
-}
-.flight-search-watched[hidden] { display: none; }
-
-.flight-search-chip {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  min-height: 28px;
-  padding: 2px 8px;
-  background: none;
-  color: var(--color-text);
-  border: 1px solid var(--color-panel-border);
-  border-radius: 999px;
-  font: inherit;
-  font-size: 12px;
-  cursor: pointer;
-}
-.flight-search-chip:hover { background: var(--color-panel-border); }
-.flight-search-chip-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--color-text-muted); }
-.flight-search-chip--airborne { border-color: var(--color-marker-watched); color: var(--color-marker-watched); }
-.flight-search-chip--airborne .flight-search-chip-dot { background: var(--color-marker-watched); }
-
-/* Watched flights listed first in the results, including ones not airborne yet. */
-.flight-search-results[hidden] { display: none; }
-.flight-search-results--watched { margin-bottom: 4px; }
-.flight-search-option--watched { cursor: default; }
-.flight-search-option--watched .flight-search-callsign { color: var(--color-marker-watched); }
-.flight-search-option--airborne { cursor: pointer; }
-.flight-search-watched-status { color: var(--color-text-muted); font-size: 11px; text-align: right; }
-
 @media (max-width: 768px), (max-height: 500px) {
-  /* 44px tap targets for the chips, the house minimum (glyph stays small). */
-  .flight-search-chip { min-height: 44px; }
   /* The text fields are targets too — at 16px text plus 10px padding they land
      around 39px, a shade under the house minimum. */
   .flight-search-input { min-height: 44px; }
-  /* ...and for the result/watch rows and the overlay's close button, which are
+  /* ...and for the airport results and the overlay's close button, which are
      otherwise sized by their 13px text. */
   .flight-search-option { min-height: 44px; }
   .flight-search-panel-close { min-height: 44px; min-width: 44px; }
+}
+
+/* Desktop: the panel is an inline card at the top of the stack, always open.
+   The stack stops above the dock (FlightMap.css), and this card is what gives
+   way: it shrinks and scrolls itself, so a long result or watch list never
+   pushes Favourites and the legend off the screen. (The phone placement is
+   .control-panel's.) */
+@media (min-width: 769px) and (min-height: 501px) {
+  .left-overlay-stack .flight-search {
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+  }
+  .flight-search-panel {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    min-height: 160px;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    padding: 8px;
+    background: var(--color-panel);
+    border: 1px solid var(--color-panel-border);
+    border-radius: 8px;
+    box-shadow: 0 4px 16px rgba(0, 0, 0, 0.45);
+  }
+  /* Flex items would otherwise shrink to fit instead of the card scrolling. */
+  .flight-search-panel > * { flex-shrink: 0; }
+}
+
+/* --- The schedule search (flight number or route) and the watch list --- */
+.flight-search-panel { font-size: 12px; color: var(--color-text); }
+.flight-search-tools { display: flex; flex-direction: column; }
+.flight-search-panel > div:empty { display: none; } /* no hits, or nothing watched: no gap either */
+.flight-search-tools .point-pick { margin-top: 6px; }
+
+.flight-search-form { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+/* The route fields; the flight-number field keeps the primary .flight-search-input look. */
+.flight-search-form input:not(.flight-search-input) {
+  box-sizing: border-box;
+  width: 100%;
+  /* The date field's picker adds intrinsic width; without these it ran to
+     the panel's right edge (and its calendar glyph clipped). */
+  min-width: 0;
+  max-width: 100%;
+  background: var(--color-bg);
+  color: var(--color-text);
+  border: 1px solid var(--color-panel-border);
+  border-radius: 6px;
+  padding: 6px 8px;
+  font: inherit;
+}
+/* WebKit, unlike Chromium, ignores the width above for input[type=date]: iOS
+   Safari lays the native date control out at its own intrinsic width and
+   centres the value, so it ran past the panel's right edge while the text
+   fields above stayed put. Resetting `appearance` and giving it a block-level
+   full width makes WebKit honour the same box as the other fields; the
+   ::-webkit-date-and-time-value pseudo-element is where WebKit centres the
+   value, so left-align that too. Tapping still opens the native picker. */
+.flight-search-date {
+  -webkit-appearance: none;
+  appearance: none;
+  display: block;
+  width: 100%;
+  box-sizing: border-box;
+  text-align: left;
+}
+.flight-search-date::-webkit-date-and-time-value { text-align: left; }
+.flight-search-or, .flight-search-message, .flight-search-detail { color: var(--color-text-muted); }
+.flight-search-message { margin: 6px 0 0; }
+.flight-search-message:empty { margin: 0; } /* the stable live region, between messages */
+.flight-search-heading { margin: 10px 0 4px; font-weight: 600; }
+
+.flight-search-hits, .flight-search-watchlist { list-style: none; margin: 6px 0 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.flight-search-hit, .flight-search-item { display: flex; flex-direction: column; gap: 2px; padding-top: 6px; border-top: 1px solid var(--color-panel-border); }
+.flight-search-name { font-weight: 600; }
+
+.flight-search-submit, .flight-search-watch, .flight-search-goto, .flight-search-remove {
+  align-self: flex-start;
+  background: none;
+  color: var(--color-text);
+  border: 1px solid var(--color-panel-border);
+  border-radius: 6px;
+  padding: 4px 8px;
+  font: inherit;
+  cursor: pointer;
+}
+.flight-search-submit:hover, .flight-search-watch:hover:not(:disabled), .flight-search-goto:hover, .flight-search-remove:hover { background: var(--color-panel-border); }
+.flight-search-goto { border-color: var(--color-marker-watched); color: var(--color-marker-watched); font-weight: 600; }
+
+@media (max-width: 768px), (max-height: 500px) {
+  /* The house tap-target minimum on a phone, both axes: the stop-watching
+     button is otherwise a glyph-sized target, under the minimum in width. */
+  .flight-search-submit, .flight-search-watch, .flight-search-goto, .flight-search-remove { min-height: 44px; min-width: 44px; }
+  /* The form fields as well: at the inherited 12px text plus 6px padding
+     the route fields are only ~30px tall. The 16px is the iOS-zoom guard
+     .flight-search-input carries — WebKit zooms the page on focus of any field under 16px
+     and then leaves it panned sideways; the form otherwise inherits
+     .flight-search-panel's 12px above. */
+  .flight-search-form input:not(.flight-search-input) { min-height: 44px; font-size: 16px; }
+}
+.flight-search-watch:disabled { opacity: 0.6; cursor: default; }
+.flight-search-ground { color: var(--color-text-muted); }
+
+/* Notifications bell (#82 design §5): a 44x44 action-line control, a filled
+   dot once this flight is opted in, and a compact consent block under it. */
+.flight-search-actions { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.flight-search-actions .flight-search-goto,
+.flight-search-actions .flight-search-remove { align-self: center; }
+.flight-search-bell {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0;
+  background: none;
+  color: var(--color-text);
+  border: 1px solid var(--color-panel-border);
+  border-radius: 6px;
+  cursor: pointer;
+}
+.flight-search-bell:hover { background: var(--color-panel-border); }
+.flight-search-bell--on { border-color: var(--color-marker-watched); color: var(--color-marker-watched); }
+.flight-search-bell--on::after {
+  content: "";
+  position: absolute;
+  top: 7px;
+  right: 7px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--color-marker-watched);
+}
+.flight-search-bell-icon, .flight-search-bell-icon svg { display: block; width: 20px; height: 20px; fill: currentColor; }
+.flight-search-notify {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 4px;
+  padding: 8px;
+  background: var(--color-bg);
+  border: 1px solid var(--color-panel-border);
+  border-radius: 6px;
+}
+.flight-search-notify-copy { margin: 0; color: var(--color-text-muted); line-height: 1.35; }
+.flight-search-notify-status { margin: 0; font-weight: 600; }
+.flight-search-notify-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+.flight-search-notify-action {
+  background: none;
+  color: var(--color-text);
+  border: 1px solid var(--color-panel-border);
+  border-radius: 6px;
+  padding: 4px 8px;
+  font: inherit;
+  cursor: pointer;
+}
+.flight-search-notify-action:hover { background: var(--color-panel-border); }
+@media (max-width: 768px), (max-height: 500px) {
+  .flight-search-notify-action { min-height: 44px; }
 }

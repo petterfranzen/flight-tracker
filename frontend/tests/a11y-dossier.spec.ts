@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { findMarkerNear, LIVE_FIXTURE, mockFlightApi, setMapView, waitForMapReady, waitForPlanes } from "./helpers";
+import { findMarkerNear, LIVE_FIXTURE, mockFlightApi, searchFlight, setMapView, waitForMapReady, waitForPlanes } from "./helpers";
 
 /**
  * Keyboard and screen-reader follow-ups from the phone UX audit (section9-hq#421):
@@ -16,7 +16,7 @@ const focused = (page: Page) => page.evaluate(() => {
   return el ? el.getAttribute("class") || el.tagName.toLowerCase() : null;
 });
 
-const flightBox = (page: Page) => page.getByRole("combobox", { name: "Search for a flight by number" });
+const flightBox = (page: Page) => page.getByRole("textbox", { name: "Flight number" });
 
 /** Whether the flight-number box has focus. */
 const flightBoxFocused = (page: Page) => flightBox(page).evaluate((el) => el === document.activeElement);
@@ -50,9 +50,7 @@ async function mockDossier(page: Page): Promise<void> {
 }
 
 async function searchAndChoose(page: Page): Promise<void> {
-  await flightBox(page).fill(target.callsign!);
-  await page.locator(".flight-search-option", { hasText: target.callsign! }).waitFor();
-  await flightBox(page).press("Enter");
+  await (await searchFlight(page, target.callsign!)).getByRole("button", { name: "Go to" }).click();
   await expect(page.locator(".details-panel-title")).toHaveText(target.callsign!);
 }
 
@@ -64,14 +62,14 @@ test.describe("dossier focus and announcements (desktop)", () => {
     await waitForMapReady(page);
   });
 
-  test("a search selection focuses the heading, is announced, and Close hands focus back to the search field", async ({ page }) => {
+  test("a search selection focuses the heading, is announced, and Close hands focus back to its Go to", async ({ page }) => {
     await searchAndChoose(page);
     await expect.poll(() => focused(page)).toContain("details-panel-title");
     await expect(announcer(page)).toHaveText(`Selected ${target.callsign}`);
 
     await page.locator(".details-panel-close").click();
     await expect(page.locator(".details-panel")).toHaveCount(0);
-    await expect.poll(() => flightBoxFocused(page)).toBe(true);
+    await expect.poll(() => focused(page)).toContain("flight-search-goto");
   });
 
   test("a rebuild keeps focus on the pressed favourite toggle; Escape returns it to the map", async ({ page }) => {
@@ -102,29 +100,32 @@ test.describe("dossier focus and announcements (desktop)", () => {
     await expect.poll(() => flightBoxFocused(page)).toBe(true);
   });
 
-  test("search status lines and the watch panel's message are live regions that stay put", async ({ page }) => {
-    // Flight search: "No matching flights" goes into one stable, hidden status element.
-    const searchStatus = page.locator(".flight-search-panel > p[role=status]").first();
-    await searchStatus.evaluate((el) => ((el as HTMLElement & { __stable?: boolean }).__stable = true));
-    await flightBox(page).fill("ZZZNOPE");
-    await expect(searchStatus).toHaveText("No matching flights");
-    expect(await searchStatus.evaluate((el) => (el as HTMLElement & { __stable?: boolean }).__stable)).toBe(true);
-    await flightBox(page).fill("");
-    await expect(searchStatus).toHaveText("");
+  test("the search panel's message and the airport box's status are live regions that stay put", async ({ page }) => {
+    const stable = (el: Element) => ((el as HTMLElement & { __stable?: boolean }).__stable = true);
+    const isStable = (el: Element) => (el as HTMLElement & { __stable?: boolean }).__stable;
 
-    // Watch panel: the same element carries each message in turn.
-    await page.locator(".watch-panel-toggle").click();
-    const message = page.locator(".watch-panel-message");
+    // Flight-number / route search: the same element carries each message in turn.
+    const message = page.locator(".flight-search-message");
     await expect(message).toHaveAttribute("role", "status");
-    await message.evaluate((el) => ((el as HTMLElement & { __stable?: boolean }).__stable = true));
-    await page.locator(".watch-panel-search").click();
+    await message.evaluate(stable);
+    await page.locator(".flight-search-submit").click();
     await expect(message).toHaveText("Enter a flight number, or both From and To");
-    await page.locator(".watch-panel-flight").fill("ZZ999");
-    await page.locator(".watch-panel-search").click();
-    await expect(message).not.toHaveText("Enter a flight number, or both From and To");
-    await expect(message).not.toHaveText("Searching…");
-    expect(await message.evaluate((el) => (el as HTMLElement & { __stable?: boolean }).__stable)).toBe(true);
-    await expect(page.locator(".watch-panel [role=status]")).toHaveCount(1);
+    await flightBox(page).fill("ZZ999");
+    await flightBox(page).press("Enter");
+    await expect(message).toHaveText("No matching flights");
+    expect(await message.evaluate(isStable)).toBe(true);
+
+    // Airport box: "No matching flights" goes into one stable, hidden status element.
+    await page.route("**/api/flights/search?airport=*", (route) => route.fulfill({ json: [] }));
+    const airportStatus = page.locator(".flight-search-panel > p.visually-hidden[role=status]");
+    await airportStatus.evaluate(stable);
+    await page.getByPlaceholder("Search by airport…").fill("ZZZNOPE");
+    await expect(airportStatus).toHaveText("No matching flights");
+    expect(await airportStatus.evaluate(isStable)).toBe(true);
+    await page.getByPlaceholder("Search by airport…").fill("");
+    await expect(airportStatus).toHaveText("");
+
+    await expect(page.locator(".flight-search-panel [role=status]")).toHaveCount(2);
   });
 });
 

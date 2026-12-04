@@ -103,7 +103,7 @@ anything is written (nothing is truncated):
 To clear them: remove the site's cookies and site data in the browser
 (a "clear browsing data" for the origin, or DevTools > Application > Storage
 > Clear site data). Favorites have their own ✕ controls in the Favorites
-panel; watched flights, in the Watch panel.
+panel; watched flights, in the search panel's "Watched flights" list.
 
 ## Optional sign-in
 

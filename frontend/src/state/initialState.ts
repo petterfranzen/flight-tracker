@@ -54,6 +54,7 @@ export function createInitialState(): AppState {
     watchFlight: () => {},
     unwatchFlight: () => {},
     goToWatched: () => {},
+    goToFlight: () => {},
     dismissDepartureToast: () => {},
     dismissWatchNotice: () => {},
   };

@@ -137,7 +137,7 @@ export function mount(root: HTMLElement, store: AppStore, livePlanes: () => Iter
     "Point at a plane",
   );
   const container = h("div", { className: "point-pick" }, button);
-  (root.querySelector<HTMLElement>(".flight-search-panel") ?? root).appendChild(container);
+  (root.querySelector<HTMLElement>(".flight-search-tools") ?? root).appendChild(container);
 
   let overlay: HTMLElement | null = null;
   let modal: ModalHandle | null = null;
