@@ -8,6 +8,7 @@ import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.time.Instant;
 import java.util.List;
+import java.util.Objects;
 
 import static com.flighttracker.repository.Timestamps.fromEpochMilli;
 import static com.flighttracker.repository.Timestamps.toEpochMilli;
@@ -19,6 +20,9 @@ public class CallsignRouteRepository {
     /** One row: {@code route} is null when {@code found} is false (a confirmed miss). */
     public record Row(String callsign, boolean found, Route route, Instant fetchedAt) {
     }
+
+    /** The null-route stand-in: a confirmed miss stores no route, so every route column is SQL NULL. */
+    private static final Route NO_ROUTE = new Route(null, null, null, null, null, null, null, null);
 
     private final JdbcClient jdbcClient;
 
@@ -47,6 +51,7 @@ public class CallsignRouteRepository {
     }
 
     public void upsert(String callsign, Route route, Instant fetchedAt) {
+        Route r = Objects.requireNonNullElse(route, NO_ROUTE);
         jdbcClient.sql("""
                 INSERT INTO callsign_route (callsign, found,
                     origin_airport, origin_airport_name, origin_airport_lat, origin_airport_lon,
@@ -67,14 +72,14 @@ public class CallsignRouteRepository {
                 """)
                 .param("callsign", callsign)
                 .param("found", route != null ? 1 : 0)
-                .param("oa", route == null ? null : route.originAirport())
-                .param("oan", route == null ? null : route.originAirportName())
-                .param("oalat", route == null ? null : route.originAirportLat())
-                .param("oalon", route == null ? null : route.originAirportLon())
-                .param("da", route == null ? null : route.destinationAirport())
-                .param("dan", route == null ? null : route.destinationAirportName())
-                .param("dalat", route == null ? null : route.destinationAirportLat())
-                .param("dalon", route == null ? null : route.destinationAirportLon())
+                .param("oa", r.originAirport())
+                .param("oan", r.originAirportName())
+                .param("oalat", r.originAirportLat())
+                .param("oalon", r.originAirportLon())
+                .param("da", r.destinationAirport())
+                .param("dan", r.destinationAirportName())
+                .param("dalat", r.destinationAirportLat())
+                .param("dalon", r.destinationAirportLon())
                 .param("fetchedAt", toEpochMilli(fetchedAt))
                 .update();
     }
