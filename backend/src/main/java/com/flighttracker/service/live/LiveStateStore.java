@@ -214,7 +214,8 @@ public class LiveStateStore {
             return new LiveAircraft(id, report.icao24(), report.callsign(), observedAt,
                     report.latitude(), report.longitude(), report.altitudeM(), report.velocityMs(),
                     report.headingDeg(), report.verticalRateMs(), report.onGround(), agentSource,
-                    landedSince(existing, report.onGround(), observedAt), null, null, null, null);
+                    landedSince(existing, report.onGround(), observedAt), null, null, null, null,
+                    report.category());
         });
         return accepted.get();
     }
@@ -278,7 +279,7 @@ public class LiveStateStore {
             return new LiveAircraft(existing.id(), existing.icao24(), existing.callsign(), existing.observedAt(),
                     existing.latitude(), existing.longitude(), existing.altitudeM(), existing.velocityMs(),
                     existing.headingDeg(), existing.verticalRateMs(), existing.onGround(), existing.agentSource(),
-                    existing.landedSince(), latitude, longitude, at, gap);
+                    existing.landedSince(), latitude, longitude, at, gap, existing.category());
         }
     }
 

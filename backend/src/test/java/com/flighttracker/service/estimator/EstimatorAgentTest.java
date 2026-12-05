@@ -177,6 +177,53 @@ class EstimatorAgentTest {
         verify(liveStateStore, times(2)).writeEstimate(any(), any(), any());
     }
 
+    // ---- rotorcraft (OpenSky extended category 8)
+
+    /** An airborne aircraft at 60 m/s (clear of the 20 m/s floor) with the given emitter category. */
+    private static LiveAircraft at60(Instant observedAt, Integer category) {
+        return new LiveAircraft(1L, "abc123", "SAS123", observedAt, 0.0, 0.0,
+                10_000.0, 60.0, 90.0, 0.0, false, "opensky", null, null, null, null, null, category);
+    }
+
+    @Test
+    void rotorcraftCategory8_isNeverDeadReckoned() {
+        Instant observedAt = NOW.minus(Duration.ofMinutes(5));
+        givenLive(at60(observedAt, 8));
+        when(routeService.cached("SAS123")).thenReturn(Optional.of(routeTo(0.0, 90.0)));
+        when(liveStateStore.icao24sWithEstimate()).thenReturn(Set.of("abc123"));
+
+        newAgent().refresh();
+
+        // No projection — a hovering helicopter's last real position stands —
+        // and any stale projection is cleared rather than re-projected.
+        verify(liveStateStore).writeEstimate("abc123", observedAt, EstimatedPosition.CLEAR);
+        verify(liveStateStore, never()).writeEstimate(eq("abc123"), eq(observedAt),
+                argThat(e -> e.latitude() != null));
+    }
+
+    @Test
+    void fixedWingCategoryNull_isStillDeadReckoned() {
+        assertDeadReckoned(at60(NOW.minus(Duration.ofMinutes(5)), null));
+    }
+
+    @Test
+    void fixedWingCategory3_isStillDeadReckoned() {
+        assertDeadReckoned(at60(NOW.minus(Duration.ofMinutes(5)), 3));
+    }
+
+    private void assertDeadReckoned(LiveAircraft a) {
+        givenLive(a);
+        when(routeService.cached("SAS123")).thenReturn(Optional.of(routeTo(0.0, 90.0)));
+
+        newAgent().refresh();
+
+        ArgumentCaptor<EstimatedPosition> estimate = ArgumentCaptor.forClass(EstimatedPosition.class);
+        verify(liveStateStore).writeEstimate(eq("abc123"), eq(a.observedAt()), estimate.capture());
+        assertThat(estimate.getValue().latitude()).isNotNull();
+        assertThat(estimate.getValue().longitude()).isNotNull();
+        assertThat(estimate.getValue().at()).isEqualTo(NOW);
+    }
+
     // ---- coverage gaps
 
     @Test

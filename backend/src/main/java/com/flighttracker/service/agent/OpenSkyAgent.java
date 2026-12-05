@@ -188,7 +188,7 @@ public class OpenSkyAgent implements FlightDataAgent {
             return List.of();
         }
         String url = statesUrl + "?lamin=" + b.latMin() + "&lamax=" + b.latMax()
-                + "&lomin=" + b.lonMin() + "&lomax=" + b.lonMax();
+                + "&lomin=" + b.lonMin() + "&lomax=" + b.lonMax() + "&extended=1";
         return fetchStates(url, hotBackoff);
     }
 
@@ -196,7 +196,7 @@ public class OpenSkyAgent implements FlightDataAgent {
     @Override
     public List<RawPositionReport> pollGlobal() {
         if (!enabled) return List.of();
-        return fetchStates(statesUrl, sweepBackoff);
+        return fetchStates(statesUrl + "?extended=1", sweepBackoff);
     }
 
     /**
@@ -307,7 +307,8 @@ public class OpenSkyAgent implements FlightDataAgent {
                 asDouble(s.get(9)),   // velocity, m/s
                 asDouble(s.get(10)),  // true track, deg
                 asDouble(s.get(11)),  // vertical rate, m/s
-                Boolean.TRUE.equals(s.get(8)) // on_ground
+                Boolean.TRUE.equals(s.get(8)), // on_ground
+                s.size() > 17 ? asInteger(s.get(17)) : null // category (extended=1); 8 = rotorcraft
         );
     }
 
@@ -355,5 +356,9 @@ public class OpenSkyAgent implements FlightDataAgent {
 
     private static Double asDouble(Object o) {
         return o instanceof Number n ? n.doubleValue() : null;
+    }
+
+    private static Integer asInteger(Object o) {
+        return o instanceof Number n ? n.intValue() : null;
     }
 }
