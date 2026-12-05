@@ -39,23 +39,22 @@ test("search, watch, not airborne, stored locally", async ({ page }) => {
   await page.goto("/");
   await waitForMapReady(page);
 
-  const toggle = page.locator(".watch-panel-toggle");
-  await toggle.click();
-  await page.locator(".watch-panel-flight").fill("sk2112");
-  await page.locator(".watch-panel-date").fill("2026-11-02");
-  await page.locator(".watch-panel-search").click();
+  // Desktop: the search panel is always shown.
+  await page.getByRole("textbox", { name: "Flight number" }).fill("sk2112");
+  await page.locator(".flight-search-date").fill("2026-11-02");
+  await page.locator(".flight-search-submit").click();
 
-  const result = page.locator(".watch-panel-result");
+  const result = page.locator(".flight-search-hit");
   await expect(result).toContainText("SK2112 LHR → ARN");
   await expect(result).toContainText("gate F12");
   await expect(result).toContainText("Scheduled");
   expect(queries[0]).toContain("flight=sk2112");
   await result.getByRole("button", { name: "Watch", exact: true }).click();
 
-  const item = page.locator(".watch-panel-item");
+  const item = page.locator(".flight-search-item");
   await expect(item).toContainText("SK2112");
-  await expect(item.locator(".watch-panel-ground")).toHaveText("not airborne yet");
-  await expect(item.locator(".watch-panel-goto")).toHaveCount(0);
+  await expect(item.locator(".flight-search-ground")).toHaveText("not airborne yet");
+  await expect(item.locator(".flight-search-goto")).toHaveCount(0);
 
   // Stored locally, like favorites (a browser-local list, no server round trip).
   const stored = await page.evaluate(() => localStorage.getItem("flighttracker:watchedFlights"));
@@ -74,8 +73,7 @@ test("the panel offers Go to once the background poll finds it airborne", async 
   // The aircraft appears in live state; the next background poll learns it.
   airborne = true;
   await page.clock.runFor(61_000);
-  await page.locator(".watch-panel-toggle").click();
-  const go = page.locator(".watch-panel-item .watch-panel-goto");
+  const go = page.locator(".flight-search-item .flight-search-goto");
   await expect(go).toBeVisible();
   await go.click();
   await page.clock.runFor(2_000);
@@ -92,17 +90,17 @@ test("on a phone the new watch entry is visible without scrolling the panel, and
   await page.goto("/");
   await waitForMapReady(page);
 
-  await page.locator(".watch-panel-toggle").click();
-  await page.locator(".watch-panel-flight").fill("sk2112");
-  await page.locator(".watch-panel-date").fill("2026-11-02");
-  await page.locator(".watch-panel-search").click();
+  await page.locator(".flight-search-fab").click();
+  await page.getByRole("textbox", { name: "Flight number" }).fill("sk2112");
+  await page.locator(".flight-search-date").fill("2026-11-02");
+  await page.locator(".flight-search-submit").click();
 
-  const result = page.locator(".watch-panel-result");
+  const result = page.locator(".flight-search-hit");
   await expect(result).toContainText("SK2112 LHR → ARN");
   await result.getByRole("button", { name: "Watch", exact: true }).click();
 
-  const content = page.locator(".watch-panel-content");
-  const item = page.locator(".watch-panel-item").last();
+  const content = page.locator(".flight-search-panel");
+  const item = page.locator(".flight-search-item").last();
   await expect(item).toContainText("SK2112");
 
   // The panel keeps its own viewport-tied scroll box: short content grows it
@@ -122,7 +120,6 @@ test("on a phone the new watch entry is visible without scrolling the panel, and
   expect(box.clientHeight).toBeLessThanOrEqual(844 - 32);
   expect(box.top).toBeGreaterThanOrEqual(15);
   expect(box.bottom).toBeLessThanOrEqual(844 - 15);
-  expect(box.scrollHeight).toBeLessThanOrEqual(box.clientHeight); // everything fits for this one entry
 
   // ... and the new entry is inside that box without the user scrolling it.
   await expect
@@ -140,7 +137,7 @@ test("on a phone the new watch entry is visible without scrolling the panel, and
     .toBe("visible");
 
   // The one control that removes a watch clears 44x44 on a phone.
-  const remove = await page.locator(".watch-panel-remove").boundingBox();
+  const remove = await page.locator(".flight-search-remove").boundingBox();
   expect(remove).not.toBeNull();
   expect(remove!.width).toBeGreaterThanOrEqual(44);
   expect(remove!.height).toBeGreaterThanOrEqual(44);

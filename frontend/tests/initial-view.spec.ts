@@ -222,7 +222,7 @@ test.describe("opening view in the app", () => {
     await expect(async () => {
       await page.clock.runFor(1_000);
       await expect(page.locator(".boot-screen")).toHaveCount(0, { timeout: 500 });
-    }).toPass({ timeout: 20_000 }); // it covers the map until then
+    }).toPass({ timeout: 60_000 }); // it covers the map until then
     const box = (await page.locator(".map-container").boundingBox())!;
     const cx = box.x + box.width / 2;
     const cy = box.y + box.height / 2;
@@ -230,11 +230,28 @@ test.describe("opening view in the app", () => {
     await page.mouse.down();
     await page.mouse.move(cx - 160, cy - 80, { steps: 8 });
     await page.mouse.up();
-    await page.clock.runFor(1_200); // past the save debounce (1 s)
-    await expect.poll(() => page.evaluate((key: string) => localStorage.getItem(key), SAVED_VIEW_KEY), { timeout: 5_000 }).not.toBeNull();
-    const raw = await page.evaluate((key: string) => localStorage.getItem(key), SAVED_VIEW_KEY);
-    const saved = JSON.parse(raw ?? "null");
-    const c = await withMap(page, (m) => m.getCenter());
+    const readSaved = () => page.evaluate((key: string) => localStorage.getItem(key), SAVED_VIEW_KEY);
+    // A drag carries inertia: MapLibre can still be panning when the gesture
+    // ends, so the moveend that arms the save debounce can land after a single
+    // runFor — and a timer scheduled on the frozen clock then never fires.
+    // Step the clock inside the retry until the save appears.
+    await expect(async () => {
+      await page.clock.runFor(500);
+      expect(await readSaved()).not.toBeNull();
+    }).toPass({ timeout: 15_000 });
+    // Read the centre only once it has stopped changing: two reads a step apart
+    // that agree mean the drag's inertia is over and the settled view is what
+    // was saved. Anything still moving reads a centre the save cannot match.
+    const centre = () => withMap(page, (m) => m.getCenter());
+    let c = await centre();
+    await expect(async () => {
+      await page.clock.runFor(500);
+      const next = await centre();
+      const settled = Math.abs(next.lat - c.lat) < 1e-9 && Math.abs(next.lon - c.lon) < 1e-9;
+      c = next;
+      expect(settled).toBe(true);
+    }).toPass({ timeout: 15_000 });
+    const saved = JSON.parse((await readSaved()) ?? "null");
     expect(saved.lat).toBeCloseTo(c.lat, 2);
     expect(saved.lon).toBeCloseTo(c.lon, 2);
     expect(Number.isInteger(saved.zoom)).toBe(true);

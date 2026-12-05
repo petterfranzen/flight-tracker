@@ -10,8 +10,8 @@ import type { AsOfMarker } from "./map/asOf";
 
 /**
  * The watched-flight background follow: the poll that resolves each watched
- * flight's schedule row on the same cheap Swedavia endpoint the Watch panel used
- * to poll (but only while it was open), follows each one that is airborne, and
+ * flight's schedule row on the same cheap Swedavia endpoint the search panel
+ * searches, follows each one that is airborne, and
  * raises the departure toast on the tick it leaves the ground.
  *
  * Inert at construction: nothing is fetched, timed or subscribed until
@@ -39,6 +39,7 @@ export interface WatchFollow {
   /** Start the background poll: one tick now, then on the Watch cadence, paused while the tab is hidden. */
   startWatchPoll: () => void;
   goToWatched: (w: WatchedFlight) => void;
+  goToFlight: (row: ScheduledFlight | null) => void;
   watchFlight: (w: WatchedFlight) => void;
   unwatchFlight: (w: WatchedFlight) => void;
   dismissDepartureToast: () => void;
@@ -245,7 +246,10 @@ export function createWatchFollow({ store, positions, renderAircraftLayer, selec
 
   /** Select the watched flight's plane and fly the map to it. No-op until it is airborne. */
   function goToWatched(w: WatchedFlight): void {
-    const row = store.get("watchedStatus")[watchKey(w)] ?? null;
+    goToFlight(store.get("watchedStatus")[watchKey(w)] ?? null);
+  }
+
+  function goToFlight(row: ScheduledFlight | null): void {
     if (!row?.airborne || !row.icao24) return;
     const icao24 = row.icao24;
     const known = watchedLive.get(icao24) ?? positions().get(icao24);
@@ -297,6 +301,7 @@ export function createWatchFollow({ store, positions, renderAircraftLayer, selec
     watchedLive,
     startWatchPoll,
     goToWatched,
+    goToFlight,
     watchFlight,
     unwatchFlight,
     dismissDepartureToast,

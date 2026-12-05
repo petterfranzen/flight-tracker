@@ -75,7 +75,7 @@ async function openWithTraffic(page: Page): Promise<void> {
   await page.locator(".boot-screen").waitFor({ state: "detached", timeout: 20_000 });
 }
 
-/** On a phone the entry sits at the foot of the search panel, behind its FAB. */
+/** On a phone the entry sits at the top of the search panel, behind its FAB. */
 async function openPointPick(page: Page): Promise<void> {
   await page.locator(".flight-search-fab").click();
   await page.getByRole("button", { name: "Point at a plane" }).click();

@@ -94,14 +94,14 @@ async function seedNotify(page: Page, enabled: boolean): Promise<void> {
   }, { key: NOTIFY_KEY, enabled });
 }
 
+/** The watched list in the search panel (always shown on desktop). */
 async function openPanel(page: Page): Promise<void> {
-  await page.locator(".watch-panel-toggle").click();
-  await expect(page.locator(".watch-panel-item").first()).toBeVisible();
+  await expect(page.locator(".flight-search-item").first()).toBeVisible();
 }
 
 type NotifyStub = Parameters<typeof stubNotifications>[1];
 
-/** Boots the app with the watched flight still on the ground and the watch panel open. */
+/** Boots the app with the watched flight still on the ground and its row in the search panel. */
 async function openWatchedOnGround(page: Page, stub: NotifyStub): Promise<void> {
   await stubNotifications(page, stub);
   await mockFlightApi(page);
@@ -114,8 +114,8 @@ async function openWatchedOnGround(page: Page, stub: NotifyStub): Promise<void> 
 
 /** Opens the watched flight's notification block with its bell. */
 async function openNotifyBlock(page: Page): Promise<Locator> {
-  await page.locator(".watch-panel-bell").click();
-  return page.locator(".watch-panel-notify");
+  await page.locator(".flight-search-bell").click();
+  return page.locator(".flight-search-notify");
 }
 
 async function permissionRequests(page: Page): Promise<number> {
