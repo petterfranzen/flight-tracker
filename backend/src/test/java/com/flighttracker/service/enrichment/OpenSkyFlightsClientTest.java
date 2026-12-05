@@ -143,4 +143,17 @@ class OpenSkyFlightsClientTest {
 
         assertThat(opensky.requests()).singleElement();
     }
+
+    @Test
+    void fetchRoute_returnsEmptyWhenTheReplyOnlyHoldsThePreviousLeg() {
+        long now = Instant.now().getEpochSecond();
+        FlightJson previousLeg = new FlightJson("abc123",
+                now - Duration.ofHours(3).toSeconds(), now - Duration.ofHours(2).toSeconds(),
+                "\"EDDF\"", "\"ESSA\"");
+        opensky.reply(200, listOf(previousLeg));
+
+        // firstSeen is before legStart - 45 min, so this record can't be the
+        // current leg even though it's the only one the reply offers.
+        assertThat(clientWithToken().fetchRoute("abc123", Instant.ofEpochSecond(now))).isEmpty();
+    }
 }
