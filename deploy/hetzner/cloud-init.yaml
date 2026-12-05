@@ -345,8 +345,19 @@ write_files:
       # the pepper below are in place.
       # FLIGHTTRACKER_PROFILE_ENABLED=
       # Key for the stored subject hashes (openssl rand -base64 32). Required when the flag
-      # is on; never change it afterwards, or existing profiles become unreachable.
+      # is on; must be at least 32 bytes; never change it afterwards, or existing profiles
+      # become unreachable.
       # FLIGHTTRACKER_SUBJECT_PEPPER=
+
+      # HMAC peppers (security audit findings M2/M3, section9-hq #405). A secret this
+      # deployment alone holds: generate it here on the box with `openssl rand -base64 32`
+      # (32 random bytes, 44 base64 characters) and paste it in — never commit a value.
+      # Each must be at least 32 bytes, and never reuse one value for both.
+      #   FLIGHTTRACKER_SUBJECT_PEPPER (above) keys the profile.subject_hash values for
+      #   social login; required before flighttracker.profile.enabled is switched on.
+      #   FLIGHTTRACKER_RATE_LIMIT_PEPPER keys the persisted per-client budget rows;
+      #   required in production (a prod-profile run refuses to start without it).
+      FLIGHTTRACKER_RATE_LIMIT_PEPPER=
   - path: /etc/apt/apt.conf.d/52unattended-upgrades-local
     permissions: "0644"
     content: |
