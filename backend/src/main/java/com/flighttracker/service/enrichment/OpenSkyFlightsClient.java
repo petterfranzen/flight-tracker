@@ -4,6 +4,7 @@ import com.flighttracker.service.agent.OpenSkyRateLimit;
 import com.flighttracker.service.agent.PollBackoff;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.core.ParameterizedTypeReference;
 import org.springframework.http.ResponseEntity;
@@ -95,6 +96,7 @@ public class OpenSkyFlightsClient {
     // and update atomically before deciding whether to actually call out.
     private Instant lastCallAttemptAt = Instant.EPOCH;
 
+    @Autowired
     public OpenSkyFlightsClient(
             @Value("${flighttracker.agents.opensky.base-url}") String baseUrl,
             OpenSkyOAuthTokenProvider tokenProvider) {
