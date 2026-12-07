@@ -85,7 +85,8 @@ export function isFinished(w: WatchedFlight, row: ScheduledFlight | null, today:
 /** Whether the automatic rule drops this watch now (#535 rules 2 and 3). */
 function shouldRemove(w: WatchedFlight, row: ScheduledFlight | null, today: string, nowMs: number): boolean {
   if (!(w.date < today)) return false; // today or later is never auto-removed
-  const status = norm(row?.status);
+  if (row === null) return false; // never resolved: a failed lookup must never drop a watch
+  const status = norm(row.status);
   if (status === "") return daysPast(w.date, today) > STALE_NO_STATUS_DAYS; // rule 3
   if (!FINISHED.has(status)) return false; // rule 2 covers only the over statuses
   const best = bestKnownTime(row);

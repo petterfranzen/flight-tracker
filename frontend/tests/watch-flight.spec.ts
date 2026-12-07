@@ -239,3 +239,28 @@ test("a past-day finished watch is dimmed, then dropped 24 h after its time and 
   await expect(old).toHaveCount(0);
   await expect(fab.locator(".flight-search-count")).toHaveText("1");
 });
+
+
+test("a watch with no status more than two days past leaves the list on its own (#535 rule 3)", async ({ page }) => {
+  await page.clock.install({ time: new Date("2026-11-03T12:00:00Z") });
+  await mockFlightApi(page);
+  await page.route("**/api/schedule/search*", (route) => {
+    const flight = (new URL(route.request().url()).searchParams.get("flight") ?? "").toUpperCase();
+    const rows = flight === "SK527"
+      ? [{ ...statusRow("SK527", "Scheduled"), status: null }]
+      : [statusRow("SK2112", "Scheduled", { scheduled: "2026-11-03T15:00:00Z" })];
+    return route.fulfill({ json: rows });
+  });
+  // SK527 is a resolved row with no status, three days past; SK2112 is today's.
+  await seedWatched(page, [
+    { flightNumber: "SK527", date: "2026-10-31", airport: "ARN", label: "ARN → LHR" },
+    { flightNumber: "SK2112", date: "2026-11-03", airport: "ARN", label: "ARN → LHR" },
+  ]);
+  await page.goto("/");
+  await waitForMapReady(page);
+
+  await expect(page.locator(".flight-search-count")).toHaveText("1");
+  const items = page.locator(".flight-search-item");
+  await expect(items).toHaveCount(1);
+  await expect(items).toContainText("SK2112");
+});
