@@ -61,11 +61,32 @@ function pointPickFixture(now: number): PointPickPlane[] {
   ];
 }
 
-async function openWithTraffic(page: Page): Promise<void> {
+/**
+ * Four confident planes inside one cone, to pin the 3-candidate cap
+ * (MAX_CANDIDATES). From USER, heading 260°, their bearings are 263°, 266°,
+ * 269° and 272° — 3°, 6°, 9° and 12° off the heading, at 20, 30, 40 and 25 km —
+ * so the nearest three fill the list and the fourth (furthest in angle) is the
+ * only one the cap can drop. All four are state LIVE, off the ground, fresh and
+ * within the 50 km range, so no other filter may exclude them. The rest of the
+ * fresh fixture planes sit outside this cone; none of them falls in it.
+ */
+function capFixture(now: number): PointPickPlane[] {
+  const fresh = new Date(now).toISOString();
+  const base = LIVE_FIXTURE.map((p) => ({ ...p, observedAt: fresh }));
+  return [
+    ...base,
+    plane("4ca111", "CAPONE", 59.17761, 17.95158, fresh, { state: "LIVE" }),
+    plane("4ca112", "CAPTWO", 59.18012, 17.77468, fresh, { state: "LIVE" }),
+    plane("4ca113", "CAPTHR", 59.19183, 17.59773, fresh, { state: "LIVE" }),
+    plane("4ca114", "CAPFOU", 59.20711, 17.86109, fresh, { state: "LIVE" }),
+  ];
+}
+
+async function openWithTraffic(page: Page, buildFixture: (now: number) => PointPickPlane[] = pointPickFixture): Promise<void> {
   await page.setViewportSize(PHONE);
   await mockFlightApi(page);
   // Registered after mockFlightApi's own /live route, so this one wins.
-  const fixture = pointPickFixture(Date.now());
+  const fixture = buildFixture(Date.now());
   await page.route("**/api/flights/live*", (route) => route.fulfill({ json: fixture }));
   await page.goto("/");
   await waitForMapReady(page, 60_000);
@@ -197,4 +218,27 @@ test("a denied location or compass shows a clear message and no list", async ({ 
   await expect(page.locator(".point-pick-status")).toContainText(/denied/i);
   await expect(page.locator(".point-pick-candidate")).toHaveCount(0);
   expect(errors).toEqual([]);
+});
+
+/**
+ * The 3-candidate cap (MAX_CANDIDATES): a cone with four confident planes must
+ * offer exactly the three nearest in angle, in that order, and drop the fourth.
+ * With MAX_CANDIDATES set to 5 this test fails (the fourth appears and the list
+ * is no longer capped at three) — which is the point: it pins the cap.
+ */
+test("offers exactly the three nearest planes in the cone, dropping the fourth", async ({ page, context }) => {
+  await context.grantPermissions(["geolocation", "accelerometer", "gyroscope", "magnetometer"]);
+  await context.setGeolocation(USER);
+  await openWithTraffic(page, capFixture);
+
+  await openPointPick(page);
+  await expect(page.getByRole("dialog", { name: "Point at a plane" })).toBeVisible();
+
+  await pointAndroidOnceListening(page, 260);
+  await expect
+    .poll(() => candidateIds(page), { message: "cone around 260°, nearest in angle first" })
+    .toEqual(["4ca111", "4ca112", "4ca113"]);
+  const ids = await candidateIds(page);
+  expect(ids, "exactly three offered despite four confident planes in the cone").toHaveLength(3);
+  expect(ids, "CAPFOU (272°, furthest in angle) is beyond the cap").not.toContain("4ca114");
 });

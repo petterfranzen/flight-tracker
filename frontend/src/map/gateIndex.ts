@@ -91,13 +91,7 @@ export function nearestStandFromIndex(
 ): (LatLon & { ref: string }) | null {
   const layout = layoutFor(icao);
   if (!layout) return null;
-  let best: { ref: string; lat: number; lon: number; d: number } | null = null;
-  for (const [ref, points] of Object.entries(layout.stands)) {
-    for (const [lon, lat] of points) {
-      const d = distanceM(near, { lat, lon });
-      if (d <= maxM && (!best || d < best.d)) best = { ref, lat, lon, d };
-    }
-  }
+  const best = nearestIn(layout.stands, "stand", near, maxM, null);
   return best ? { ref: best.ref, lat: best.lat, lon: best.lon } : null;
 }
 
@@ -120,17 +114,41 @@ export function nearestGateOrStandFromIndex(
 ): (LatLon & { ref: string; kind: "gate" | "stand" }) | null {
   const layout = layoutFor(icao);
   if (!layout) return null;
-  let best: { ref: string; kind: "gate" | "stand"; lat: number; lon: number; d: number } | null = null;
-  for (const kind of ["stand", "gate"] as const) {
-    const list = kind === "stand" ? layout.stands : layout.gates;
-    for (const [ref, points] of Object.entries(list)) {
-      for (const [lon, lat] of points) {
-        const d = distanceM(near, { lat, lon });
-        if (d <= maxM && (!best || d < best.d)) best = { ref, kind, lat, lon, d };
-      }
+  const best = nearestIn(
+    layout.gates,
+    "gate",
+    near,
+    maxM,
+    nearestIn(layout.stands, "stand", near, maxM, null),
+  );
+  return best ? { ref: best.ref, kind: best.kind, lat: best.lat, lon: best.lon } : null;
+}
+
+/** A nearest candidate: the winning ref, which list it came from, its point,
+ * and its distance. `d` is internal to the scan and never leaves this module. */
+type Nearest = { ref: string; kind: "gate" | "stand"; lat: number; lon: number; d: number };
+
+/**
+ * The nearest point of `list` to `near` within `maxM` metres, folded into
+ * `best`. The one rule the two lookups share: a point qualifies only when
+ * `d <= maxM`, and only a *strictly* closer point replaces the current best, so
+ * a stand and a gate at exactly the same distance keep the stand (stands are
+ * scanned first). `d` stays on the returned candidate; the callers strip it.
+ */
+function nearestIn(
+  list: Record<string, [number, number][]>,
+  kind: "gate" | "stand",
+  near: LatLon,
+  maxM: number,
+  best: Nearest | null,
+): Nearest | null {
+  for (const [ref, points] of Object.entries(list)) {
+    for (const [lon, lat] of points) {
+      const d = distanceM(near, { lat, lon });
+      if (d <= maxM && (!best || d < best.d)) best = { ref, kind, lat, lon, d };
     }
   }
-  return best ? { ref: best.ref, kind: best.kind, lat: best.lat, lon: best.lon } : null;
+  return best;
 }
 
 function layoutFor(icao: string | null | undefined): AirportLayout | null {
