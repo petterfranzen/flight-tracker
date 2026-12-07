@@ -142,3 +142,100 @@ test("on a phone the new watch entry is visible without scrolling the panel, and
   expect(remove!.width).toBeGreaterThanOrEqual(44);
   expect(remove!.height).toBeGreaterThanOrEqual(44);
 });
+
+// --- section9-hq#535: what a not-airborne watch says, and when an old one leaves ---
+
+/** A Swedavia schedule row as the poll resolves it, with just the fields these tests drive. */
+const statusRow = (flightNumber: string, status: string, over: Record<string, unknown> = {}) => ({
+  flightNumber,
+  callsign: null,
+  direction: "departures",
+  airport: "ARN",
+  departureIata: "ARN",
+  arrivalIata: "LHR",
+  scheduled: "2026-11-03T09:00:00Z",
+  estimated: null,
+  actual: null,
+  gate: "F58",
+  terminal: "5",
+  statusCode: "SCH",
+  status,
+  icao24: null,
+  airborne: false,
+  ...over,
+});
+
+test("the line under a not-airborne watch follows the status (#535 rule 1)", async ({ page }) => {
+  // Freeze at the fixtures' own day: an unfrozen clock would (rightly) drop
+  // some of these as old before the assertions run.
+  await page.clock.install({ time: new Date("2026-11-03T12:00:00Z") });
+  await mockFlightApi(page);
+  await page.route("**/api/schedule/search*", (route) => {
+    const flight = (new URL(route.request().url()).searchParams.get("flight") ?? "").toUpperCase();
+    const rows = flight === "SK527" ? [statusRow("SK527", "Departed")]
+      : flight === "SK2112" ? [statusRow("SK2112", "Flight plan filed")]
+      : flight === "BA778" ? [statusRow("BA778", "Landed", { actual: "2026-11-03T08:30:00Z" })]
+      : [statusRow("SK401", "Cancelled")];
+    return route.fulfill({ json: rows });
+  });
+  await seedWatched(page, [
+    { flightNumber: "SK527", date: "2026-11-03", airport: "ARN", label: "ARN → LHR" },
+    { flightNumber: "SK2112", date: "2026-11-03", airport: "ARN", label: "ARN → LHR" },
+    { flightNumber: "BA778", date: "2026-11-03", airport: "ARN", label: "ARN → LHR" },
+    { flightNumber: "SK401", date: "2026-11-03", airport: "ARN", label: "ARN → LHR" },
+  ]);
+  await page.goto("/");
+  await waitForMapReady(page);
+
+  const items = page.locator(".flight-search-item");
+  const ground = (num: string) => items.filter({ hasText: num }).locator(".flight-search-ground");
+
+  // A departed row with no live aircraft says so, and offers no Go to.
+  await expect(ground("SK527")).toHaveText("no live position");
+  await expect(items.filter({ hasText: "SK527" }).locator(".flight-search-goto")).toHaveCount(0);
+  // Still before departure: "not airborne yet".
+  await expect(ground("SK2112")).toHaveText("not airborne yet");
+  // Landed, with a time known: "landed HH:MM".
+  await expect(ground("BA778")).toHaveText("landed 09:30");
+  // Cancelled: the status alone.
+  await expect(ground("SK401")).toHaveText("Cancelled");
+});
+
+test("a past-day finished watch is dimmed, then dropped 24 h after its time and the FAB badge falls (#535 rule 2)", async ({ page }) => {
+  // A fixed instant so "today" and the 24 h boundary are deterministic: Stockholm
+  // local 2026-11-03 13:00. The watched flight is yesterday's, landed at
+  // 12:00:30Z — 23 h 59 m 30 s before the boot poll, so it survives it and reads
+  // "finished", then one poll tick later it is over 24 h old and leaves.
+  const base = new Date("2026-11-03T12:00:00Z");
+  await page.clock.install({ time: base });
+  await mockFlightApi(page);
+  await page.route("**/api/schedule/search*", (route) => {
+    const flight = (new URL(route.request().url()).searchParams.get("flight") ?? "").toUpperCase();
+    const rows = flight === "SK527"
+      ? [statusRow("SK527", "Landed", { scheduled: "2026-11-02T09:00:00Z", actual: "2026-11-02T12:00:30Z" })]
+      : [statusRow("SK2112", "Scheduled", { scheduled: "2026-11-03T15:00:00Z" })];
+    return route.fulfill({ json: rows });
+  });
+  await seedWatched(page, [
+    { flightNumber: "SK527", date: "2026-11-02", airport: "ARN", label: "ARN → LHR" },
+    { flightNumber: "SK2112", date: "2026-11-03", airport: "ARN", label: "ARN → LHR" },
+  ]);
+  await page.goto("/");
+  await waitForMapReady(page);
+
+  const fab = page.locator(".flight-search-fab");
+  await expect(fab.locator(".flight-search-count")).toHaveText("2");
+
+  // Still inside the 24 h window: kept, marked finished, and dimmed.
+  const old = page.locator(".flight-search-item--finished");
+  await expect(old).toHaveCount(1);
+  await expect(old).toContainText("SK527");
+  await expect(old.locator(".flight-search-ground")).toHaveText("finished");
+
+  // One poll tick later it is over 24 h old: gone, and the badge drops by one.
+  await page.clock.runFor(61_000);
+  await expect(page.locator(".flight-search-item")).toHaveCount(1);
+  await expect(page.locator(".flight-search-item")).toContainText("SK2112");
+  await expect(old).toHaveCount(0);
+  await expect(fab.locator(".flight-search-count")).toHaveText("1");
+});
