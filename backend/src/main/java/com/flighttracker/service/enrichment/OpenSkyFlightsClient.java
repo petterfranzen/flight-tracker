@@ -1,15 +1,19 @@
 package com.flighttracker.service.enrichment;
 
+import com.flighttracker.service.agent.OpenSkyRateLimit;
 import com.flighttracker.service.agent.PollBackoff;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.core.ParameterizedTypeReference;
+import org.springframework.http.ResponseEntity;
 import org.springframework.http.client.SimpleClientHttpRequestFactory;
 import org.springframework.stereotype.Component;
 import org.springframework.web.client.HttpClientErrorException;
 import org.springframework.web.client.RestClient;
 
+import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.Comparator;
@@ -78,17 +82,32 @@ public class OpenSkyFlightsClient {
     private final RestClient client;
     private final String baseUrl;
     private final OpenSkyOAuthTokenProvider tokenProvider;
+    private final Clock clock;
+    // This endpoint's own credit budget, deliberately independent of
+    // OpenSkyAgent's: /flights draws on a separate OpenSky bucket, and unlike
+    // the agent's 4-credit /states/all sweep a now-24h lookback always spans
+    // a midnight, so one call here costs far more. Sharing nothing is the
+    // point — a spent /flights budget must not silence the sweep, and a spent
+    // sweep budget must not silence route/landing lookups.
+    private final OpenSkyRateLimit rateLimit = new OpenSkyRateLimit();
     private final PollBackoff backoff = new PollBackoff();
     // Guarded by synchronized (backoff) below, same lock as the backoff
     // state itself — one lock for everything this method needs to check
     // and update atomically before deciding whether to actually call out.
     private Instant lastCallAttemptAt = Instant.EPOCH;
 
+    @Autowired
     public OpenSkyFlightsClient(
             @Value("${flighttracker.agents.opensky.base-url}") String baseUrl,
             OpenSkyOAuthTokenProvider tokenProvider) {
+        this(baseUrl, tokenProvider, Clock.systemUTC());
+    }
+
+    /** Package-private for tests: an injected Clock pins the pacing and the credit gate without sleeping. */
+    OpenSkyFlightsClient(String baseUrl, OpenSkyOAuthTokenProvider tokenProvider, Clock clock) {
         this.baseUrl = baseUrl;
         this.tokenProvider = tokenProvider;
+        this.clock = clock;
 
         SimpleClientHttpRequestFactory requestFactory = new SimpleClientHttpRequestFactory();
         requestFactory.setConnectTimeout(5_000);
@@ -150,8 +169,16 @@ public class OpenSkyFlightsClient {
         Optional<String> token = tokenProvider.getAccessToken();
         if (token.isEmpty()) return List.of();
 
+        Instant now = clock.instant();
         synchronized (backoff) {
-            Instant now = Instant.now();
+            // OpenSky's own credit count is the honest gate here: when it has
+            // told us this bucket is spent, stop asking. Gated on that alone —
+            // with no headers seen yet nothing is assumed, so behaviour is
+            // exactly as before.
+            if (rateLimit.exhausted(now)) {
+                log.debug("OpenSky flights lookup skipped: /flights credit budget spent until {}", rateLimit.resetAt());
+                return List.of();
+            }
             if (backoff.isCoolingDown(now)) return List.of();
             if (Duration.between(lastCallAttemptAt, now).compareTo(MIN_CALL_INTERVAL) < 0) {
                 return List.of();
@@ -159,22 +186,37 @@ public class OpenSkyFlightsClient {
             lastCallAttemptAt = now;
         }
 
-        long end = Instant.now().getEpochSecond();
+        long end = now.getEpochSecond();
         long begin = end - LOOKBACK.toSeconds();
         String url = baseUrl + "/flights/aircraft?icao24=" + icao24 + "&begin=" + begin + "&end=" + end;
 
         try {
-            List<OpenSkyFlight> flights = client.get()
+            ResponseEntity<List<OpenSkyFlight>> entity = client.get()
                     .uri(url)
                     .header("Authorization", "Bearer " + token.get())
                     .retrieve()
-                    .body(new ParameterizedTypeReference<List<OpenSkyFlight>>() { });
+                    .toEntity(new ParameterizedTypeReference<List<OpenSkyFlight>>() { });
 
-            synchronized (backoff) { backoff.recordSuccess(); }
+            synchronized (backoff) {
+                rateLimit.observe(entity.getHeaders(), now);
+                backoff.recordSuccess();
+            }
+            List<OpenSkyFlight> flights = entity.getBody();
             return flights == null ? List.of() : flights;
         } catch (HttpClientErrorException.TooManyRequests e) {
             Duration wait;
-            synchronized (backoff) { wait = backoff.recordFailure(MIN_BACKOFF, MAX_BACKOFF); }
+            synchronized (backoff) {
+                rateLimit.observe(e.getResponseHeaders(), now);
+                Optional<Duration> untilReset = rateLimit.waitUntilReset(now);
+                if (untilReset.isPresent()) {
+                    // OpenSky told us exactly when the bucket refills; wait it
+                    // out rather than climb the exponential ladder.
+                    wait = untilReset.get();
+                    backoff.recordFailure(wait);
+                } else {
+                    wait = backoff.recordFailure(MIN_BACKOFF, MAX_BACKOFF);
+                }
+            }
             log.warn("OpenSky flights lookup throttled (429) — backing off {}s", wait.toSeconds());
             return List.of();
         } catch (HttpClientErrorException.NotFound e) {

@@ -196,18 +196,33 @@ class AdsbdbClientTest {
         assertThat(client.fetchAircraftInfo("4ac9e5")).isEmpty();
     }
 
-    @ParameterizedTest(name = "HTTP {0}: {1}")
+    @Test
+    void foundAircraft_lookupAircraftIsFoundWithInfo() {
+        adsbdb.reply(200, new AircraftJson("\"A320 251N\"", "\"Airbus\"", "\"SE-ROA\"", "\"Scandinavian Airlines\"").body());
+
+        AdsbdbClient.AircraftLookup lookup = client.lookupAircraft("4ac9e5");
+
+        assertThat(lookup.status()).isEqualTo(LookupStatus.FOUND);
+        assertThat(lookup.info()).contains(new AircraftInfo("Airbus A320 251N", "SE-ROA", "Scandinavian Airlines"));
+    }
+
+    @ParameterizedTest(name = "HTTP {0}: {1} -> {2}")
     @CsvSource(delimiter = '|', value = {
-            "200 | {\"response\":{\"aircraft\":null}}",
-            "200 | {}",
-            "404 | {\"response\":\"unknown aircraft\"}",
-            "429 | {}",
-            "500 | {}",
-            "200 | {\"response\":"
+            "200 | {\"response\":{\"aircraft\":null}} | NOT_FOUND",
+            "200 | {} | NOT_FOUND",
+            "404 | {\"response\":\"unknown aircraft\"} | NOT_FOUND",
+            "429 | {} | THROTTLED",
+            "500 | {} | FAILED",
+            "200 | {\"response\": | FAILED"
     })
-    void aircraftLookupThatYieldsNothing_isEmpty(int status, String json) {
+    void aircraftLookupThatYieldsNothing_isEmpty(int status, String json, LookupStatus expected) {
         adsbdb.reply(status, json);
 
+        AdsbdbClient.AircraftLookup lookup = client.lookupAircraft("4ac9e5");
+
+        assertThat(lookup.status()).isEqualTo(expected);
+        assertThat(lookup.info()).isEmpty();
+        // The legacy entry point still degrades every outcome to empty.
         assertThat(client.fetchAircraftInfo("4ac9e5")).isEqualTo(Optional.empty());
     }
 
@@ -215,6 +230,7 @@ class AdsbdbClientTest {
     void aircraftConnectionFailure_isEmpty() throws IOException {
         AdsbdbClient unreachable = new AdsbdbClient(StubHttpServer.unusedBaseUrl());
 
+        assertThat(unreachable.lookupAircraft("4ac9e5").status()).isEqualTo(LookupStatus.FAILED);
         assertThat(unreachable.fetchAircraftInfo("4ac9e5")).isEmpty();
     }
 }

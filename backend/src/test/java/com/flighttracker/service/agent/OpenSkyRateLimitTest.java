@@ -117,4 +117,36 @@ class OpenSkyRateLimitTest {
         assertThat(limit.remaining()).isEqualTo(42);
         assertThat(limit.exhausted(NOW.plusSeconds(2))).isFalse();
     }
+
+    @Test
+    void anAbsurdResetIsClampedToOneDay() {
+        OpenSkyRateLimit limit = new OpenSkyRateLimit();
+        limit.observe(headers(
+                OpenSkyRateLimit.REMAINING_HEADER, "0",
+                OpenSkyRateLimit.RETRY_AFTER_HEADER, "100000000000"), NOW);
+
+        assertThat(limit.resetAt()).isEqualTo(NOW.plusSeconds(OpenSkyRateLimit.MAX_RESET_SECONDS));
+        assertThat(limit.waitUntilReset(NOW)).contains(Duration.ofHours(24));
+    }
+
+    @Test
+    void longMaxValueDoesNotThrow() {
+        OpenSkyRateLimit limit = new OpenSkyRateLimit();
+        limit.observe(headers(
+                OpenSkyRateLimit.REMAINING_HEADER, "0",
+                OpenSkyRateLimit.RETRY_AFTER_HTTP_HEADER, String.valueOf(Long.MAX_VALUE)), NOW);
+
+        assertThat(limit.resetAt()).isEqualTo(NOW.plus(Duration.ofDays(1)));
+    }
+
+    @Test
+    void aNegativeResetMeansResetNow() {
+        OpenSkyRateLimit limit = new OpenSkyRateLimit();
+        limit.observe(headers(
+                OpenSkyRateLimit.REMAINING_HEADER, "0",
+                OpenSkyRateLimit.RETRY_AFTER_HEADER, "-5"), NOW);
+
+        assertThat(limit.resetAt()).isEqualTo(NOW);
+        assertThat(limit.exhausted(NOW)).isFalse();
+    }
 }
