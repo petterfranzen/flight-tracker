@@ -1,14 +1,14 @@
 import { expect, test } from "@playwright/test";
-import { LIVE_FIXTURE, mockFlightApi, planeLayerIds, renderedPlanes, renderedWatchedAirports, seedWatched, setMapView, waitForMapReady, withMap } from "./helpers";
+import { LIVE_FIXTURE, mockFlightApi, planeLayerIds, renderedPlanes, renderedWatchedAirports, searchFlight, seedWatched, setMapView, waitForMapReady, withMap } from "./helpers";
 
 // The app boots MapLibre under software WebGL: a couple of map views and a
 // background poll per test need more than the default test budget on a busy box.
 test.setTimeout(60_000);
 
 // What watching a flight is for: the watched plane is highlighted on the map,
-// Go to flies to it without the Watch panel, the search box finds it (airborne
-// or not), and a departure raises a toast - all from the background poll, not
-// from the panel being open.
+// Go to flies to it from the watched list, a search for it shows it as watched
+// (airborne or not), and a departure raises a toast - all from the background
+// poll, not from a search.
 
 const plane = LIVE_FIXTURE.find((p) => p.callsign === "SAS2112")!; // airborne in the fixture
 const row = (airborne: boolean) => ({
@@ -63,7 +63,7 @@ test("a watched, airborne flight is highlighted, drawn among traffic and exempt 
     .toBe(true);
 });
 
-test("Go to flies the map to the watched plane from the search-box chip", async ({ page }) => {
+test("Go to flies the map to the watched plane from the watched list", async ({ page }) => {
   await mockFlightApi(page);
   await page.route("**/api/schedule/search*", (route) => route.fulfill({ json: [row(true)] }));
   await seedWatched(page, WATCHED);
@@ -71,12 +71,11 @@ test("Go to flies the map to the watched plane from the search-box chip", async 
   await waitForMapReady(page);
   await setMapView(page, plane.latitude, plane.longitude, 10);
 
-  // The chip is there at once (the list is local); its airborne state comes from
-  // the background poll.
-  const chip = page.locator(".flight-search-watched .flight-search-chip");
-  await expect(chip).toContainText("SK2112");
-  await expect(chip).toHaveClass(/flight-search-chip--airborne/);
-  await chip.click();
+  // The row is there at once (the list is local); its Go to comes with the
+  // airborne state from the background poll.
+  const item = page.locator(".flight-search-item");
+  await expect(item).toContainText("SK2112");
+  await item.getByRole("button", { name: "Go to" }).click();
 
   await expect
     .poll(async () => (await renderedPlanes(page)).some((p) => p.icao24 === plane.icao24 && p.selected), { timeout: 10_000 })
@@ -93,7 +92,7 @@ test("Go to flies the map to the watched plane from the search-box chip", async 
     .toBeLessThan(0.5);
 });
 
-test("the search box lists a matching watched flight before it is airborne, and its origin is marked", async ({ page }) => {
+test("a search shows a watched flight as Watching before it is airborne, and its origin is marked", async ({ page }) => {
   await mockFlightApi(page);
   await page.route("**/api/schedule/search*", (route) => route.fulfill({ json: [row(false)] }));
   await seedWatched(page, WATCHED);
@@ -107,17 +106,11 @@ test("the search box lists a matching watched flight before it is airborne, and 
     .poll(async () => (await renderedWatchedAirports(page)).some((a) => a.code === "LHR" && a.flightNumber === "SK2112"), { timeout: 10_000 })
     .toBe(true);
 
-  const input = page.locator(".flight-search-input").first();
-  // Typed as the IATA number -> listed, with the schedule line and "not airborne yet".
-  await input.fill("SK2112");
-  const watchedRow = page.locator(".flight-search-option--watched");
-  await expect(watchedRow).toContainText("SK2112");
-  await expect(watchedRow).toContainText("not airborne yet");
-  await expect(watchedRow).toContainText("LHR → ARN");
-
-  // The ICAO callsign finds it too.
-  await input.fill("SAS");
-  await expect(page.locator(".flight-search-option--watched")).toContainText("SK2112");
+  // Typed as the IATA number: the schedule hit is already watched, with no Go to yet.
+  const hit = await searchFlight(page, "SK2112", "SK2112 LHR → ARN");
+  await expect(hit.getByRole("button", { name: "Watching" })).toBeDisabled();
+  await expect(hit.locator(".flight-search-goto")).toHaveCount(0);
+  await expect(page.locator(".flight-search-item .flight-search-ground")).toHaveText("not airborne yet");
 });
 
 test("a watched flight going airborne raises a toast once, and is drawn on the map", async ({ page }) => {

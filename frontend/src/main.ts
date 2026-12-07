@@ -1,13 +1,11 @@
 import { Store } from "./state/store";
 import { createInitialState } from "./state/initialState";
-import type { AppState } from "./state/appState";
+import type { AppState, AppStore } from "./state/appState";
 import { h, clear } from "./ui/h";
 import { loadFavoriteAircraft, loadFavoriteRoutes, toggleFavoriteAircraft, toggleFavoriteRoute } from "./favorites";
 import { loadWatched, saveWatched, watchKey, type WatchedFlight } from "./watchlist";
-import type { AirportSelection, LiveMarker, LiveOverview, SelectedPosition } from "./types/flight";
+import type { AirportSelection, Bounds, LiveMarker, LiveOverview, SelectedPosition } from "./types/flight";
 import {
-  fetchAircraftDossier,
-  fetchAirportInfo,
   fetchLiveCount,
   fetchPollingStatus,
   restartPolling,
@@ -21,15 +19,15 @@ import { loadNotifyState, saveNotifyState, pruneNotifyState, emptyState, forgetF
 import { chooseChannel, observeFlight } from "./notify/detect";
 import { commitNotifyPoll, type NotifyOutcome } from "./notify/poll";
 import { applyStandaloneViewport } from "./ui/standaloneViewport";
-import { boundsFromMap, createFollowSelected, createMap, GPUInitializationError } from "./map/map";
-import { createPlaneLayer } from "./map/planes";
+import { boundsFromMap, createFollowSelected, createMap, GPUInitializationError, type FlightMap, type FollowSelectedHandle } from "./map/map";
+import { createPlaneLayer, type PlaneLayerHandle } from "./map/planes";
 import { newDeclutterMemory } from "./map/declutter";
 import { pickDrawSet } from "./map/drawSet";
 import { perf, resetPerf } from "./map/perf";
 import { isSmallScreen } from "./map/screen";
 import { mountSavedView } from "./map/savedView";
 import { applyOpeningView } from "./map/openingView";
-import { createTrafficState } from "./map/traffic";
+import { createTrafficState, type TrafficState } from "./map/traffic";
 import { agedIds } from "./map/staleness";
 import { createRouteLayer } from "./map/route";
 import { displayedPosition } from "./map/gatePlacement";
@@ -38,7 +36,6 @@ import * as scaleBar from "./ui/scaleBar";
 import * as dock from "./ui/dock";
 import * as flightSearch from "./ui/flightSearch";
 import * as favoritesPanel from "./ui/favoritesPanel";
-import * as watchPanel from "./ui/watchPanel";
 import * as watchToast from "./ui/watchToast";
 import * as legend from "./ui/legend";
 import * as locate from "./ui/locate";
@@ -50,14 +47,16 @@ import * as bootScreen from "./ui/bootScreen";
 import * as resumeDialog from "./ui/resumeDialog";
 import * as webglNotice from "./ui/webglNotice";
 import { createTrackedChip } from "./ui/trackedChip";
-import { createFavoriteActions } from "./ui/favoriteActions";
-import { createWatchFollow } from "./watchFollow";
-import { createFetchCycle } from "./fetchCycle";
-import { createGateTracker } from "./selection/gate";
-import { createTrail } from "./selection/trail";
-import { createSelectionPolls } from "./selection/polls";
-import { createLivePushes } from "./livePushes";
-import { createViewportData } from "./map/viewportData";
+import { createFavoriteActions, type FavoriteActions } from "./ui/favoriteActions";
+import { createWatchFollow, type WatchFollow } from "./watchFollow";
+import { createFetchCycle, type FetchCycle } from "./fetchCycle";
+import { createGateTracker, type GateTracker } from "./selection/gate";
+import { createTrail, type Trail } from "./selection/trail";
+import { createSelectionPolls, type SelectionPolls } from "./selection/polls";
+import { createSelectionActions, type SelectionActions } from "./selection/actions";
+import { createSelectionLifecycle } from "./selection/lifecycle";
+import { createLivePushes, type LivePushes } from "./livePushes";
+import { createViewportData, type ViewportData } from "./map/viewportData";
 // Self-hosted cyberpunk face (latin subset).
 import "@fontsource/jetbrains-mono/latin-500.css";
 import "@fontsource/jetbrains-mono/latin-600.css";
@@ -144,7 +143,21 @@ const FILL_MAX_MS = 12_000;
 // Wide enough that a pan or a one-level zoom-out lands on planes that are already there.
 const RENDER_MARGIN = 0.4;
 
-function boot(): void {
+/** The page's DOM skeleton: the roots every UI module mounts into. */
+interface Shell {
+  appShell: HTMLElement;
+  appHeader: HTMLElement;
+  bootScreenRoot: HTMLElement;
+  dockRoot: HTMLElement;
+  leftOverlayStack: HTMLElement;
+  trackedChipRoot: HTMLElement;
+  resumeDialogRoot: HTMLElement;
+  watchToastRoot: HTMLElement;
+  mapRoot: HTMLElement;
+  dossierRoot: HTMLElement;
+}
+
+function buildShell(): Shell {
   const rootEl = document.getElementById("root");
   if (!rootEl) throw new Error("#root not found");
 
@@ -190,29 +203,40 @@ function boot(): void {
   const appHeader = h("header", { className: "app-header" }, h("h1", null, "Netwatch Skygrid"), h("p", { className: "app-header-subtitle" }, "Live aircraft positions"));
   leftOverlayStack.appendChild(appHeader);
 
-  // ---- store ----
-  const state: AppState = createInitialState();
-  const store = new Store<AppState>(state);
-  // Test seam for the performance profile (src/map/perf.ts).
-  window.__flightPerf = perf;
-  window.__flightPerfReset = resetPerf;
+  return { appShell, appHeader, bootScreenRoot, dockRoot, leftOverlayStack, trackedChipRoot, resumeDialogRoot, watchToastRoot, mapRoot, dossierRoot };
+}
 
-  // ---- local mutable state (the original's useRef/useState-outside-store) ----
-  // What the map draws, the view it draws it for and the fill window (src/map/traffic.ts).
-  const traffic = createTrafficState();
+/** What the data feeds (createFeeds) need from the map scene, which is built after them. */
+interface SceneHooks {
+  renderAircraftLayer: () => void;
+  appendTrail: (p: LiveMarker) => void;
+  getMinZoom: () => number;
+  boundsAt: (zoom: number) => Bounds;
+}
 
+/** The data feeds: viewport fetches, live pushes, the watched-flight follow, favourites and the fetch cycle. */
+interface Feeds {
+  viewportData: ViewportData;
+  livePushes: LivePushes;
+  watchFollow: WatchFollow;
+  favoriteActions: FavoriteActions;
+  fetchCycle: FetchCycle;
+}
+
+// Every feed is inert at construction; they reach the scene only through `scene`.
+function createFeeds(store: AppStore, traffic: TrafficState, actions: SelectionActions, scene: SceneHooks): Feeds {
   // ---- viewport data (src/map/viewportData.ts) ----
   // Inert at construction: nothing is fetched until the first viewport change.
   const viewportData = createViewportData({
     store,
     traffic,
-    renderAircraftLayer: () => renderAircraftLayer(),
+    renderAircraftLayer: () => scene.renderAircraftLayer(),
     clearArrivals: () => livePushes.clearArrivals(),
-    appendTrail: (p) => trail.append(p),
+    appendTrail: (p) => scene.appendTrail(p),
     scheduleViewportFetch: (immediate) => fetchCycle.scheduleViewportFetch(immediate),
     cancelViewportFetch: () => fetchCycle.cancelViewportFetch(),
-    getMinZoom: () => map.getMinZoom(),
-    boundsAt: (zoom) => map.boundsAt(zoom),
+    getMinZoom: () => scene.getMinZoom(),
+    boundsAt: (zoom) => scene.boundsAt(zoom),
     CLUSTER_FETCH_MAX_ZOOM,
     RENDER_MARGIN,
     VIEW_CACHE_FRESH_MS,
@@ -229,8 +253,8 @@ function boot(): void {
   const livePushes = createLivePushes({
     store,
     traffic,
-    renderAircraftLayer: () => renderAircraftLayer(),
-    appendTrail: (p) => trail.append(p),
+    renderAircraftLayer: () => scene.renderAircraftLayer(),
+    appendTrail: (p) => scene.appendTrail(p),
     CLUSTER_FETCH_MAX_ZOOM,
     RENDER_MARGIN,
     WS_FLUSH_MS,
@@ -238,12 +262,111 @@ function boot(): void {
     FILL_MAX_MS,
   });
 
-  let selectionEffectSeq = 0;
+  // ---- watched flights: the background follow (src/watchFollow.ts) ----
+  const watchFollow = createWatchFollow({
+    store,
+    positions: () => traffic.positions,
+    renderAircraftLayer: () => scene.renderAircraftLayer(),
+    selectAircraft: (marker) => actions.handleSelectAircraft(marker),
+  });
 
-  // ---- aircraft rendering ----
+  // ---- favorites ----
+  const favoriteActions = createFavoriteActions({
+    store,
+    toggleFavoriteAircraft,
+    toggleFavoriteRoute,
+  });
+
+  // ---- fetch cycle (src/fetchCycle.ts) ----
+  const fetchCycle = createFetchCycle({
+    store,
+    fetchViewport: () => viewportData.fetchViewport(),
+    viewportInFlight: () => viewportData.viewportInFlight(),
+    zoomedOut: () => traffic.zoom < CLUSTER_FETCH_MAX_ZOOM,
+    restartPolling: () => restartPolling(),
+    viewportDebounceMs: VIEWPORT_DEBOUNCE_MS,
+    fetchIntervalMs: FETCH_INTERVAL_MS,
+    fetchStopMs: FETCH_STOP_MS,
+    overviewRefreshMs: OVERVIEW_REFRESH_MS,
+    dialogStopMs: DIALOG_STOP_MS,
+  });
+
+  return { viewportData, livePushes, watchFollow, favoriteActions, fetchCycle };
+}
+
+/** The map, its layers and the selection's gate, trail and polls. */
+interface Scene {
+  map: FlightMap;
+  gate: GateTracker;
+  trail: Trail;
+  polls: SelectionPolls;
+  followSelected: FollowSelectedHandle;
+  renderAircraftLayer: () => void;
+}
+
+function createScene(mapRoot: HTMLElement, store: AppStore, traffic: TrafficState, feeds: Feeds, actions: SelectionActions): Scene {
+  // ---- map + layers ----
+  // Layer order on the map, bottom to top: basemap, airports, the trail,
+  // planes, the selected plane (each module adds its layers below the next).
+  const mapController = createMap(mapRoot, feeds.viewportData.handleViewportChange, (ready) => store.set("basemapReady", ready));
+  const map = mapController.map;
+
+  // ---- gate tracker (src/selection/gate.ts) ----
+  // Inert at construction: the tracker reads nothing until its first call.
+  const gate = createGateTracker({
+    store,
+    map,
+    renderAircraftLayer: () => renderAircraftLayer(),
+    drawRoute: () => trail.draw(),
+    GATE_TILE_ZOOM,
+    GATE_LOOKUP_ZOOM,
+    STAND_SNAP_M,
+  });
+  map.onUserMoveStart(() => {
+    gate.onUserMove();
+  });
+  // ?debug: a read-only diagnostics panel for a misbehaving device (ui/debugOverlay.ts).
+  if (new URLSearchParams(location.search).has("debug")) import("./ui/debugOverlay").then((m) => m.mountDebugOverlay(map)).catch(() => {});
+  const planeLayer = createPlaneLayer(map, actions.handleSelectAircraft);
+  const routeLayer = createRouteLayer(map);
+  // ---- trail (src/selection/trail.ts) ----
+  // Inert at construction: the trail draws nothing until its first call.
+  const trail = createTrail({ store, routeLayer, currentGateDisplay: () => gate.currentGateDisplay() });
+  const uncertaintyLayer = createUncertaintyLayer(map);
+  // ---- selection polls (src/selection/polls.ts) ----
+  // Inert at construction: no timer starts until onSelectedIdChanged calls start().
+  const polls = createSelectionPolls({
+    store,
+    positions: traffic.positions,
+    uncertaintyLayer,
+    renderAircraftLayer: () => renderAircraftLayer(),
+    appendTrail: (p) => trail.append(p),
+    trailHasReports: () => trail.hasReports(),
+    onGateStatus: (status) => gate.onGateStatus(status),
+    FETCH_INTERVAL_MS,
+    COVERAGE_LOST_REFETCH_MS,
+    LANDED_REFETCH_MS,
+  });
+  const followSelected = createFollowSelected(map, (offScreen) => store.set("planeOffScreen", offScreen));
+  const renderAircraftLayer = createAircraftRenderer({ store, traffic, map, planeLayer, gate, watchFollow: feeds.watchFollow });
+
+  return { map, gate, trail, polls, followSelected, renderAircraftLayer };
+}
+
+interface AircraftRendererDeps {
+  store: AppStore;
+  traffic: TrafficState;
+  map: FlightMap;
+  planeLayer: PlaneLayerHandle;
+  gate: GateTracker;
+  watchFollow: WatchFollow;
+}
+
+// ---- aircraft rendering ----
+function createAircraftRenderer({ store, traffic, map, planeLayer, gate, watchFollow }: AircraftRendererDeps): () => void {
   // Which planes were drawn last time, so a pan keeps them (see pickNonOverlapping).
   const declutterMemory = newDeclutterMemory();
-  function renderAircraftLayer(): void {
+  return function renderAircraftLayer(): void {
     const t0 = performance.now();
     const selectedId = store.get("selectedId");
     const reportedPos = store.get("selectedPos");
@@ -285,189 +408,18 @@ function boot(): void {
     perf.render.totalMs += renderMs;
     perf.render.lastMs = renderMs;
     if (renderMs > perf.render.maxMs) perf.render.maxMs = renderMs;
-  }
+  };
+}
 
-  // ---- per-selection lifecycle (history/dossier fetch; the polls are in src/selection/polls.ts) ----
-
-  // How long a selection waits for the dossier's leg start before drawing the
-  // fallback window instead. The dossier normally answers well inside this.
-  const LEG_START_WAIT_MS = 1_500;
-
-  function onSelectedIdChanged(): void {
-    const seq = ++selectionEffectSeq;
-    polls.stop();
-
-    // Cleared unconditionally: switching directly from aircraft A to B
-    // never passes through "selected = null".
-    gate.reset();
-    trail.reset();
-
-    const selectedId = store.get("selectedId");
-    if (!selectedId) {
-      store.set("dossier", null);
-      store.set("selectedPos", null);
-      return;
-    }
-
-    polls.start(selectedId);
-
-    store.set("dossier", null); // clear the previous aircraft's fields while the new lookup is in flight
-    // A dossier that fails simply means no leg start: the fallback below draws
-    // the last continuous run instead. The selection (the marker, the panel)
-    // is never held up by it.
-    const dossier = fetchAircraftDossier(selectedId).catch(() => null);
-
-    // The dossier's leg start is where this selection's trail begins. Wait for
-    // it before asking for any history at all: a history that lands first
-    // carries every earlier leg of the same airframe (an out-and-back, a
-    // turnaround), and drawing that is the long, complex trail that then snaps
-    // short. Also the guard the history fetch used to need has moved here: a
-    // superseded selection never reaches the fetch.
-    const legStart = Promise.race([
-      dossier.then((d) => d?.legStartAt ?? null),
-      new Promise<null>((resolve) => setTimeout(() => resolve(null), LEG_START_WAIT_MS)),
-    ]);
-
-    dossier.then((d) => {
-      if (seq !== selectionEffectSeq) return; // superseded by a newer selection
-      store.set("dossier", d);
-      trail.onLegStart(d?.legStartAt ?? null);
-    });
-
-    legStart.then((start) => {
-      if (seq !== selectionEffectSeq) return; // superseded by a newer selection
-      trail.loadLeg(selectedId, start, () => seq === selectionEffectSeq);
-    });
-  }
-
-  // ---- selection actions ----
-  // How long a new selection waits for a fresh server position before the
-  // map flies to the (possibly stale) one it was selected with anyway.
-  const FRESH_POSITION_WAIT_MS = 1_500;
-  let freshWaitTimer: ReturnType<typeof setTimeout> | null = null;
-
-  function handleSelectAircraft(selected: LiveMarker): void {
-    // Lists (favourites, search results) hand over the position they last
-    // fetched, which can be many seconds old; the map flies only once a
-    // fresh one arrives (the priority poll starts on selection, or a live
-    // push lands first) — or after FRESH_POSITION_WAIT_MS regardless.
-    const known = traffic.positions.get(selected.icao24);
-    const p: LiveMarker = known ?? selected;
-    if (p.icao24 !== store.get("selectedId")) {
-      store.set("selectedPosFresh", false);
-      if (freshWaitTimer) clearTimeout(freshWaitTimer);
-      freshWaitTimer = setTimeout(() => {
-        if (store.get("selectedId") === p.icao24) store.set("selectedPosFresh", true);
-      }, FRESH_POSITION_WAIT_MS);
-    }
-    store.set("airportDossier", null);
-    store.set("selectedId", p.icao24); // no-op (and no effect re-run) if already selected — matches the original's state bail-out
-    const prevSelectedPos = store.get("selectedPos");
-    store.set("selectedPos", prevSelectedPos && prevSelectedPos.icao24 === p.icao24 ? { ...prevSelectedPos, ...p } : { ...p, altitudeM: null, velocityMs: null, verticalRateMs: null });
-    store.set("dossierExpanded", false);
-  }
-  function handleSelectAirport(ap: AirportSelection): void {
-    store.set("selectedId", null);
-    store.set("airportDossier", ap);
-    store.set("airportInfo", null);
-    store.set("dossierExpanded", false);
-    fetchAirportInfo(ap.code)
-      .then((info) => store.set("airportInfo", info))
-      .catch(() => {});
-  }
-  function closeAircraftPanel(): void {
-    store.set("selectedId", null);
-  }
-  function closeAirportPanel(): void {
-    store.set("airportDossier", null);
-  }
-  function toggleDossierExpanded(): void {
-    store.update("dossierExpanded", (v) => !v);
-  }
-  function requestFocusPlane(): void {
-    store.update("focusRequest", (n) => n + 1);
-  }
-
-  // ---- watched flights: the background follow (src/watchFollow.ts) ----
-  const watchFollow = createWatchFollow({
-    store,
-    positions: () => traffic.positions,
-    renderAircraftLayer: () => renderAircraftLayer(),
-    selectAircraft: (marker) => handleSelectAircraft(marker),
-  });
-
-  // ---- favorites ----
-  const favoriteActions = createFavoriteActions({
-    store,
-    toggleFavoriteAircraft,
-    toggleFavoriteRoute,
-  });
-
-  // ---- fetch cycle (src/fetchCycle.ts) ----
-  const fetchCycle = createFetchCycle({
-    store,
-    fetchViewport: () => viewportData.fetchViewport(),
-    viewportInFlight: () => viewportData.viewportInFlight(),
-    zoomedOut: () => traffic.zoom < CLUSTER_FETCH_MAX_ZOOM,
-    restartPolling: () => restartPolling(),
-    viewportDebounceMs: VIEWPORT_DEBOUNCE_MS,
-    fetchIntervalMs: FETCH_INTERVAL_MS,
-    fetchStopMs: FETCH_STOP_MS,
-    overviewRefreshMs: OVERVIEW_REFRESH_MS,
-    dialogStopMs: DIALOG_STOP_MS,
-  });
-
-  // ---- map + layers ----
-  // Layer order on the map, bottom to top: basemap, airports, the trail,
-  // planes, the selected plane (each module adds its layers below the next).
-  const mapController = createMap(mapRoot, viewportData.handleViewportChange, (ready) => store.set("basemapReady", ready));
-  const map = mapController.map;
-
-  // ---- gate tracker (src/selection/gate.ts) ----
-  // Inert at construction: the tracker reads nothing until its first call.
-  const gate = createGateTracker({
-    store,
-    map,
-    renderAircraftLayer: () => renderAircraftLayer(),
-    drawRoute: () => trail.draw(),
-    GATE_TILE_ZOOM,
-    GATE_LOOKUP_ZOOM,
-    STAND_SNAP_M,
-  });
-  map.onUserMoveStart(() => {
-    gate.onUserMove();
-  });
-  // ?debug: a read-only diagnostics panel for a misbehaving device (ui/debugOverlay.ts).
-  if (new URLSearchParams(location.search).has("debug")) import("./ui/debugOverlay").then((m) => m.mountDebugOverlay(map)).catch(() => {});
-  const planeLayer = createPlaneLayer(map, handleSelectAircraft);
-  const routeLayer = createRouteLayer(map);
-  // ---- trail (src/selection/trail.ts) ----
-  // Inert at construction: the trail draws nothing until its first call.
-  const trail = createTrail({ store, routeLayer, currentGateDisplay: () => gate.currentGateDisplay() });
-  const uncertaintyLayer = createUncertaintyLayer(map);
-  // ---- selection polls (src/selection/polls.ts) ----
-  // Inert at construction: no timer starts until onSelectedIdChanged calls start().
-  const polls = createSelectionPolls({
-    store,
-    positions: traffic.positions,
-    uncertaintyLayer,
-    renderAircraftLayer: () => renderAircraftLayer(),
-    appendTrail: (p) => trail.append(p),
-    trailHasReports: () => trail.hasReports(),
-    onGateStatus: (status) => gate.onGateStatus(status),
-    FETCH_INTERVAL_MS,
-    COVERAGE_LOST_REFETCH_MS,
-    LANDED_REFETCH_MS,
-  });
-  const followSelected = createFollowSelected(map, (offScreen) => store.set("planeOffScreen", offScreen));
-
-  // ---- wire real actions into the store now that every closure above exists ----
-  store.set("selectAircraft", handleSelectAircraft);
-  store.set("selectAirport", handleSelectAirport);
-  store.set("closeAircraftPanel", closeAircraftPanel);
-  store.set("closeAirportPanel", closeAirportPanel);
-  store.set("toggleDossierExpanded", toggleDossierExpanded);
-  store.set("requestFocusPlane", requestFocusPlane);
+// ---- wire real actions into the store now that every closure exists ----
+function wireStoreActions(store: AppStore, actions: SelectionActions, feeds: Feeds): void {
+  const { favoriteActions, fetchCycle, watchFollow } = feeds;
+  store.set("selectAircraft", actions.handleSelectAircraft);
+  store.set("selectAirport", actions.handleSelectAirport);
+  store.set("closeAircraftPanel", actions.closeAircraftPanel);
+  store.set("closeAirportPanel", actions.closeAirportPanel);
+  store.set("toggleDossierExpanded", actions.toggleDossierExpanded);
+  store.set("requestFocusPlane", actions.requestFocusPlane);
   store.set("toggleAircraftFavorite", favoriteActions.toggleAircraftFavorite);
   store.set("toggleRouteFavorite", favoriteActions.toggleRouteFavorite);
   store.set("removeFavoriteAircraft", favoriteActions.removeFavoriteAircraft);
@@ -477,12 +429,16 @@ function boot(): void {
   store.set("watchFlight", watchFollow.watchFlight);
   store.set("unwatchFlight", watchFollow.unwatchFlight);
   store.set("goToWatched", watchFollow.goToWatched);
+  store.set("goToFlight", watchFollow.goToFlight);
   store.set("dismissDepartureToast", watchFollow.dismissDepartureToast);
   store.set("dismissWatchNotice", watchFollow.dismissWatchNotice);
+}
 
-  // ---- UI modules ----
+// ---- UI modules ----
+function mountUi(shell: Shell, store: AppStore, map: FlightMap, traffic: TrafficState, actions: SelectionActions): void {
+  const { leftOverlayStack } = shell;
   scaleBar.mount(map);
-  import("./ui/defaultAirports").then((mod) => mod.mount(map, handleSelectAirport));
+  import("./ui/defaultAirports").then((mod) => mod.mount(map, actions.handleSelectAirport));
   // Watched, not-yet-airborne flights: their origin airport ringed and labelled.
   import("./ui/watchedAirports").then((mod) => mod.mount(map, store));
 
@@ -490,24 +446,31 @@ function boot(): void {
   // "Point at a plane" (section9-hq#462): its button goes in the search panel (so after it); ranks these planes by compass bearing.
   pointPick.mount(leftOverlayStack, store, () => [...traffic.positions.values(), ...traffic.overviewPlanes]);
   favoritesPanel.mount(leftOverlayStack, store);
-  watchPanel.mount(leftOverlayStack, store);
   legend.mount(leftOverlayStack); // no store slots — its open/closed state is purely local (see ui/legend.ts)
   // "Go to my location" (section9-hq#263): asks the browser, flies the map
   // there and marks it with a GL dot. Nothing leaves the page.
   locate.mount(leftOverlayStack, map);
   // Optional sign-in (section9-hq #261 step 7): asks GET /api/auth/providers; renders nothing when the flag is off.
-  void profileMenu.mount(leftOverlayStack, appHeader, () => {
+  void profileMenu.mount(leftOverlayStack, shell.appHeader, () => {
     store.set("favoriteRoutes", loadFavoriteRoutes());
     store.set("favoriteAircraft", loadFavoriteAircraft());
     store.set("watchedFlights", loadWatched());
   });
-  bootScreen.mount(bootScreenRoot, store);
-  resumeDialog.mount(resumeDialogRoot, store);
-  dossierPanel.mount(dossierRoot, store);
-  watchToast.mount(watchToastRoot, store);
+  bootScreen.mount(shell.bootScreenRoot, store);
+  resumeDialog.mount(shell.resumeDialogRoot, store);
+  dossierPanel.mount(shell.dossierRoot, store);
+  watchToast.mount(shell.watchToastRoot, store);
 
-  // Dock: hidden whenever either details panel is open — a real
-  // mount/unmount (not a CSS hide) to match the original's conditional JSX.
+  mountDock(shell.dockRoot, store);
+
+  // Tracked-chip: inline (not a separate component in the original either).
+  const trackedChip = createTrackedChip({ root: shell.trackedChipRoot, store });
+  trackedChip.mount();
+}
+
+// Dock: hidden whenever either details panel is open — a real
+// mount/unmount (not a CSS hide) to match the original's conditional JSX.
+function mountDock(dockRoot: HTMLElement, store: AppStore): void {
   let dockUnmount: (() => void) | null = null;
   function syncDock(): void {
     const shouldShow = !store.get("selectedPos") && !store.get("airportDossier");
@@ -519,16 +482,14 @@ function boot(): void {
   }
   store.subscribeMany(["selectedPos", "airportDossier"], syncDock);
   syncDock();
+}
 
-  // Tracked-chip: inline (not a separate component in the original either).
-  const trackedChip = createTrackedChip({ root: trackedChipRoot, store });
-  trackedChip.mount();
-
-  // ---- follow-selected wiring ----
+// ---- follow-selected wiring ----
+function wireFollowSelected(store: AppStore, followSelected: FollowSelectedHandle, gate: GateTracker): void {
   function syncFollowSelected(): void {
     const selectedPos = store.get("selectedPos");
     // The map draws the plane at its confirmed gate when it has one (see
-    // renderAircraftLayer below), so the camera must follow the drawn point, not
+    // renderAircraftLayer), so the camera must follow the drawn point, not
     // the raw report: centring on the report leaves the marker off screen the
     // moment the status moves it to the gate.
     const drawn = selectedPos ? displayedPosition(selectedPos, gate.currentGateDisplay()) : null;
@@ -545,14 +506,16 @@ function boot(): void {
     });
   }
   store.subscribeMany(["selectedId", "selectedPos", "selectedPosFresh", "dossierExpanded", "focusRequest"], syncFollowSelected);
+}
 
-  // While the phone sheet is expanded the map (and the FAB column beside it)
-  // is squeezed into the strip above it: the sheet's top edge crossed the
-  // column's lower buttons, leaving a control visible but only half tappable
-  // (#421). Publish the sheet's top as --sheet-top for the column's clip
-  // (FlightMap.css); recomputed on every position update too, so it tracks the
-  // sheet's height transition and any later change of its content. Desktop
-  // never sets dossierExpanded, so this is a no-op there.
+// While the phone sheet is expanded the map (and the FAB column beside it)
+// is squeezed into the strip above it: the sheet's top edge crossed the
+// column's lower buttons, leaving a control visible but only half tappable
+// (#421). Publish the sheet's top as --sheet-top for the column's clip
+// (FlightMap.css); recomputed on every position update too, so it tracks the
+// sheet's height transition and any later change of its content. Desktop
+// never sets dossierExpanded, so this is a no-op there.
+function wireStackClip(store: AppStore): void {
   function syncStackClip(): void {
     const top = expandedSheetTop();
     if (top === null) {
@@ -569,18 +532,24 @@ function boot(): void {
   }
   store.subscribeMany(["dossierExpanded", "selectedPos", "selectedPosFresh"], syncStackClip);
   window.addEventListener("resize", syncStackClip);
+}
 
-  // ---- per-selection effect wiring ----
+// ---- per-selection effect wiring ----
+function wireSelection(store: AppStore, scene: Scene): void {
+  const { gate, trail } = scene;
+  const onSelectedIdChanged = createSelectionLifecycle({ store, polls: scene.polls, gate, trail });
   store.subscribe("selectedId", onSelectedIdChanged);
   store.subscribe("selectedPos", trail.draw); // the trail ends at the marker, wherever it moves
-  map.on("sourcedata", gate.resolveGate); // the gate's tile may arrive after the status
+  scene.map.on("sourcedata", gate.resolveGate); // the gate's tile may arrive after the status
 
   // The gate index is a chunk of its own (gateIndex.ts): start fetching it with
   // the app, and answer whatever the selection asked for while it was in flight.
   gate.loadIndex();
   onSelectedIdChanged(); // selectedId starts null — harmless initial reset
+}
 
-  // ---- mount-only effects ----
+// ---- mount-only effects ----
+function startFeeds(store: AppStore, feeds: Feeds): void {
   // Page load is one of the two callers of /api/agents/restart (the other
   // is the Resume button) — and only when the poll window is closed.
   fetchPollingStatus()
@@ -597,16 +566,47 @@ function boot(): void {
 
   // A reconnect is this feed's teardown: held frames are dropped so the next
   // snapshot is the source of truth again (see clearArrivals).
-  subscribeLiveFeed(livePushes.onLivePush, { onReconnect: livePushes.clearArrivals });
+  subscribeLiveFeed(feeds.livePushes.onLivePush, { onReconnect: feeds.livePushes.clearArrivals });
 
-  fetchCycle.restart(); // generation 0
-  watchFollow.startWatchPoll(); // watched flights, independently of the Watch panel
+  feeds.fetchCycle.restart(); // generation 0
+  feeds.watchFollow.startWatchPoll(); // watched flights, whether or not the search panel is open
   if (NOTIFY_ENABLED) {
     // #82 design §2: prune expired notification state on load and once an hour.
     // The disposer runs on pagehide so the interval is cleared when the page
     // goes away instead of staying alive behind it.
     window.addEventListener("pagehide", startHourlyPrune(), { once: true });
   }
+}
+
+function boot(): void {
+  const shell = buildShell();
+
+  // ---- store ----
+  const state: AppState = createInitialState();
+  const store = new Store<AppState>(state);
+  // Test seam for the performance profile (src/map/perf.ts).
+  window.__flightPerf = perf;
+  window.__flightPerfReset = resetPerf;
+
+  // What the map draws, the view it draws it for and the fill window (src/map/traffic.ts).
+  const traffic = createTrafficState();
+  const actions = createSelectionActions(store, traffic);
+  // The feeds reach the scene lazily: none of these runs before the scene exists.
+  const feeds = createFeeds(store, traffic, actions, {
+    renderAircraftLayer: () => scene.renderAircraftLayer(),
+    appendTrail: (p) => scene.trail.append(p),
+    getMinZoom: () => scene.map.getMinZoom(),
+    boundsAt: (zoom) => scene.map.boundsAt(zoom),
+  });
+  const scene = createScene(shell.mapRoot, store, traffic, feeds, actions);
+  const { map } = scene;
+
+  wireStoreActions(store, actions, feeds);
+  mountUi(shell, store, map, traffic, actions);
+  wireFollowSelected(store, scene.followSelected, scene.gate);
+  wireStackClip(store);
+  wireSelection(store, scene);
+  startFeeds(store, feeds);
 
   // Remember the view the user settles on, so the next visit opens there
   // (map/savedView.ts). Only a user move counts, so a flyTo or the dev tool's
@@ -617,12 +617,12 @@ function boot(): void {
   // own mount-time call, fired only now that every layer it can cascade
   // into (markers, clusters, route) exists. The opening view
   // (map/openingView.ts) goes first.
-  applyOpeningView(map, mapRoot).then(() => {
-    viewportData.handleViewportChange(boundsFromMap(map), map.getZoom(), true);
+  applyOpeningView(map, shell.mapRoot).then(() => {
+    feeds.viewportData.handleViewportChange(boundsFromMap(map), map.getZoom(), true);
     // Tests drive the map only after this (tests/helpers.ts waitForMapReady):
     // until here the opening view can still move it, and its first request
     // would land on top of the test's own.
-    mapRoot.dataset.ready = "true";
+    shell.mapRoot.dataset.ready = "true";
   });
 }
 

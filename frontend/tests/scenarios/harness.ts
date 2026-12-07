@@ -146,6 +146,7 @@ const API_BY_PATH: Record<string, ApiHandler> = {
   "/api/flights/live/overview": liveBuckets,
   "/api/flights/live": liveInView,
   "/api/flights/search": flightSearch,
+  "/api/schedule/search": () => ok([]), // the simulated world has no Swedavia boards
   "/api/airports/info": (u, _now, { world }) => {
     const info = world.airportInfo(u.searchParams.get("code") ?? "");
     return info ? ok(info) : NOT_FOUND;

@@ -75,40 +75,65 @@ export function createSelectionPolls(deps: SelectionPollsDeps): SelectionPolls {
    * unchanged, so the trail treats it as a movable tip, not a new fix.
    */
   function moveSelectedToEstimate(icao24: string, status: TrackStatus): void {
+    const applied = estimateToApply(icao24, status);
+    if (!applied) return;
+    const moved = { ...applied.prev, latitude: applied.est.lat, longitude: applied.est.lon, asOf: Date.now() };
+    syncKnownPosition(icao24, moved);
+    store.set("selectedPos", moved);
+    if (trailHasReports()) appendTrail(moved);
+    renderAircraftLayer();
+  }
+  /**
+   * The estimate to apply to the selected marker, or null when there is
+   * nothing to do: no estimate, another (or no) plane selected, a report
+   * newer than this status already on screen, or the marker already at it.
+   */
+  function estimateToApply(icao24: string, status: TrackStatus) {
     const est = status.estimate;
     const prev = store.get("selectedPos");
-    if (!est || !prev || prev.icao24 !== icao24) return;
+    if (!est || prev?.icao24 !== icao24) return null;
     // A real report newer than this status is already on screen: the status is the stale one.
-    if (Date.parse(prev.observedAt) > Date.parse(status.lastSeenAt)) return;
-    if (prev.latitude === est.lat && prev.longitude === est.lon) return;
-    const moved = { ...prev, latitude: est.lat, longitude: est.lon, asOf: Date.now() };
+    if (Date.parse(prev.observedAt) > Date.parse(status.lastSeenAt)) return null;
+    if (prev.latitude === est.lat && prev.longitude === est.lon) return null;
+    return { est, prev };
+  }
+  /** Keeps the viewport positions entry for `icao24` in step with an estimate that is newer than it. */
+  function syncKnownPosition(icao24: string, moved: AsOfMarker): void {
     const known = positions.get(icao24);
     // The estimate is the freshest position there is (dead-reckoned to now), so
     // its as-of is now: a snapshot of the same report that lands later must not
     // pull the marker back to the raw position.
-    if (known && moved.asOf >= known.asOf) positions.set(icao24, { ...known, latitude: est.lat, longitude: est.lon, asOf: moved.asOf });
-    store.set("selectedPos", moved);
-    if (trailHasReports()) appendTrail(moved);
-    renderAircraftLayer();
+    if (known && moved.asOf >= known.asOf) positions.set(icao24, { ...known, latitude: moved.latitude, longitude: moved.longitude, asOf: moved.asOf });
+  }
+  /** How often this status wants its own refetch; 0 means only with the priority poll. */
+  function statusRefetchMs(status: TrackStatus | null): number {
+    if (status?.state === "COVERAGE_LOST") return COVERAGE_LOST_REFETCH_MS;
+    if (status?.state === "LANDED_INFERRED" || status?.state === "LANDED_CONFIRMED") return LANDED_REFETCH_MS;
+    return 0;
+  }
+  /** Keeps the status timer at `wantedMs`: restarts it when the interval changed, stops it at 0. */
+  function scheduleStatusRefetch(icao24: string, wantedMs: number): void {
+    if (statusTimer && statusTimerMs !== wantedMs) {
+      clearInterval(statusTimer);
+      statusTimer = null;
+    }
+    if (wantedMs && !statusTimer) {
+      statusTimerMs = wantedMs;
+      statusTimer = setInterval(() => refreshStatus(icao24), wantedMs);
+    }
+  }
+  function applyStatus(icao24: string, status: TrackStatus | null): void {
+    store.set("trackStatus", status);
+    uncertaintyLayer.update(status);
+    if (status?.estimate) moveSelectedToEstimate(icao24, status);
+    onGateStatus(status);
+    scheduleStatusRefetch(icao24, statusRefetchMs(status));
   }
   function refreshStatus(icao24: string): void {
     const seq = ++statusSeq;
     fetchFlightStatus(icao24).then((status) => {
       if (seq !== statusSeq || icao24 !== store.get("selectedId")) return; // superseded, or another plane is selected now
-      store.set("trackStatus", status);
-      uncertaintyLayer.update(status);
-      if (status?.estimate) moveSelectedToEstimate(icao24, status);
-      onGateStatus(status);
-      const landed = status?.state === "LANDED_INFERRED" || status?.state === "LANDED_CONFIRMED";
-      const wantedMs = status?.state === "COVERAGE_LOST" ? COVERAGE_LOST_REFETCH_MS : landed ? LANDED_REFETCH_MS : 0;
-      if (statusTimer && statusTimerMs !== wantedMs) {
-        clearInterval(statusTimer);
-        statusTimer = null;
-      }
-      if (wantedMs && !statusTimer) {
-        statusTimerMs = wantedMs;
-        statusTimer = setInterval(() => refreshStatus(icao24), wantedMs);
-      }
+      applyStatus(icao24, status);
     });
   }
 

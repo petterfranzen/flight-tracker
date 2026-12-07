@@ -101,63 +101,83 @@ public class AgentOrchestrator {
 
     @Scheduled(fixedDelayString = "#{${flighttracker.agents.poll-interval-seconds} * 1000}")
     public void pollAll() {
-        if (!pollWindowService.isActive()) {
-            if (windowOpenLastCycle.compareAndSet(true, false)) {
-                log.info("Polling window elapsed — stopped until restarted via POST /api/agents/restart");
-            }
-            phases.idle("polling window closed");
+        if (!windowOpen()) {
             return;
         }
-        windowOpenLastCycle.set(true);
-
-        // Independent of the poll window above: even while it's open, the
-        // global hot-poll-daily-call-budget can still say no — see
-        // PollWindowService.hotPollBudgetAvailable's javadoc. Falls back to
-        // the always-on global sweep alone for the rest of that budget's
-        // rolling 24h, same as if the window itself had simply never been
-        // reopened.
-        if (!pollWindowService.hotPollBudgetAvailable()) {
-            if (budgetAvailableLastCycle.compareAndSet(true, false)) {
-                log.warn("Global hot-poll call budget exhausted for today — falling back to the global sweep alone");
-            }
-            phases.degraded("hot-poll call budget exhausted for today");
+        if (!hotPollBudgetLeft()) {
             return;
         }
-        budgetAvailableLastCycle.set(true);
         phases.populating("polling viewport traffic");
 
         for (FlightDataAgent agent : agents) {
-            try {
-                // The area this poll covers: the agents read the same viewport.
-                Bounds polled = viewportService.current();
-                List<RawPositionReport> reports = agent.poll();
-                Instant polledAt = clock.instant(); // when the poll returned, not when persisting ends
-                // Counted per agent, not per cycle: each configured
-                // FlightDataAgent's poll() is its own outbound call to its
-                // own data source. Counted even when poll() itself skipped
-                // the network call (e.g. OpenSkyAgent's own PollBackoff
-                // cooling down) — from here there's no way to tell "no
-                // data" apart from "didn't actually try", and erring
-                // toward exhausting the budget a little early during a
-                // run of failures is the safer side to be wrong on.
-                pollWindowService.recordHotPollCall();
-                if (!reports.isEmpty()) {
-                    // Only a poll that returned something counts as coverage: a
-                    // failed one (throttled, backing off) is an empty list too.
-                    List<RawPositionReport> newAircraft = persistenceService.persist(agent.sourceName(), reports);
-                    // Recorded after persisting, so no aircraft in this poll looks gapped
-                    // while its report is still being written; stamped with the poll's time.
-                    coverageTracker.recordPoll(polledAt, polled);
-                    // Fired after persist()'s transaction has committed (we're back
-                    // on the caller now), not from inside it — the enrichment lookup
-                    // runs on a separate @Async thread, so kicking it off mid-transaction
-                    // risks that thread querying for the aircraft row before this
-                    // transaction has actually committed it.
-                    newAircraft.forEach(r -> enrichmentService.enrichNewAircraft(r.icao24(), r.callsign()));
-                }
-            } catch (Exception e) {
-                log.warn("Agent {} failed this cycle", agent.sourceName(), e);
+            pollAgent(agent);
+        }
+    }
+
+    // The poll-window gate. windowOpenLastCycle only avoids a log line every
+    // cycle while the window stays closed — the authoritative state is
+    // PollWindowService.
+    private boolean windowOpen() {
+        if (pollWindowService.isActive()) {
+            windowOpenLastCycle.set(true);
+            return true;
+        }
+        if (windowOpenLastCycle.compareAndSet(true, false)) {
+            log.info("Polling window elapsed — stopped until restarted via POST /api/agents/restart");
+        }
+        phases.idle("polling window closed");
+        return false;
+    }
+
+    // Independent of the poll window above: even while it's open, the
+    // global hot-poll-daily-call-budget can still say no — see
+    // PollWindowService.hotPollBudgetAvailable's javadoc. Falls back to
+    // the always-on global sweep alone for the rest of that budget's
+    // rolling 24h, same as if the window itself had simply never been
+    // reopened.
+    private boolean hotPollBudgetLeft() {
+        if (pollWindowService.hotPollBudgetAvailable()) {
+            budgetAvailableLastCycle.set(true);
+            return true;
+        }
+        if (budgetAvailableLastCycle.compareAndSet(true, false)) {
+            log.warn("Global hot-poll call budget exhausted for today — falling back to the global sweep alone");
+        }
+        phases.degraded("hot-poll call budget exhausted for today");
+        return false;
+    }
+
+    private void pollAgent(FlightDataAgent agent) {
+        try {
+            // The area this poll covers: the agents read the same viewport.
+            Bounds polled = viewportService.current();
+            List<RawPositionReport> reports = agent.poll();
+            Instant polledAt = clock.instant(); // when the poll returned, not when persisting ends
+            // Counted per agent, not per cycle: each configured
+            // FlightDataAgent's poll() is its own outbound call to its
+            // own data source. Counted even when poll() itself skipped
+            // the network call (e.g. OpenSkyAgent's own PollBackoff
+            // cooling down) — from here there's no way to tell "no
+            // data" apart from "didn't actually try", and erring
+            // toward exhausting the budget a little early during a
+            // run of failures is the safer side to be wrong on.
+            pollWindowService.recordHotPollCall();
+            if (!reports.isEmpty()) {
+                // Only a poll that returned something counts as coverage: a
+                // failed one (throttled, backing off) is an empty list too.
+                List<RawPositionReport> newAircraft = persistenceService.persist(agent.sourceName(), reports);
+                // Recorded after persisting, so no aircraft in this poll looks gapped
+                // while its report is still being written; stamped with the poll's time.
+                coverageTracker.recordPoll(polledAt, polled);
+                // Fired after persist()'s transaction has committed (we're back
+                // on the caller now), not from inside it — the enrichment lookup
+                // runs on a separate @Async thread, so kicking it off mid-transaction
+                // risks that thread querying for the aircraft row before this
+                // transaction has actually committed it.
+                newAircraft.forEach(r -> enrichmentService.enrichNewAircraft(r.icao24(), r.callsign()));
             }
+        } catch (Exception e) {
+            log.warn("Agent {} failed this cycle", agent.sourceName(), e);
         }
     }
 

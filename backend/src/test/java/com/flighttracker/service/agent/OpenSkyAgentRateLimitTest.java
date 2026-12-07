@@ -35,8 +35,8 @@ import static org.springframework.test.web.client.response.MockRestResponseCreat
 class OpenSkyAgentRateLimitTest {
 
     private static final String BASE = "https://opensky-network.org/api";
-    private static final String STATES = BASE + "/states/all";
-    private static final String HOT = STATES + "?lamin=55.0&lamax=69.0&lomin=10.0&lomax=25.0";
+    private static final String STATES = BASE + "/states/all?extended=1";
+    private static final String HOT = BASE + "/states/all?lamin=55.0&lamax=69.0&lomin=10.0&lomax=25.0&extended=1";
     private static final Instant NOW = Instant.parse("2026-10-12T12:00:00Z");
     private static final Bounds VIEW = new Bounds(55, 69, 10, 25);
     private static final long SWEEP_INTERVAL_SECONDS = 360;

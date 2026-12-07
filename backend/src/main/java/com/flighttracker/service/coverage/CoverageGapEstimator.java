@@ -146,92 +146,131 @@ public class CoverageGapEstimator {
     private static final double EARTH_RADIUS_M = 6_371_000;
 
     public GapEstimate estimate(GapInput in) {
-        if (in == null || in.recent() == null || in.recent().isEmpty() || in.now() == null) {
-            throw new IllegalArgumentException("estimate needs at least one recent point and now");
-        }
+        requireUsable(in);
         List<TrackPoint> pts = new ArrayList<>(in.recent());
         pts.sort(Comparator.comparing(TrackPoint::observedAt));
         TrackPoint last = pts.get(pts.size() - 1);
-        double elapsedS = Math.max(0, Duration.between(last.observedAt(), in.now()).toMillis() / 1000.0);
-
-        Double altitude = lastKnownAltitude(pts);
-        double accelSigma = accelSigma(altitude);
-        Filtered f = filter(pts, last, accelSigma);
-
-        double p0Lat = last.lat() + Math.toDegrees(f.y.p / EARTH_RADIUS_M);
-        double p0Lon = wrapLon(last.lon() + Math.toDegrees(f.x.p / (EARTH_RADIUS_M * Math.cos(Math.toRadians(last.lat())))));
-        double speed = Math.hypot(f.x.v, f.y.v);
-        Double trackDeg = null;
-        if (speed >= MIN_TRACK_SPEED_MS) {
-            trackDeg = normalize360(Math.toDegrees(Math.atan2(f.x.v, f.y.v)));
-        } else if (last.trackDeg() != null) {
-            trackDeg = normalize360(last.trackDeg());
-        }
-        Double vs = lastVerticalRate(pts);
-
-        // Predicted covariance at "now" -> 95% radius
-        Axis px = f.x.copy();
-        Axis py = f.y.copy();
-        px.predict(elapsedS, accelSigma * accelSigma);
-        py.predict(elapsedS, accelSigma * accelSigma);
-        double flightRadius = Math.max(MIN_RADIUS_M,
-                RADIUS_SIGMA_FACTOR * Math.sqrt(Math.max(px.ppp, py.ppp)));
-
-        Instant at = in.now().truncatedTo(ChronoUnit.MILLIS);
-        Candidate cand = pickCandidate(in, p0Lat, p0Lon, trackDeg, vs);
-
-        if (cand == null) {
-            double dist = speed * elapsedS;
-            double[] pos = trackDeg == null ? new double[]{p0Lat, p0Lon}
-                    : destinationPoint(p0Lat, p0Lon, trackDeg, dist);
-            ApproachGeometry g = new ApproachGeometry(null, vs, speed, null, null, null, null, null, null, null);
-            return new GapEstimate(TrackState.COVERAGE_LOST, 0, 1, pos[0], pos[1], flightRadius,
-                    at, null, null, null, g, MODEL);
-        }
+        Reckoning r = reckon(pts, last, in.now());
+        Candidate cand = pickCandidate(in, r.lat, r.lon, r.trackDeg, r.vs);
+        if (cand == null) return withoutCandidate(r);
 
         // ---- Time to touchdown
-        Double height = altitude == null ? null : altitude - cand.elevationM;
+        Double height = r.altitude == null ? null : r.altitude - cand.elevationM;
         double dTouch = cand.distanceM + (cand.kind == Kind.ALIGNED ? TOUCHDOWN_ZONE_M : 0);
-        double ttd = timeToTouchdown(dTouch, speed, height, vs);
+        double ttd = timeToTouchdown(dTouch, r.speed, height, r.vs);
         Instant touchdownAt = last.observedAt().plusMillis(Math.round(ttd * 1000)).truncatedTo(ChronoUnit.MILLIS);
         double margin = Math.max(MARGIN_MIN_S, MARGIN_RATIO * ttd);
-        double timeFactor = clamp((elapsedS - ttd) / margin, 0, 1);
+        double timeFactor = clamp((r.elapsedS - ttd) / margin, 0, 1);
 
         // ---- Geometry and score
         double expectedHeight = cand.distanceM * Math.tan(Math.toRadians(GLIDE_SLOPE_DEG));
         Double glideDev = height == null ? null : height - expectedHeight;
         boolean goAround = goAroundSignature(pts, height);
-        double geo = geometricScore(cand, height, vs, glideDev, expectedHeight, goAround, speed, in);
+        double geo = geometricScore(cand, height, r.vs, glideDev, expectedHeight, goAround, r.speed, in);
         double probability = Math.min(MAX_PROBABILITY, geo * timeFactor);
 
-        boolean landed = timeFactor >= 1 && geo > INFER_THRESHOLD;
-        ApproachGeometry g = new ApproachGeometry(height, vs, speed, cand.distanceM,
+        ApproachGeometry g = new ApproachGeometry(height, r.vs, r.speed, cand.distanceM,
                 cand.crossTrackM, cand.headingDiffDeg, glideDev, goAround,
                 cand.airportIcao, cand.ident);
-
-        if (landed) {
-            double[] park = cand.headingDeg != null && cand.lengthM != null
-                    ? destinationPoint(cand.thrLat, cand.thrLon, cand.headingDeg, cand.lengthM * PARK_FRACTION)
-                    : new double[]{cand.thrLat, cand.thrLon};
-            double radius = cand.lengthM != null
-                    ? Math.max(cand.lengthM / 2, MIN_LANDED_RADIUS_M) : POINT_LANDED_RADIUS_M;
-            return new GapEstimate(TrackState.LANDED_INFERRED, probability, probability, park[0], park[1],
-                    radius, at, cand.airportIcao, cand.ident, touchdownAt, g, MODEL);
+        if (timeFactor >= 1 && geo > INFER_THRESHOLD) {
+            return landed(cand, probability, r.at, touchdownAt, g);
         }
+        return stillAirborne(r, cand, geo, probability, touchdownAt, g);
+    }
 
-        // Still in the air: dead-reckon. An aircraft that looks like it is landing does not
-        // overfly its runway, so it stops at the threshold; a level overflight keeps going.
-        double dist = speed * elapsedS;
-        if (trackDeg != null && geo >= INFER_THRESHOLD) {
-            double[] w = toXY(cand.thrLat, cand.thrLon, p0Lat, p0Lon);
-            double tx = Math.sin(Math.toRadians(trackDeg));
-            double ty = Math.cos(Math.toRadians(trackDeg));
-            dist = Math.min(dist, Math.max(0, w[0] * tx + w[1] * ty));
+    private static void requireUsable(GapInput in) {
+        if (in == null || in.now() == null) throw notEnoughInput();
+        if (in.recent() == null || in.recent().isEmpty()) throw notEnoughInput();
+    }
+
+    private static IllegalArgumentException notEnoughInput() {
+        return new IllegalArgumentException("estimate needs at least one recent point and now");
+    }
+
+    /** Where the filter puts the aircraft at its last report, how it moves, and its 95% radius at "now". */
+    private record Reckoning(double lat, double lon, double speed, Double trackDeg, Double vs,
+                             Double altitude, double elapsedS, double flightRadius, Instant at) {
+    }
+
+    private static Reckoning reckon(List<TrackPoint> pts, TrackPoint last, Instant now) {
+        double elapsedS = Math.max(0, Duration.between(last.observedAt(), now).toMillis() / 1000.0);
+        Double altitude = lastKnownAltitude(pts);
+        double accelSigma = accelSigma(altitude);
+        Filtered f = filter(pts, last, accelSigma);
+        double lat = last.lat() + Math.toDegrees(f.y.p / EARTH_RADIUS_M);
+        double lon = wrapLon(last.lon() + Math.toDegrees(f.x.p / (EARTH_RADIUS_M * Math.cos(Math.toRadians(last.lat())))));
+        double speed = Math.hypot(f.x.v, f.y.v);
+        return new Reckoning(lat, lon, speed, trackDeg(f, speed, last), lastVerticalRate(pts), altitude,
+                elapsedS, flightRadius(f, elapsedS, accelSigma), now.truncatedTo(ChronoUnit.MILLIS));
+    }
+
+    /** The filtered track, or the last reported one when too slow to tell. */
+    private static Double trackDeg(Filtered f, double speed, TrackPoint last) {
+        if (speed >= MIN_TRACK_SPEED_MS) return normalize360(Math.toDegrees(Math.atan2(f.x.v, f.y.v)));
+        if (last.trackDeg() != null) return normalize360(last.trackDeg());
+        return null;
+    }
+
+    /** Predicted covariance at "now" -> 95% radius. */
+    private static double flightRadius(Filtered f, double elapsedS, double accelSigma) {
+        Axis px = f.x.copy();
+        Axis py = f.y.copy();
+        px.predict(elapsedS, accelSigma * accelSigma);
+        py.predict(elapsedS, accelSigma * accelSigma);
+        return Math.max(MIN_RADIUS_M, RADIUS_SIGMA_FACTOR * Math.sqrt(Math.max(px.ppp, py.ppp)));
+    }
+
+    /** No runway or destination to land on: dead-reckon along the track. */
+    private static GapEstimate withoutCandidate(Reckoning r) {
+        double[] pos = deadReckon(r, r.speed * r.elapsedS);
+        ApproachGeometry g = new ApproachGeometry(null, r.vs, r.speed, null, null, null, null, null, null, null);
+        return new GapEstimate(TrackState.COVERAGE_LOST, 0, 1, pos[0], pos[1], r.flightRadius,
+                r.at, null, null, null, g, MODEL);
+    }
+
+    private static GapEstimate landed(Candidate cand, double probability, Instant at, Instant touchdownAt,
+                                      ApproachGeometry g) {
+        double[] park = parkPoint(cand);
+        return new GapEstimate(TrackState.LANDED_INFERRED, probability, probability, park[0], park[1],
+                landedRadius(cand), at, cand.airportIcao, cand.ident, touchdownAt, g, MODEL);
+    }
+
+    private static double[] parkPoint(Candidate cand) {
+        if (cand.headingDeg == null || cand.lengthM == null) return new double[]{cand.thrLat, cand.thrLon};
+        return destinationPoint(cand.thrLat, cand.thrLon, cand.headingDeg, cand.lengthM * PARK_FRACTION);
+    }
+
+    private static double landedRadius(Candidate cand) {
+        if (cand.lengthM == null) return POINT_LANDED_RADIUS_M;
+        return Math.max(cand.lengthM / 2, MIN_LANDED_RADIUS_M);
+    }
+
+    /**
+     * Still in the air: dead-reckon. An aircraft that looks like it is landing does not
+     * overfly its runway, so it stops at the threshold; a level overflight keeps going.
+     */
+    private static GapEstimate stillAirborne(Reckoning r, Candidate cand, double geo, double probability,
+                                             Instant touchdownAt, ApproachGeometry g) {
+        double dist = r.speed * r.elapsedS;
+        if (r.trackDeg != null && geo >= INFER_THRESHOLD) {
+            dist = Math.min(dist, distanceToThreshold(r, cand));
         }
-        double[] pos = trackDeg == null ? new double[]{p0Lat, p0Lon}
-                : destinationPoint(p0Lat, p0Lon, trackDeg, dist);
+        double[] pos = deadReckon(r, dist);
         return new GapEstimate(TrackState.COVERAGE_LOST, probability, 1 - probability, pos[0], pos[1],
-                flightRadius, at, cand.airportIcao, cand.ident, touchdownAt, g, MODEL);
+                r.flightRadius, r.at, cand.airportIcao, cand.ident, touchdownAt, g, MODEL);
+    }
+
+    /** How far along the track the threshold is (0 once passed). */
+    private static double distanceToThreshold(Reckoning r, Candidate cand) {
+        double[] w = toXY(cand.thrLat, cand.thrLon, r.lat, r.lon);
+        double tx = Math.sin(Math.toRadians(r.trackDeg));
+        double ty = Math.cos(Math.toRadians(r.trackDeg));
+        return Math.max(0, w[0] * tx + w[1] * ty);
+    }
+
+    private static double[] deadReckon(Reckoning r, double dist) {
+        if (r.trackDeg == null) return new double[]{r.lat, r.lon};
+        return destinationPoint(r.lat, r.lon, r.trackDeg, dist);
     }
 
     // ------------------------------------------------------------------ filter
@@ -353,60 +392,86 @@ public class CoverageGapEstimator {
 
     private Candidate pickCandidate(GapInput in, double lat, double lon, Double trackDeg, Double vs) {
         List<Runway> runways = in.nearbyRunways() == null ? List.of() : in.nearbyRunways();
-        Candidate best = null;
-        if (trackDeg != null) {
-            double tx = Math.sin(Math.toRadians(trackDeg));
-            double ty = Math.cos(Math.toRadians(trackDeg));
-            for (Runway r : runways) {
-                double[] w = toXY(r.thresholdLat(), r.thresholdLon(), lat, lon);
-                double ux = Math.sin(Math.toRadians(r.headingDeg()));
-                double uy = Math.cos(Math.toRadians(r.headingDeg()));
-                double along = w[0] * ux + w[1] * uy;          // > 0: aircraft is on the approach side
-                double cross = w[1] * ux - w[0] * uy;          // aircraft offset, + right of centreline
-                double hd = wrap180(trackDeg - r.headingDeg());
-                boolean ahead = w[0] * tx + w[1] * ty > 0;
-                if (!ahead || along <= 0 || along > MAX_APPROACH_DISTANCE_M) continue;
-                if (Math.abs(hd) > MAX_HEADING_DIFF_DEG) continue;
-                if (Math.abs(cross) > offsetLimit(along)) continue;
-                double rank = 0.5 * (1 - Math.abs(hd) / MAX_HEADING_DIFF_DEG)
-                        + 0.3 * Math.exp(-Math.abs(cross) / 500)
-                        + 0.2 * (1 - along / MAX_APPROACH_DISTANCE_M)
-                        + (matchesDestination(in, r) ? DESTINATION_RANK_BONUS : 0);
-                if (best == null || rank > best.rank) {
-                    best = fromRunway(Kind.ALIGNED, r, Math.hypot(w[0], w[1]), cross, hd);
-                    best.rank = rank;
-                }
-            }
-        }
+        Candidate best = trackDeg == null ? null : bestAligned(in, lat, lon, trackDeg, runways);
         if (best != null) return best;
         return fallback(in, lat, lon, trackDeg, vs, runways);
     }
 
+    /** The highest-ranked runway the aircraft is lined up with, or null. */
+    private static Candidate bestAligned(GapInput in, double lat, double lon, double trackDeg, List<Runway> runways) {
+        Candidate best = null;
+        for (Runway r : runways) {
+            Candidate c = alignedWith(in, r, lat, lon, trackDeg);
+            if (c == null) continue;
+            if (best == null || c.rank > best.rank) best = c;
+        }
+        return best;
+    }
+
+    /** The runway as an aligned candidate, or null when the aircraft is not on its approach. */
+    private static Candidate alignedWith(GapInput in, Runway r, double lat, double lon, double trackDeg) {
+        double[] w = toXY(r.thresholdLat(), r.thresholdLon(), lat, lon);
+        double along = alongRunway(w, r);   // > 0: aircraft is on the approach side
+        double cross = crossRunway(w, r);   // aircraft offset, + right of centreline
+        double hd = wrap180(trackDeg - r.headingDeg());
+        if (!isAhead(w, trackDeg)) return null;
+        if (along <= 0 || along > MAX_APPROACH_DISTANCE_M) return null;
+        if (Math.abs(hd) > MAX_HEADING_DIFF_DEG) return null;
+        if (Math.abs(cross) > offsetLimit(along)) return null;
+        Candidate c = fromRunway(Kind.ALIGNED, r, Math.hypot(w[0], w[1]), cross, hd);
+        c.rank = alignedRank(in, r, along, cross, hd);
+        return c;
+    }
+
+    private static double alignedRank(GapInput in, Runway r, double along, double cross, double hd) {
+        return 0.5 * (1 - Math.abs(hd) / MAX_HEADING_DIFF_DEG)
+                + 0.3 * Math.exp(-Math.abs(cross) / 500)
+                + 0.2 * (1 - along / MAX_APPROACH_DISTANCE_M)
+                + (matchesDestination(in, r) ? DESTINATION_RANK_BONUS : 0);
+    }
+
+    private static double alongRunway(double[] w, Runway r) {
+        return w[0] * Math.sin(Math.toRadians(r.headingDeg())) + w[1] * Math.cos(Math.toRadians(r.headingDeg()));
+    }
+
+    private static double crossRunway(double[] w, Runway r) {
+        return w[1] * Math.sin(Math.toRadians(r.headingDeg())) - w[0] * Math.cos(Math.toRadians(r.headingDeg()));
+    }
+
     /** No aligned runway: a descending aircraft within reach of its filed destination probably landed there. */
     private Candidate fallback(GapInput in, double lat, double lon, Double trackDeg, Double vs, List<Runway> runways) {
-        boolean destinationKnown = in.destinationIcao() != null
-                || (in.destinationLat() != null && in.destinationLon() != null);
-        if (!destinationKnown || vs == null || vs > -FALLBACK_MIN_DESCENT_MS) return null;
+        if (!descendingToKnownDestination(in, vs)) return null;
+        Candidate best = nearestDestinationRunway(in, lat, lon, trackDeg, runways);
+        if (best != null) return best;
+        return destinationPointCandidate(in, lat, lon, trackDeg);
+    }
 
+    private static boolean descendingToKnownDestination(GapInput in, Double vs) {
+        if (!destinationKnown(in) || vs == null) return false;
+        return vs <= -FALLBACK_MIN_DESCENT_MS;
+    }
+
+    private static Candidate nearestDestinationRunway(GapInput in, double lat, double lon, Double trackDeg,
+                                                      List<Runway> runways) {
         Candidate best = null;
         for (Runway r : runways) {
             if (!matchesDestination(in, r)) continue;
             double[] w = toXY(r.thresholdLat(), r.thresholdLon(), lat, lon);
             double d = Math.hypot(w[0], w[1]);
-            if (d > FALLBACK_MAX_DISTANCE_M || !isAhead(w, trackDeg)) continue;
+            if (!withinFallbackReach(w, d, trackDeg)) continue;
             if (best == null || d < best.distanceM) {
-                double ux = Math.sin(Math.toRadians(r.headingDeg()));
-                double uy = Math.cos(Math.toRadians(r.headingDeg()));
                 Double hd = trackDeg == null ? null : wrap180(trackDeg - r.headingDeg());
-                best = fromRunway(Kind.DESTINATION_RUNWAY, r, d, w[1] * ux - w[0] * uy, hd);
+                best = fromRunway(Kind.DESTINATION_RUNWAY, r, d, crossRunway(w, r), hd);
             }
         }
-        if (best != null) return best;
+        return best;
+    }
 
+    private static Candidate destinationPointCandidate(GapInput in, double lat, double lon, Double trackDeg) {
         if (in.destinationLat() == null || in.destinationLon() == null) return null;
         double[] w = toXY(in.destinationLat(), in.destinationLon(), lat, lon);
         double d = Math.hypot(w[0], w[1]);
-        if (d > FALLBACK_MAX_DISTANCE_M || !isAhead(w, trackDeg)) return null;
+        if (!withinFallbackReach(w, d, trackDeg)) return null;
         Candidate c = new Candidate();
         c.kind = Kind.DESTINATION_POINT;
         c.airportIcao = in.destinationIcao();
@@ -414,6 +479,10 @@ public class CoverageGapEstimator {
         c.thrLon = in.destinationLon();
         c.distanceM = d;
         return c;
+    }
+
+    private static boolean withinFallbackReach(double[] w, double distanceM, Double trackDeg) {
+        return distanceM <= FALLBACK_MAX_DISTANCE_M && isAhead(w, trackDeg);
     }
 
     private static Candidate fromRunway(Kind kind, Runway r, double distance, double cross, Double hd) {
@@ -493,42 +562,71 @@ public class CoverageGapEstimator {
 
     private static double geometricScore(Candidate c, Double height, Double vs, Double glideDev,
                                          double expectedHeight, boolean goAround, double speed, GapInput in) {
-        double alignment;
-        if (c.kind == Kind.ALIGNED) {
-            alignment = 0.5 * (1 - Math.abs(c.headingDiffDeg) / MAX_HEADING_DIFF_DEG)
-                    + 0.5 * Math.max(0, 1 - Math.abs(c.crossTrackM) / offsetLimit(c.distanceM));
-        } else {
-            alignment = FALLBACK_ALIGNMENT_SCORE;
-        }
-        double descent = vs == null ? UNKNOWN_SCORE
-                : clamp((-vs - DESCENT_ZERO_MS) / (DESCENT_FULL_MS - DESCENT_ZERO_MS), 0, 1);
-        if (height != null && height < FLARE_HEIGHT_M && vs != null && vs <= 0.5) {
-            descent = Math.max(descent, 0.8);
-        }
-        double heightScore = height == null ? UNKNOWN_SCORE
-                : clamp(1 - (Math.max(height, 0) - HEIGHT_FULL_M) / (HEIGHT_ZERO_M - HEIGHT_FULL_M), 0, 1);
-        double glide = glideDev == null ? UNKNOWN_SCORE
-                : Math.max(0, 1 - Math.abs(glideDev) / (150 + 0.3 * expectedHeight));
-        boolean destinationKnown = in.destinationIcao() != null
-                || (in.destinationLat() != null && in.destinationLon() != null);
-        double destination = !destinationKnown ? DESTINATION_UNKNOWN_SCORE
-                : (c.kind != Kind.ALIGNED || matchesCandidate(in, c) ? 1 : 0);
-
-        double geo = W_ALIGNMENT * alignment + W_DESCENT * descent + W_HEIGHT * heightScore
-                + W_GLIDE * glide + W_DESTINATION * destination;
+        double geo = W_ALIGNMENT * alignmentScore(c)
+                + W_DESCENT * descentScore(height, vs)
+                + W_HEIGHT * heightScore(height)
+                + W_GLIDE * glideScore(glideDev, expectedHeight)
+                + W_DESTINATION * destinationScore(c, in);
         if (c.kind != Kind.ALIGNED) geo *= FALLBACK_FACTOR;
-
-        if (height != null && height > CRUISE_HEIGHT_M) {
-            geo *= CRUISE_FACTOR;
-        } else if (goAround) {
-            geo *= GO_AROUND_FACTOR;
-        } else if (vs != null && vs > -DESCENT_ZERO_MS && (height == null || height >= FLARE_HEIGHT_M)) {
-            geo *= LEVEL_FACTOR; // level or climbing at some height: not a landing
-        }
+        geo *= notLandingFactor(height, vs, goAround);
         if (height == null && speed > UNKNOWN_HEIGHT_MAX_APPROACH_SPEED_MS) {
             geo = Math.min(geo, UNKNOWN_HEIGHT_FAST_CAP);
         }
         return clamp(geo, 0, 1);
+    }
+
+    private static double alignmentScore(Candidate c) {
+        if (c.kind != Kind.ALIGNED) return FALLBACK_ALIGNMENT_SCORE;
+        return 0.5 * (1 - Math.abs(c.headingDiffDeg) / MAX_HEADING_DIFF_DEG)
+                + 0.5 * Math.max(0, 1 - Math.abs(c.crossTrackM) / offsetLimit(c.distanceM));
+    }
+
+    private static double descentScore(Double height, Double vs) {
+        if (vs == null) return UNKNOWN_SCORE;
+        double descent = clamp((-vs - DESCENT_ZERO_MS) / (DESCENT_FULL_MS - DESCENT_ZERO_MS), 0, 1);
+        if (isFlaring(height, vs)) return Math.max(descent, 0.8);
+        return descent;
+    }
+
+    /** Below flare height and no longer climbing: a low descent rate is the flare, not level flight. */
+    private static boolean isFlaring(Double height, double vs) {
+        if (height == null || height >= FLARE_HEIGHT_M) return false;
+        return vs <= 0.5;
+    }
+
+    private static double heightScore(Double height) {
+        if (height == null) return UNKNOWN_SCORE;
+        return clamp(1 - (Math.max(height, 0) - HEIGHT_FULL_M) / (HEIGHT_ZERO_M - HEIGHT_FULL_M), 0, 1);
+    }
+
+    private static double glideScore(Double glideDev, double expectedHeight) {
+        if (glideDev == null) return UNKNOWN_SCORE;
+        return Math.max(0, 1 - Math.abs(glideDev) / (150 + 0.3 * expectedHeight));
+    }
+
+    private static double destinationScore(Candidate c, GapInput in) {
+        if (!destinationKnown(in)) return DESTINATION_UNKNOWN_SCORE;
+        if (c.kind != Kind.ALIGNED) return 1;
+        return matchesCandidate(in, c) ? 1 : 0;
+    }
+
+    /** Cruise height, a go-around, or level flight above the flare: each says this is not a landing. */
+    private static double notLandingFactor(Double height, Double vs, boolean goAround) {
+        if (height != null && height > CRUISE_HEIGHT_M) return CRUISE_FACTOR;
+        if (goAround) return GO_AROUND_FACTOR;
+        if (isLevelAboveFlare(height, vs)) return LEVEL_FACTOR;
+        return 1;
+    }
+
+    /** Level or climbing at some height (or at an unknown height). */
+    private static boolean isLevelAboveFlare(Double height, Double vs) {
+        if (vs == null || vs <= -DESCENT_ZERO_MS) return false;
+        return height == null || height >= FLARE_HEIGHT_M;
+    }
+
+    private static boolean destinationKnown(GapInput in) {
+        return in.destinationIcao() != null
+                || (in.destinationLat() != null && in.destinationLon() != null);
     }
 
     private static boolean matchesCandidate(GapInput in, Candidate c) {
@@ -544,49 +642,75 @@ public class CoverageGapEstimator {
      */
     private static boolean goAroundSignature(List<TrackPoint> pts, Double height) {
         if (height != null && height >= LOW_HEIGHT_M) return false;
-        int n = pts.size();
-        double[] rates = new double[n];
-        boolean[] known = new boolean[n];
-        for (int i = 0; i < n; i++) {
-            TrackPoint p = pts.get(i);
-            if (p.verticalRateMs() != null) {
-                rates[i] = p.verticalRateMs();
-                known[i] = true;
-            } else if (i > 0 && p.altitudeM() != null && pts.get(i - 1).altitudeM() != null) {
-                double dt = Duration.between(pts.get(i - 1).observedAt(), p.observedAt()).toMillis() / 1000.0;
-                if (dt >= 5) {
-                    rates[i] = (p.altitudeM() - pts.get(i - 1).altitudeM()) / dt;
-                    known[i] = true;
-                }
-            }
-        }
+        List<Double> rates = verticalRates(pts);
+        Double recentRate = recentMeanRate(rates);
+        if (climbingAfterDescent(rates, recentRate)) return true;
+        return acceleratingWithoutDescent(pts, recentRate);
+    }
+
+    /** Each report's vertical rate: reported, else the slope from the previous altitude at least 5 s earlier, else null. */
+    private static List<Double> verticalRates(List<TrackPoint> pts) {
+        List<Double> rates = new ArrayList<>(pts.size());
+        for (int i = 0; i < pts.size(); i++) rates.add(verticalRateAt(pts, i));
+        return rates;
+    }
+
+    private static Double verticalRateAt(List<TrackPoint> pts, int i) {
+        TrackPoint p = pts.get(i);
+        if (p.verticalRateMs() != null) return p.verticalRateMs();
+        if (i == 0 || p.altitudeM() == null) return null;
+        TrackPoint prev = pts.get(i - 1);
+        if (prev.altitudeM() == null) return null;
+        double dt = secondsBetween(prev, p);
+        if (dt < 5) return null;
+        return (p.altitudeM() - prev.altitudeM()) / dt;
+    }
+
+    /** Mean of the last two known rates (or the only one), null when none is known. */
+    private static Double recentMeanRate(List<Double> rates) {
         double sum = 0;
         int count = 0;
-        for (int i = n - 1; i >= 0 && count < 2; i--) {
-            if (known[i]) { sum += rates[i]; count++; }
+        for (int i = rates.size() - 1; i >= 0 && count < 2; i--) {
+            if (rates.get(i) == null) continue;
+            sum += rates.get(i);
+            count++;
         }
-        boolean climbingNow = count > 0 && sum / count > GO_AROUND_CLIMB_MS;
-        if (climbingNow) {
-            boolean descendedEarlier = false;
-            for (int i = 0; i < n; i++) {
-                if (known[i] && rates[i] < -GO_AROUND_DESCENT_MS) descendedEarlier = true;
-                if (descendedEarlier && known[i] && rates[i] > GO_AROUND_CLIMB_MS) return true;
-            }
-        }
-        // Accelerating over the last minute while not descending
-        TrackPoint lastP = pts.get(n - 1);
-        if (lastP.groundSpeedMs() != null && !(count > 0 && sum / count < -GO_AROUND_DESCENT_MS)) {
-            for (int i = n - 2; i >= 0; i--) {
-                TrackPoint p = pts.get(i);
-                double dt = Duration.between(p.observedAt(), lastP.observedAt()).toMillis() / 1000.0;
-                if (dt > GO_AROUND_WINDOW_S) break;
-                if (p.groundSpeedMs() != null && dt >= 20
-                        && (lastP.groundSpeedMs() - p.groundSpeedMs()) / dt > GO_AROUND_ACCEL_MS2) {
-                    return true;
-                }
-            }
+        return count == 0 ? null : sum / count;
+    }
+
+    /** Climbing now, after a descent earlier in the window. */
+    private static boolean climbingAfterDescent(List<Double> rates, Double recentRate) {
+        if (recentRate == null || recentRate <= GO_AROUND_CLIMB_MS) return false;
+        boolean descendedEarlier = false;
+        for (Double rate : rates) {
+            if (rate == null) continue;
+            if (rate < -GO_AROUND_DESCENT_MS) descendedEarlier = true;
+            if (descendedEarlier && rate > GO_AROUND_CLIMB_MS) return true;
         }
         return false;
+    }
+
+    /** Accelerating over the last minute while not descending. */
+    private static boolean acceleratingWithoutDescent(List<TrackPoint> pts, Double recentRate) {
+        TrackPoint last = pts.get(pts.size() - 1);
+        if (last.groundSpeedMs() == null) return false;
+        if (recentRate != null && recentRate < -GO_AROUND_DESCENT_MS) return false;
+        for (int i = pts.size() - 2; i >= 0; i--) {
+            TrackPoint p = pts.get(i);
+            double dt = secondsBetween(p, last);
+            if (dt > GO_AROUND_WINDOW_S) return false;
+            if (acceleratedSince(p, last, dt)) return true;
+        }
+        return false;
+    }
+
+    private static boolean acceleratedSince(TrackPoint earlier, TrackPoint last, double dt) {
+        if (earlier.groundSpeedMs() == null || dt < 20) return false;
+        return (last.groundSpeedMs() - earlier.groundSpeedMs()) / dt > GO_AROUND_ACCEL_MS2;
+    }
+
+    private static double secondsBetween(TrackPoint a, TrackPoint b) {
+        return Duration.between(a.observedAt(), b.observedAt()).toMillis() / 1000.0;
     }
 
     // -------------------------------------------------------------- kinematics

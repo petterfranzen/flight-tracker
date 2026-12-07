@@ -53,8 +53,19 @@ public record LiveAircraft(
         Double estimatedLatitude,
         Double estimatedLongitude,
         Instant estimatedAt,
-        GapEstimate gap
+        GapEstimate gap,
+        Integer category
 ) {
+    /** Back-compat for the call sites that predate OpenSky's extended category (index 17). */
+    public LiveAircraft(long id, String icao24, String callsign, Instant observedAt, double latitude,
+                        double longitude, Double altitudeM, Double velocityMs, Double headingDeg,
+                        Double verticalRateMs, boolean onGround, String agentSource, Instant landedSince,
+                        Double estimatedLatitude, Double estimatedLongitude, Instant estimatedAt, GapEstimate gap) {
+        this(id, icao24, callsign, observedAt, latitude, longitude, altitudeM, velocityMs, headingDeg,
+                verticalRateMs, onGround, agentSource, landedSince, estimatedLatitude, estimatedLongitude,
+                estimatedAt, gap, null);
+    }
+
     public double displayLatitude() {
         return estimatedLatitude != null ? estimatedLatitude : latitude;
     }

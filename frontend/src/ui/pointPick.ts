@@ -20,9 +20,15 @@ import "../components/PointPick.css";
 
 /** Half-width of the line-of-sight cone, degrees. */
 export const CONE_DEG = 15;
-/** Planes further than this are not something you can point at. */
-export const MAX_RANGE_KM = 100;
-export const MAX_CANDIDATES = 5;
+/**
+ * Planes further than this are not something you can point at: beyond it a
+ * cruising plane sits only a few degrees above the horizon, so it cannot be
+ * picked out of the scene.
+ */
+export const MAX_RANGE_KM = 50;
+export const MAX_CANDIDATES = 3;
+/** How old an observation may be before it is a guess, not where the plane is. */
+export const MAX_AGE_S = 60;
 /** The list is rebuilt at most this often while the heading moves. */
 const RENDER_MS = 250;
 
@@ -50,13 +56,31 @@ export function bearingDeg(lat1: number, lon1: number, lat2: number, lon2: numbe
   return (Math.atan2(y, x) / RAD + 360) % 360;
 }
 
+/**
+ * A marker we can be confident is really there: an observed fix, not an
+ * estimate, and fresh enough that the plane is still about where it reports.
+ * `state` is absent on markers from older or partial sources, so a marker
+ * without it counts as observed unless it is explicitly on the ground.
+ */
+function isConfident(m: LiveMarker, now: number): boolean {
+  const observed = m.state === "LIVE" || (m.state == null && m.onGround !== true);
+  const at = Date.parse(m.observedAt);
+  return observed && Number.isFinite(at) && now - at <= MAX_AGE_S * 1000;
+}
+
 /** The planes inside the cone around `heading`, nearest in angle first. */
-export function rankCandidates(markers: Iterable<LiveMarker>, user: { lat: number; lon: number }, heading: number): Candidate[] {
+export function rankCandidates(
+  markers: Iterable<LiveMarker>,
+  user: { lat: number; lon: number },
+  heading: number,
+  now: number = Date.now(),
+): Candidate[] {
   const seen = new Set<string>();
   const out: Candidate[] = [];
   for (const m of markers) {
     if (seen.has(m.icao24)) continue;
     seen.add(m.icao24);
+    if (!isConfident(m, now)) continue;
     const d = distanceKm(user.lat, user.lon, m.latitude, m.longitude);
     if (d > MAX_RANGE_KM) continue;
     const diff = Math.abs(bearingDeg(user.lat, user.lon, m.latitude, m.longitude) - heading) % 360;
@@ -99,7 +123,7 @@ function cameraIcon(): SVGElement {
 }
 
 /**
- * Mounts the entry button at the foot of the flight search panel in `root`
+ * Mounts the entry button at the top of the flight search panel in `root`
  * (the control stack): "near flight search", and on a phone it adds no FAB to
  * a stack that already fills the left edge. `livePlanes` returns the aircraft
  * the app holds right now (the drawn markers and the overview set); it is
@@ -113,7 +137,7 @@ export function mount(root: HTMLElement, store: AppStore, livePlanes: () => Iter
     "Point at a plane",
   );
   const container = h("div", { className: "point-pick" }, button);
-  (root.querySelector<HTMLElement>(".flight-search-panel") ?? root).appendChild(container);
+  (root.querySelector<HTMLElement>(".flight-search-pick") ?? root).appendChild(container);
 
   let overlay: HTMLElement | null = null;
   let modal: ModalHandle | null = null;
@@ -233,48 +257,55 @@ export function mount(root: HTMLElement, store: AppStore, livePlanes: () => Iter
     }, RENDER_MS);
   }
 
-  function render(): void {
-    if (!overlay) return;
-    headingOut.textContent = heading == null ? "Heading —" : `Heading ${Math.round(heading) % 360}°`;
-
-    let message = geoNote || orientationNote;
-    let candidates: Candidate[] = [];
-    if (!message) {
-      if (!user) message = "Finding your location…";
-      else if (heading == null) message = "Waiting for the compass… Hold the phone upright and move it in a figure eight if it stays empty.";
-      else {
-        candidates = rankCandidates(livePlanes(), user, heading);
-        if (candidates.length === 0) message = `No aircraft within ±${CONE_DEG}°. Turn slowly, or zoom the map to your area first.`;
-      }
+  /** What the status line says, and the planes to list (none until the position and heading are known). */
+  function pickState(): { message: string; candidates: Candidate[] } {
+    const note = geoNote || orientationNote;
+    if (note) return { message: note, candidates: [] };
+    if (!user) return { message: "Finding your location…", candidates: [] };
+    if (heading == null) {
+      return { message: "Waiting for the compass… Hold the phone upright and move it in a figure eight if it stays empty.", candidates: [] };
     }
-    status.textContent = [message, cameraNote].filter(Boolean).join(" ");
+    const candidates = rankCandidates(livePlanes(), user, heading);
+    if (candidates.length === 0) return { message: "No plane we can see clearly in that direction. Turn slowly.", candidates };
+    return { message: "", candidates };
+  }
 
+  function candidateItem(c: Candidate): HTMLElement {
+    const name = c.marker.callsign?.trim() || c.marker.icao24.toUpperCase();
+    const km = c.distanceKm < 10 ? c.distanceKm.toFixed(1) : String(Math.round(c.distanceKm));
+    return h(
+      "li",
+      null,
+      h(
+        "button",
+        {
+          type: "button",
+          className: "point-pick-candidate",
+          "data-icao24": c.marker.icao24,
+          "aria-label": `Select ${name}, ${km} kilometres away`,
+          onClick: () => choose(c.marker),
+        },
+        h("span", { className: "point-pick-callsign" }, name),
+        h("span", { className: "point-pick-distance" }, `${km} km`),
+      ),
+    );
+  }
+
+  /** Rebuilds the list only when the planes or their rounded distances changed. */
+  function renderList(candidates: Candidate[]): void {
     const key = candidates.map((c) => `${c.marker.icao24}:${Math.round(c.distanceKm)}`).join(",");
     if (key === lastKey) return;
     lastKey = key;
     clear(list);
-    for (const c of candidates) {
-      const name = c.marker.callsign?.trim() || c.marker.icao24.toUpperCase();
-      const km = c.distanceKm < 10 ? c.distanceKm.toFixed(1) : String(Math.round(c.distanceKm));
-      list.appendChild(
-        h(
-          "li",
-          null,
-          h(
-            "button",
-            {
-              type: "button",
-              className: "point-pick-candidate",
-              "data-icao24": c.marker.icao24,
-              "aria-label": `Select ${name}, ${km} kilometres away`,
-              onClick: () => choose(c.marker),
-            },
-            h("span", { className: "point-pick-callsign" }, name),
-            h("span", { className: "point-pick-distance" }, `${km} km`),
-          ),
-        ),
-      );
-    }
+    for (const c of candidates) list.appendChild(candidateItem(c));
+  }
+
+  function render(): void {
+    if (!overlay) return;
+    headingOut.textContent = heading == null ? "Heading —" : `Heading ${Math.round(heading) % 360}°`;
+    const { message, candidates } = pickState();
+    status.textContent = [message, cameraNote].filter(Boolean).join(" ");
+    renderList(candidates);
   }
 
   function open(): void {

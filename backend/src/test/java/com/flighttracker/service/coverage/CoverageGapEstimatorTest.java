@@ -132,6 +132,39 @@ class CoverageGapEstimatorTest {
         }
     }
 
+    @Test
+    void levelLowApproachThatSpeedsUpIsAGoAround() {
+        double[] a0 = dest(R19R.thresholdLat(), R19R.thresholdLon(), 13.5, 3_300);
+        List<TrackPoint> pts = new ArrayList<>(backwards(a0, 193.5, 70, ESSA_ELEV + 200, 0, LOSS.minusSeconds(30), 30, 15));
+        double[] pos = a0;
+        double gs = 70;
+        for (int i = 1; i <= 3; i++) {
+            gs += 5;
+            pos = dest(pos[0], pos[1], 193.5, gs * 10);
+            pts.add(new TrackPoint(LOSS.minusSeconds(30).plusSeconds(10L * i), pos[0], pos[1], ESSA_ELEV + 200, gs, 193.5, 0.0, false));
+        }
+        GapEstimate e = estimator.estimate(input(pts, ESSA, LOSS.plusSeconds(60)));
+        assertThat(e.geometry().goAroundSignature()).isTrue();
+    }
+
+    @Test
+    void climbAfterDescentIsSeenFromAltitudesAlone() {
+        double[] a0 = dest(R19R.thresholdLat(), R19R.thresholdLon(), 13.5, 3_300);
+        List<TrackPoint> pts = new ArrayList<>();
+        for (TrackPoint p : backwards(a0, 193.5, 72, ESSA_ELEV + 100, -3.5, LOSS.minusSeconds(30), 30, 15)) {
+            pts.add(new TrackPoint(p.observedAt(), p.lat(), p.lon(), p.altitudeM(), p.groundSpeedMs(), p.trackDeg(), null, false));
+        }
+        double[] pos = a0;
+        double alt = ESSA_ELEV + 100;
+        for (int i = 1; i <= 3; i++) {
+            alt += 5 * 10;
+            pos = dest(pos[0], pos[1], 193.5, 72 * 10);
+            pts.add(new TrackPoint(LOSS.minusSeconds(30).plusSeconds(10L * i), pos[0], pos[1], alt, 72.0, 193.5, null, false));
+        }
+        GapEstimate e = estimator.estimate(input(pts, ESSA, LOSS.plusSeconds(60)));
+        assertThat(e.geometry().goAroundSignature()).isTrue();
+    }
+
     // ------------------------------------------------------------ scenario 3
 
     @Test
@@ -330,6 +363,26 @@ class CoverageGapEstimatorTest {
         List<TrackPoint> descendingFar = backwards(far, 193.5, 80, 600, -4, LOSS, 40, 15);
         assertThat(estimator.estimate(new GapInput(descendingFar, List.of(), "ESSA", arp[0], arp[1], LOSS.plusSeconds(1200)))
                 .landingProbability()).isEqualTo(0.0);
+    }
+
+    @Test
+    void descendingTowardItsDestinationOffEveryApproachFallsBackToTheNearestDestinationRunway() {
+        // 10 km west of 19R's threshold, flying east: lined up with no runway
+        double[] loss = dest(R19R.thresholdLat(), R19R.thresholdLon(), 270, 10_000);
+        List<TrackPoint> pts = backwards(loss, 90, 80, ESSA_ELEV + 600, -4, LOSS, 40, 15);
+        GapEstimate e = estimator.estimate(new GapInput(pts, ESSA, "ESSA", null, null, LOSS.plusSeconds(60)));
+        assertThat(e.landingAirportIcao()).isEqualTo("ESSA");
+        assertThat(e.landingRunway()).isNotNull();
+        assertThat(e.geometry().headingDiffDeg()).isNotNull();
+    }
+
+    @Test
+    void noRunwayListIsTreatedAsNoRunways() {
+        double[] loss = dest(R19R.thresholdLat(), R19R.thresholdLon(), 13.5, 8_000);
+        List<TrackPoint> pts = backwards(loss, 193.5, 75, ESSA_ELEV + 450, -3.5, LOSS, 40, 15);
+        GapEstimate e = estimator.estimate(input(pts, null, LOSS.plusSeconds(600)));
+        assertThat(e.state()).isEqualTo(TrackState.COVERAGE_LOST);
+        assertThat(e.landingProbability()).isEqualTo(0.0);
     }
 
     @Test

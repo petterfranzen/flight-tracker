@@ -3,7 +3,7 @@ import { h, clear, type Attrs } from "./h";
 
 const DEBOUNCE_MS = 250;
 
-/** What differs between the search boxes of the flight-search panel. */
+/** The configuration of a SearchBox (the flight-search panel's airport box). */
 export interface SearchBoxConfig {
   /** Attributes of the text input (its `aria-controls` must name `listboxId`). */
   inputAttrs: Attrs;
@@ -15,10 +15,6 @@ export interface SearchBoxConfig {
   attach: (list: HTMLElement) => void;
   onChoose: (p: FlightPosition) => void;
   onEscape: () => void;
-  /** Runs first in every render (rows this box's query drives outside its own list). */
-  beforeRender?: () => void;
-  /** True when something else already lists a match, so "No matching flights" would be wrong. */
-  hasOtherMatches?: () => boolean;
 }
 
 const ARROW_STEP: ReadonlyMap<string, number> = new Map([
@@ -47,8 +43,9 @@ function statusRow(text: string): HTMLElement {
 
 /**
  * One combobox of the flight-search panel: a text input, its debounced
- * query, and the results listbox with keyboard navigation. The flight-number
- * box and the airport box are two of these with different configs.
+ * query, and the results listbox with keyboard navigation. The airport box
+ * is one; the flight-number field is a form instead (it searches the
+ * schedule on submit, see flightSearch.ts).
  */
 export class SearchBox {
   readonly input: HTMLInputElement;
@@ -98,7 +95,6 @@ export class SearchBox {
 
   render(): void {
     const showDropdown = this.open && this.query.trim().length > 0;
-    this.config.beforeRender?.();
     clear(this.list);
     if (showDropdown) this.fillList();
     else this.list.remove();
@@ -173,9 +169,7 @@ export class SearchBox {
 
   private statusText(): string | null {
     if (this.results.length > 0) return null;
-    if (this.loading) return "Searching…";
-    // A match listed elsewhere is a result too: don't say "none" when one is listed.
-    return this.config.hasOtherMatches?.() ? null : "No matching flights";
+    return this.loading ? "Searching…" : "No matching flights";
   }
 
   private resultRow(p: FlightPosition, i: number): HTMLElement {

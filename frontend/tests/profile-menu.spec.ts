@@ -1,5 +1,6 @@
 import { expect, test, type Page, type Request } from "@playwright/test";
 import { mockFlightApi, waitForMapReady } from "./helpers";
+import { DEV_URL } from "./ports";
 
 // The sign-in UI (src/ui/profileMenu.ts, section9-hq #261 step 7). Every
 // request is mocked; the sign-in links are checked, never followed.
@@ -39,7 +40,7 @@ async function open(page: Page, status: 200 | 401 | "off", baseURL: string | und
   await page.route("**/api/auth/logout", (route) => route.fulfill({ status: 204 }));
   if (status === 200) {
     await page.addInitScript((key) => localStorage.setItem(key, "1"), MERGED_KEY);
-    await page.context().addCookies([{ name: "XSRF-TOKEN", value: TOKEN, url: baseURL ?? "http://localhost:5174" }]);
+    await page.context().addCookies([{ name: "XSRF-TOKEN", value: TOKEN, url: baseURL ?? DEV_URL }]);
   }
   await page.goto("/");
   await waitForMapReady(page);

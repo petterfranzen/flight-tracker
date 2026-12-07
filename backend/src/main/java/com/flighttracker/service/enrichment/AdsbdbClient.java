@@ -93,17 +93,40 @@ public class AdsbdbClient {
     }
 
     public Optional<AircraftInfo> fetchAircraftInfo(String icao24) {
+        return lookupAircraft(icao24).info();
+    }
+
+    /** Outcome of an aircraft lookup — a miss is stampable, a failure isn't. */
+    public record AircraftLookup(LookupStatus status, Optional<AircraftInfo> info) {
+        static AircraftLookup of(LookupStatus status) {
+            return new AircraftLookup(status, Optional.empty());
+        }
+    }
+
+    /**
+     * Same lookup as fetchAircraftInfo, but says *why* nothing came back,
+     * mirroring lookupRoute: NOT_FOUND (adsbdb answered and has no record
+     * for this icao24 — 404, or a 200 with no usable fields) is a real
+     * answer; THROTTLED (429) and FAILED (anything else: 5xx, timeout, I/O,
+     * parse) are not, and must not be recorded as if the aircraft had been
+     * looked up for good.
+     */
+    public AircraftLookup lookupAircraft(String icao24) {
         try {
             AdsbdbAircraftResponse body = client.get()
                     .uri("/aircraft/{icao24}", icao24)
                     .retrieve()
                     .body(AdsbdbAircraftResponse.class);
-            return aircraftOf(body).flatMap(Aircraft::toInfo);
+            return aircraftOf(body).flatMap(Aircraft::toInfo)
+                    .map(info -> new AircraftLookup(LookupStatus.FOUND, Optional.of(info)))
+                    .orElseGet(() -> AircraftLookup.of(LookupStatus.NOT_FOUND));
+        } catch (HttpClientErrorException.TooManyRequests e) {
+            return AircraftLookup.of(LookupStatus.THROTTLED);
         } catch (HttpClientErrorException.NotFound e) {
-            return Optional.empty();
+            return AircraftLookup.of(LookupStatus.NOT_FOUND);
         } catch (Exception e) {
             log.debug("adsbdb aircraft lookup failed for {}: {}", icao24, e.toString());
-            return Optional.empty();
+            return AircraftLookup.of(LookupStatus.FAILED);
         }
     }
 

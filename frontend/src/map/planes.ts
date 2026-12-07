@@ -1,5 +1,6 @@
 import type { ExpressionSpecification, GeoJSONSource } from "maplibre-gl";
 import type { FlightMap, MapHit, Point, RenderedPlane } from "./map";
+import { beats } from "./hit";
 import type { LiveMarker, SelectedPosition } from "../types/flight";
 import { canvas, cssToken, drawLabel, measureLabel, serveImages, withAlpha, type DrawnImage, type LabelStyle } from "./glImages";
 import { COMPACT_QUERY } from "../ui/a11y";
@@ -281,6 +282,103 @@ function recordGlidePerf(ms: number): void {
   if (ms > perf.glide.maxMs) perf.glide.maxMs = ms;
 }
 
+/** The callsign chip's image for `text`. */
+function drawCallsignChip(text: string, style: LabelStyle): DrawnImage {
+  const { width, height } = measureLabel(text, style);
+  const { ctx, done } = canvas(width, height, Math.max(2, window.devicePixelRatio || 1));
+  drawLabel(ctx, text, style, { x: 0, y: 0 });
+  return done();
+}
+
+/** The plane and halo images, drawn from the theme tokens, and the callsign chips (served on demand). */
+function addPlaneImages(map: FlightMap): void {
+  const gl = map.gl;
+  const colors: PlaneColors = {
+    marker: cssToken("--color-marker", "#3ce0ff"),
+    selected: cssToken("--color-marker-selected", "#ffb63c"),
+    watched: cssToken("--color-marker-watched", "#22d3a6"),
+    outline: cssToken("--color-plane-outline", "rgba(0, 0, 0, 0.7)"),
+    shadow: cssToken("--color-plane-shadow", "rgba(0, 0, 0, 0.6)"),
+  };
+  const add = (id: string, img: DrawnImage): void => {
+    gl.addImage(id, img.data, { pixelRatio: img.pixelRatio });
+  };
+  add("plane", drawPlane(colors.marker, colors, false));
+  add("plane-selected", drawPlane(colors.selected, colors, false));
+  add("plane-unknown", drawPlane(colors.marker, colors, true));
+  add("plane-watched", drawPlane(colors.watched, colors, false));
+  add("plane-watched-unknown", drawPlane(colors.watched, colors, true));
+  add("plane-halo", drawHalo(cssToken("--color-marker-halo", "#4db2ff")));
+
+  const labelStyle: LabelStyle = {
+    font: `700 11px ${cssToken("--font-data", "monospace")}`,
+    color: colors.selected,
+    background: cssToken("--color-label-bg", "rgba(5, 6, 8, 0.65)"),
+    padX: 4,
+    padY: 1,
+    radius: 0,
+    letterSpacing: "0.11px",
+  };
+  serveImages(map, LABEL_PREFIX, (text) => drawCallsignChip(text, labelStyle), labelStyle.font);
+}
+
+/** The layout shared by the plane layers: which dart image, rotated to the heading, at the zoom's size. */
+function planeLayout(mobile: boolean, selected: boolean) {
+  return {
+    "icon-image": (selected
+      ? ["case", ["get", "known"], "plane-selected", "plane-unknown"]
+      : [
+          "case",
+          ["get", "known"],
+          ["case", ["get", "watched"], "plane-watched", "plane"],
+          ["case", ["get", "watched"], "plane-watched-unknown", "plane-unknown"],
+        ]) as ExpressionSpecification,
+    "icon-rotate": ["get", "rot"] as ExpressionSpecification,
+    "icon-rotation-alignment": "map" as const,
+    "icon-size": iconSize(mobile, selected),
+    // Overlap is already decided (map/declutter.ts): draw every feature.
+    "icon-allow-overlap": true,
+    "icon-ignore-placement": true,
+  };
+}
+
+/** The two plane sources and the five plane layers, bottom to top. */
+function addPlaneLayers(gl: FlightMap["gl"], mobile: boolean, unselectedData: GeoJSON.Feature[], selectedData: GeoJSON.Feature[]): void {
+  gl.addSource(PLANES_SOURCE, { type: "geojson", data: { type: "FeatureCollection", features: unselectedData } });
+  gl.addSource(SELECTED_SOURCE, { type: "geojson", data: { type: "FeatureCollection", features: selectedData } });
+  gl.addLayer({
+    id: PLANES_LAYER,
+    type: "symbol",
+    source: PLANES_SOURCE,
+    filter: ["!", ["get", "entering"]],
+    layout: { ...planeLayout(mobile, false), "symbol-sort-key": ["get", "sort"] },
+    paint: { "icon-opacity": ["case", ["get", "dimmed"], DIMMED_OPACITY, 1] },
+  });
+  // A small batch of new arrivals, faded in together (see fadeIn).
+  gl.addLayer({ id: ENTERING_LAYER, type: "symbol", source: PLANES_SOURCE, filter: ["get", "entering"], layout: planeLayout(mobile, false), paint: { "icon-opacity": 1 } });
+  gl.addLayer({
+    id: HALO_LAYER,
+    type: "symbol",
+    source: SELECTED_SOURCE,
+    layout: { "icon-image": "plane-halo", "icon-size": iconSize(mobile, true), "icon-allow-overlap": true, "icon-ignore-placement": true },
+    paint: { "icon-opacity": HALO_OPACITY },
+  });
+  gl.addLayer({ id: SELECTED_LAYER, type: "symbol", source: SELECTED_SOURCE, layout: planeLayout(mobile, true) });
+  gl.addLayer({
+    id: LABEL_LAYER,
+    type: "symbol",
+    source: SELECTED_SOURCE,
+    layout: {
+      "icon-image": ["concat", LABEL_PREFIX, ["get", "cs"]],
+      "icon-anchor": "left",
+      "icon-allow-overlap": true,
+      "icon-ignore-placement": true,
+    },
+    // A paint property, so the gap to the plane follows its size every frame of a zoom.
+    paint: { "icon-translate": labelTranslate(mobile), "icon-translate-anchor": "viewport" },
+  });
+}
+
 /**
  * Draws the planes main.ts picks: unselected ones in one source (re-sent
  * with setData only when something drawn changed, never per frame), the
@@ -317,94 +415,8 @@ export function createPlaneLayer(map: FlightMap, onSelect: (p: LiveMarker) => vo
 
   map.whenStyleReady(() => {
     if (added || destroyed) return;
-    const colors: PlaneColors = {
-      marker: cssToken("--color-marker", "#3ce0ff"),
-      selected: cssToken("--color-marker-selected", "#ffb63c"),
-      watched: cssToken("--color-marker-watched", "#22d3a6"),
-      outline: cssToken("--color-plane-outline", "rgba(0, 0, 0, 0.7)"),
-      shadow: cssToken("--color-plane-shadow", "rgba(0, 0, 0, 0.6)"),
-    };
-    const add = (id: string, img: DrawnImage): void => {
-      gl.addImage(id, img.data, { pixelRatio: img.pixelRatio });
-    };
-    add("plane", drawPlane(colors.marker, colors, false));
-    add("plane-selected", drawPlane(colors.selected, colors, false));
-    add("plane-unknown", drawPlane(colors.marker, colors, true));
-    add("plane-watched", drawPlane(colors.watched, colors, false));
-    add("plane-watched-unknown", drawPlane(colors.watched, colors, true));
-    add("plane-halo", drawHalo(cssToken("--color-marker-halo", "#4db2ff")));
-
-    const labelStyle: LabelStyle = {
-      font: `700 11px ${cssToken("--font-data", "monospace")}`,
-      color: colors.selected,
-      background: cssToken("--color-label-bg", "rgba(5, 6, 8, 0.65)"),
-      padX: 4,
-      padY: 1,
-      radius: 0,
-      letterSpacing: "0.11px",
-    };
-    serveImages(
-      map,
-      LABEL_PREFIX,
-      (text) => {
-        const { width, height } = measureLabel(text, labelStyle);
-        const { ctx, done } = canvas(width, height, Math.max(2, window.devicePixelRatio || 1));
-        drawLabel(ctx, text, labelStyle, { x: 0, y: 0 });
-        return done();
-      },
-      labelStyle.font,
-    );
-
-    const mobile = mobileQuery.matches;
-    gl.addSource(PLANES_SOURCE, { type: "geojson", data: { type: "FeatureCollection", features: unselectedData } });
-    gl.addSource(SELECTED_SOURCE, { type: "geojson", data: { type: "FeatureCollection", features: selectedData } });
-    const planeLayout = (selected: boolean) => ({
-      "icon-image": (selected
-        ? ["case", ["get", "known"], "plane-selected", "plane-unknown"]
-        : [
-            "case",
-            ["get", "known"],
-            ["case", ["get", "watched"], "plane-watched", "plane"],
-            ["case", ["get", "watched"], "plane-watched-unknown", "plane-unknown"],
-          ]) as ExpressionSpecification,
-      "icon-rotate": ["get", "rot"] as ExpressionSpecification,
-      "icon-rotation-alignment": "map" as const,
-      "icon-size": iconSize(mobile, selected),
-      // Overlap is already decided (map/declutter.ts): draw every feature.
-      "icon-allow-overlap": true,
-      "icon-ignore-placement": true,
-    });
-    gl.addLayer({
-      id: PLANES_LAYER,
-      type: "symbol",
-      source: PLANES_SOURCE,
-      filter: ["!", ["get", "entering"]],
-      layout: { ...planeLayout(false), "symbol-sort-key": ["get", "sort"] },
-      paint: { "icon-opacity": ["case", ["get", "dimmed"], DIMMED_OPACITY, 1] },
-    });
-    // A small batch of new arrivals, faded in together (see fadeIn).
-    gl.addLayer({ id: ENTERING_LAYER, type: "symbol", source: PLANES_SOURCE, filter: ["get", "entering"], layout: planeLayout(false), paint: { "icon-opacity": 1 } });
-    gl.addLayer({
-      id: HALO_LAYER,
-      type: "symbol",
-      source: SELECTED_SOURCE,
-      layout: { "icon-image": "plane-halo", "icon-size": iconSize(mobile, true), "icon-allow-overlap": true, "icon-ignore-placement": true },
-      paint: { "icon-opacity": HALO_OPACITY },
-    });
-    gl.addLayer({ id: SELECTED_LAYER, type: "symbol", source: SELECTED_SOURCE, layout: planeLayout(true) });
-    gl.addLayer({
-      id: LABEL_LAYER,
-      type: "symbol",
-      source: SELECTED_SOURCE,
-      layout: {
-        "icon-image": ["concat", LABEL_PREFIX, ["get", "cs"]],
-        "icon-anchor": "left",
-        "icon-allow-overlap": true,
-        "icon-ignore-placement": true,
-      },
-      // A paint property, so the gap to the plane follows its size every frame of a zoom.
-      paint: { "icon-translate": labelTranslate(mobile), "icon-translate-anchor": "viewport" },
-    });
+    addPlaneImages(map);
+    addPlaneLayers(gl, mobileQuery.matches, unselectedData, selectedData);
     added = true;
   });
 
@@ -600,35 +612,37 @@ export function createPlaneLayer(map: FlightMap, onSelect: (p: LiveMarker) => vo
   // ---- hit testing and the test hook ----
   const planeLayers = [SELECTED_LAYER, PLANES_LAYER, ENTERING_LAYER];
 
-  map.addHitTarget((pt: Point): MapHit | null => {
+  /** A hit on plane `id` if `pt` is within `reach` px of where it is, on both axes. */
+  function planeHit(id: string, pt: Point, reach: number, selected: boolean): MapHit | null {
+    const p = latest.get(id);
+    if (!p) return null;
+    const at = map.project(p.latitude, p.longitude);
+    const dx = Math.abs(at.x - pt.x);
+    const dy = Math.abs(at.y - pt.y);
+    if (dx > reach || dy > reach) return null;
+    return { id: `plane:${id}`, priority: selected ? 0 : 1, distance: Math.hypot(dx, dy), activate: () => onSelect(latest.get(id) ?? p) };
+  }
+
+  /** The plane under `pt`: the selected one first, else the nearest. The whole icon box is the click target, as the DOM marker's was. */
+  function hitTestPlanes(pt: Point): MapHit | null {
     if (!added) return null;
     const mobile = mobileQuery.matches;
     const zoom = map.getZoom();
-    // The whole icon box is the click target, as the DOM marker's was.
     const half = planeIconSize(zoom, mobile, false) / 2;
     const halfSelected = planeIconSize(zoom, mobile, true) / 2;
+    const box: [[number, number], [number, number]] = [
+      [pt.x - halfSelected, pt.y - halfSelected],
+      [pt.x + halfSelected, pt.y + halfSelected],
+    ];
     let best: MapHit | null = null;
-    for (const f of gl.queryRenderedFeatures(
-      [
-        [pt.x - halfSelected, pt.y - halfSelected],
-        [pt.x + halfSelected, pt.y + halfSelected],
-      ],
-      { layers: planeLayers },
-    )) {
-      const id = f.properties.id as string;
-      const p = latest.get(id);
-      if (!p) continue;
+    for (const f of gl.queryRenderedFeatures(box, { layers: planeLayers })) {
       const selected = f.layer.id === SELECTED_LAYER;
-      const at = map.project(p.latitude, p.longitude);
-      const dx = Math.abs(at.x - pt.x);
-      const dy = Math.abs(at.y - pt.y);
-      const reach = selected ? halfSelected : half;
-      if (dx > reach || dy > reach) continue;
-      const hit: MapHit = { id: `plane:${id}`, priority: selected ? 0 : 1, distance: Math.hypot(dx, dy), activate: () => onSelect(latest.get(id) ?? p) };
-      if (!best || hit.priority < best.priority || (hit.priority === best.priority && hit.distance < best.distance)) best = hit;
+      const hit = planeHit(f.properties.id as string, pt, selected ? halfSelected : half, selected);
+      if (hit && beats(hit, best)) best = hit;
     }
     return best;
-  });
+  }
+  map.addHitTarget(hitTestPlanes);
 
   map.renderedPlanes = (): RenderedPlane[] => {
     if (!added) return [];

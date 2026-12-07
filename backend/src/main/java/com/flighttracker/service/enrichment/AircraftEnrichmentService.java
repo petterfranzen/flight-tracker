@@ -77,21 +77,28 @@ public class AircraftEnrichmentService {
 
     /** Blocking — only call this from a single user-triggered request, never in bulk. */
     public void enrichSynchronously(String icao24, String callsign) {
-        Optional<AircraftInfo> info = adsbdbClient.fetchAircraftInfo(icao24);
+        AdsbdbClient.AircraftLookup lookup = adsbdbClient.lookupAircraft(icao24);
         // Warms the callsign cache so the dossier/search have a route ready.
         callsignRoutes.resolve(callsign);
         // Aircraft is immutable (cloud migration A2) — no more
         // load/mutate-fields/save; updateEnrichment issues a single
         // targeted UPDATE, only touching the columns a lookup actually
-        // found a value for (see that method's own javadoc). Runs
-        // unconditionally, even when the lookup came back empty: it still
-        // needs to stamp metadataFetchedAt so a data-less aircraft (no
-        // adsbdb record) doesn't trigger a fresh external lookup every
-        // single time its dossier is viewed again. Route columns are no
-        // longer written (always null) — see the class javadoc.
-        aircraftRepository.updateEnrichment(icao24, info.orElse(null), clock.instant());
-        if (info.isEmpty()) {
-            log.debug("No aircraft metadata found for {}", icao24);
+        // found a value for (see that method's own javadoc).
+        //
+        // Only a real answer stamps metadataFetchedAt: FOUND (usable data)
+        // and NOT_FOUND (adsbdb answered and has no record) both mean the
+        // lookup is settled, so a data-less aircraft isn't re-queried on
+        // every dossier view. THROTTLED (429) and FAILED (5xx, timeout,
+        // I/O, parse) leave it null so the next dossier view retries — an
+        // adsbdb blip must not blank the registration/model/operator for
+        // as long as the row lives. Route columns are no longer written
+        // (always null) — see the class javadoc.
+        if (lookup.status() == AdsbdbClient.LookupStatus.FOUND
+                || lookup.status() == AdsbdbClient.LookupStatus.NOT_FOUND) {
+            aircraftRepository.updateEnrichment(icao24, lookup.info().orElse(null), clock.instant());
+        } else {
+            log.debug("adsbdb aircraft lookup for {} was {} — leaving metadataFetchedAt null to retry",
+                    icao24, lookup.status());
         }
     }
 

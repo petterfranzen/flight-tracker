@@ -10,6 +10,7 @@ import java.net.InetSocketAddress;
 import java.net.ServerSocket;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.function.Function;
 
@@ -20,7 +21,10 @@ import java.util.function.Function;
  */
 final class StubHttpServer implements AutoCloseable {
 
-    record Reply(int status, String json) {
+    record Reply(int status, String json, Map<String, String> headers) {
+        Reply(int status, String json) {
+            this(status, json, Map.of());
+        }
     }
 
     record Recorded(String method, String path, String contentType, String body) {
@@ -43,6 +47,11 @@ final class StubHttpServer implements AutoCloseable {
     /** Every request gets this status and JSON body. */
     void reply(int status, String json) {
         handler = request -> new Reply(status, json);
+    }
+
+    /** Every request gets this status and JSON body, plus these response headers (e.g. OpenSky's rate-limit ones). */
+    void reply(int status, String json, Map<String, String> headers) {
+        handler = request -> new Reply(status, json, headers);
     }
 
     void handle(Function<Recorded, Reply> newHandler) {
@@ -68,6 +77,7 @@ final class StubHttpServer implements AutoCloseable {
         Reply reply = handler.apply(recorded);
         byte[] bytes = reply.json().getBytes(StandardCharsets.UTF_8);
         exchange.getResponseHeaders().add("Content-Type", "application/json");
+        reply.headers().forEach((name, value) -> exchange.getResponseHeaders().add(name, value));
         exchange.sendResponseHeaders(reply.status(), bytes.length);
         try (OutputStream out = exchange.getResponseBody()) {
             out.write(bytes);

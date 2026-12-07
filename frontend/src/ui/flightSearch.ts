@@ -1,11 +1,14 @@
 import type { AppStore } from "../state/appState";
 import type { FlightPosition } from "../types/flight";
-import { searchFlights, searchFlightsByAirport, type ScheduledFlight } from "../api/flightApi";
-import { watchKey, watchedMatchesQuery, type WatchedFlight } from "../watchlist";
+import { searchFlights, searchFlightsByAirport, searchSchedule, type ScheduledFlight, type ScheduleQuery } from "../api/flightApi";
+import { watchKey, type WatchedFlight } from "../watchlist";
+import { notificationPermission, requestNotificationPermission } from "../notify/notifier";
+import { setFlightEnabled } from "../notify/state";
 import { h, clear } from "./h";
 import { activateModal, isPhone, type ModalHandle } from "./a11y";
 import { closeControlPanel, registerControlPanel, toggleControlPanel } from "./controlStack";
 import { SearchBox } from "./searchBox";
+import { hitsList, notifyBlock, rescrollWhenSettled, routeOf, searchQuery, watchedRow } from "./flightSearchRows";
 import "../components/FlightSearch.css";
 import "../components/ControlPanel.css";
 
@@ -19,108 +22,11 @@ function searchIconSvg(): SVGElement {
   return svg;
 }
 
-/** A watched flight's schedule row says it is in the air, on a known aircraft. */
-function isAirborne(row: ScheduledFlight | null): boolean {
-  return !!(row?.airborne && row.icao24);
-}
-
-/** One chip of the compact watched list under the search box. */
-function watchedChip(w: WatchedFlight, airborne: boolean, onClick: () => void): HTMLElement {
-  return h(
-    "button",
-    {
-      type: "button",
-      className: `flight-search-chip${airborne ? " flight-search-chip--airborne" : ""}`,
-      title: airborne ? `Go to ${w.flightNumber}` : `${w.flightNumber} · not airborne yet`,
-      onClick,
-    },
-    h("span", { className: "flight-search-chip-dot", "aria-hidden": "true" }),
-    w.flightNumber,
-  );
-}
-
-/** A watched flight listed first in the results; `onClick` is only set while it is airborne. */
-function watchedRow(w: WatchedFlight, airborne: boolean, onClick: () => void): HTMLElement {
-  return h(
-    "li",
-    {
-      className: `flight-search-option flight-search-option--watched${airborne ? " flight-search-option--airborne" : ""}`,
-      role: "option",
-      "aria-selected": "false",
-      onMousedown: (e: MouseEvent) => e.preventDefault(),
-      onClick,
-    },
-    h("span", { className: "flight-search-callsign" }, w.flightNumber),
-    h("span", { className: "flight-search-watched-status" }, airborne ? `${w.label} · airborne` : `${w.label} · not airborne yet`),
-  );
-}
-
 const PANEL_MODAL_ATTRS: Record<string, string> = { role: "dialog", "aria-modal": "true", "aria-label": "Search flights" };
 
-/**
- * Two independent search modes sharing one component: the flight-number/
- * callsign box and, right under it, an airport box (both always visible).
- * Both funnel into `selectAircraft`. Kept
- * fully self-contained (no store slots) — nothing outside this module ever
- * needs to know its query/open state, same as the original React version.
- */
-export function mount(root: HTMLElement, store: AppStore): () => void {
-  function choose(p: FlightPosition): void {
-    flightBox.reset();
-    airportBox.reset();
-    // Close first: closing the phone overlay hands focus back to its FAB, and
-    // the selection then moves it on to the dossier's heading (#421).
-    closeControlPanel("search");
-    input.value = "";
-    airportInput.value = "";
-    renderAll();
-    store.get("selectAircraft")(p);
-  }
-
-  function onEscape(): void {
-    closeControlPanel("search");
-    renderAll();
-  }
-
-  let mobilePanelOpen = false;
-  // The phone overlay is modal: focus is trapped in it and returned to the FAB
-  // on close (see a11y.ts). Null while the panel is closed or on desktop.
-  let trap: ModalHandle | null = null;
-
-  // --- watched flights: chips under the box, and listed first in the results ---
-  let watched: WatchedFlight[] = store.get("watchedFlights");
-  let watchedStatus: Record<string, ScheduledFlight | null> = store.get("watchedStatus");
-
-  function goToWatched(w: WatchedFlight): void {
-    store.get("goToWatched")(w);
-  }
-
-  // --- DOM ---
-  // The primary flight-number/callsign box.
-  const flightBox = new SearchBox({
-    inputAttrs: {
-      type: "text",
-      inputMode: "search",
-      className: "flight-search-input",
-      placeholder: "Search by flight number…",
-      role: "combobox",
-      "aria-controls": "flight-search-listbox",
-      "aria-autocomplete": "list",
-      "aria-label": "Search for a flight by number",
-    },
-    listboxId: "flight-search-listbox",
-    optionIdPrefix: "flight-search-option",
-    search: searchFlights,
-    attach: (list) => panel.insertBefore(list, airportPanel),
-    onChoose: choose,
-    onEscape,
-    beforeRender: renderWatchedRows,
-    hasOtherMatches: () => !watchedList.hidden,
-  });
-  const input = flightBox.input;
-
-  // The airport box.
-  const airportBox = new SearchBox({
+/** The airport box: live planes to or from an airport, by name, city, IATA or ICAO code. */
+function airportSearchBox(attach: (list: HTMLElement) => void, onChoose: (p: FlightPosition) => void, onEscape: () => void): SearchBox {
+  return new SearchBox({
     inputAttrs: {
       type: "text",
       className: "flight-search-input flight-search-airport-input",
@@ -128,104 +34,251 @@ export function mount(root: HTMLElement, store: AppStore): () => void {
       role: "combobox",
       "aria-controls": "flight-search-route-listbox",
       "aria-autocomplete": "list",
-      "aria-label": "Search by origin or destination airport (name, IATA or ICAO code)",
+      "aria-label": "Live flights to or from an airport (name, IATA or ICAO code)",
     },
     listboxId: "flight-search-route-listbox",
     optionIdPrefix: "flight-search-route-option",
     search: searchFlightsByAirport,
-    attach: (list) => airportPanel.appendChild(list),
-    onChoose: choose,
+    attach,
+    onChoose,
     onEscape,
   });
-  const airportInput = airportBox.input;
+}
 
-  const airportPanel = h("div", { className: "flight-search-airport" }, airportInput);
+/** The FAB's open state, label and watched-count badge. */
+function renderFab(fab: HTMLElement, count: number, open: boolean): void {
+  fab.setAttribute("aria-expanded", String(open));
+  fab.setAttribute("aria-label", open ? "Close search" : `Search flights${count ? `, ${count} watched` : ""}`);
+  let badge = fab.querySelector<HTMLElement>(".flight-search-count");
+  if (!count) return badge?.remove();
+  badge ??= fab.appendChild(h("span", { className: "flight-search-count", "aria-hidden": "true" }));
+  badge.textContent = String(count);
+}
 
-  // A compact watched list, reachable without opening the whole Watch panel:
-  // one chip per watched flight, under the search box.
-  const chips = h("div", { className: "flight-search-watched" });
-  const watchedList = h("ul", { className: "flight-search-results flight-search-results--watched", role: "listbox", id: "flight-search-watched-listbox" });
+/** Calls `handler` on every pointerdown outside `container`; returns the remover. */
+function onPointerDownOutside(container: HTMLElement, handler: () => void): () => void {
+  const listener = (e: PointerEvent): void => {
+    if (!container.contains(e.target as Node)) handler();
+  };
+  document.addEventListener("pointerdown", listener);
+  return () => document.removeEventListener("pointerdown", listener);
+}
 
+/** Both lookups for one query: the schedule (Swedavia boards) and, for a flight number, live callsigns. */
+async function runSearch(query: ScheduleQuery): Promise<{ rows: ScheduledFlight[]; live: FlightPosition[]; error: string | null }> {
+  const [schedule, live] = await Promise.allSettled([searchSchedule(query), query.flight ? searchFlights(query.flight) : Promise.resolve([])]);
+  const rows = schedule.status === "fulfilled" ? schedule.value : [];
+  // A plane a schedule row already offers (Go to) is not listed twice.
+  const listed = new Set(rows.map((r) => r.icao24).filter(Boolean));
+  return {
+    rows,
+    live: live.status === "fulfilled" ? live.value.filter((p) => !listed.has(p.icao24)) : [],
+    error: schedule.status === "rejected" ? (schedule.reason instanceof Error ? schedule.reason.message : "Search failed") : null,
+  };
+}
+
+/**
+ * The one search panel, behind the magnifier button (always shown inline on
+ * desktop). A flight number, or a From/To route, searches the Swedavia
+ * boards (/api/schedule/search): each hit can be watched, and offers Go to
+ * once airborne. A flight number also lists live planes with that callsign
+ * that no board knows. The airport box lists live planes to or from an
+ * airport, anywhere. "Point at a plane" (pointPick.ts mounts into
+ * .flight-search-pick) heads the panel, so it is never below the fold on a
+ * phone; the watched flights come right after the hits.
+ *
+ * The watch list itself lives in the store (state/appState.ts), so the map
+ * highlight, the departure toast and this panel read the same list and the
+ * same background-polled schedule rows (watchFollow.ts).
+ */
+export function mount(root: HTMLElement, store: AppStore): () => void {
+  let open = false; // the phone overlay; desktop always shows the panel
+  // The phone overlay is modal: focus trapped, Escape closes, focus returns to the FAB (a11y.ts).
+  let trap: ModalHandle | null = null;
+  let rows: ScheduledFlight[] = [];
+  let live: FlightPosition[] = [];
+  let searchedDate = "";
+  let message = "";
+  let searchSeq = 0;
+  let watched: WatchedFlight[] = store.get("watchedFlights");
+  let status: Record<string, ScheduledFlight | null> = store.get("watchedStatus");
+  // Which watched row's notification block is expanded; null when none is.
+  let notifyOpen: string | null = null;
+  // Set when a watch is added, so the next render brings its row into view
+  // (the list is chronological: newest is last).
+  let pendingScrollKey: string | null = null;
+
+  const today = new Date().toLocaleDateString("sv-SE", { timeZone: "Europe/Stockholm" });
+  const flightInput = h("input", {
+    type: "text",
+    inputMode: "search",
+    className: "flight-search-input",
+    placeholder: "Search by flight number…",
+    "aria-label": "Flight number",
+  });
+  const fromInput = h("input", { type: "text", className: "flight-search-from", placeholder: "From, e.g. LHR,LGW", "aria-label": "From airports" });
+  const toInput = h("input", { type: "text", className: "flight-search-to", placeholder: "To, e.g. ARN", "aria-label": "To airports" });
+  const dateInput = h("input", { type: "date", className: "flight-search-date", value: today, "aria-label": "Date" });
+
+  // --- actions ---
+  // Each closes the phone overlay first: it covers the map, and closing hands
+  // focus back to the FAB, which the selection then moves on to the dossier (#421).
+  function closeOnPhone(): void {
+    if (isPhone()) closeControlPanel("search");
+  }
+
+  function chooseLive(p: FlightPosition): void {
+    airportBox.reset();
+    airportBox.input.value = "";
+    airportBox.render();
+    closeOnPhone();
+    store.get("selectAircraft")(p);
+  }
+
+  function watch(f: ScheduledFlight): void {
+    const w: WatchedFlight = { flightNumber: f.flightNumber, date: searchedDate, airport: f.airport, label: routeOf(f) };
+    pendingScrollKey = watchKey(w);
+    store.get("watchFlight")(w);
+  }
+
+  /** The bell's "Notify me" click: the only place a permission prompt appears. */
+  async function enableNotifications(w: WatchedFlight): Promise<void> {
+    let perm = notificationPermission();
+    if (perm === "default") perm = await requestNotificationPermission();
+    if (perm === "granted") setFlightEnabled(watchKey(w), true);
+    renderWatched();
+  }
+
+  async function search(): Promise<void> {
+    const query = searchQuery({ flight: flightInput.value.trim(), from: fromInput.value.trim(), to: toInput.value.trim(), date: dateInput.value });
+    if (!query) {
+      message = "Enter a flight number, or both From and To";
+      return renderHits();
+    }
+    const seq = ++searchSeq;
+    message = "Searching…";
+    renderHits();
+    const result = await runSearch(query);
+    if (seq !== searchSeq) return; // a newer search has been sent since
+    ({ rows, live } = result);
+    searchedDate = query.date;
+    message = rows.length || live.length ? "" : (result.error ?? "No matching flights");
+    renderHits();
+  }
+
+  // --- DOM ---
+  const form = h(
+    "form",
+    { className: "flight-search-form", onSubmit: (e: Event) => { e.preventDefault(); void search(); } },
+    flightInput, h("div", { className: "flight-search-or" }, "or route"), fromInput, toInput, dateInput,
+    h("button", { type: "submit", className: "flight-search-submit" }, "Search"),
+  );
+  // role=status: a polite "Searching…", "No matching flights", a search error.
+  // One element from mount whose text changes (#421): a live region inserted with its text is often missed.
+  const messageEl = h("p", { className: "flight-search-message", role: "status" });
+  const hits = h("div"); // rebuilt after a search or a watch change (the form keeps focus)
+  const airportBox = airportSearchBox((list) => airportEl.appendChild(list), chooseLive, onEscape);
+  const airportEl = h("div", { className: "flight-search-airport" }, airportBox.input);
+  const watchedEl = h("div");
   const fab = h(
     "button",
-    {
-      type: "button",
-      className: "flight-search-fab control-stack-button",
-      "aria-controls": "flight-search-panel",
-      onClick: () => toggleControlPanel("search"),
-    },
+    { type: "button", className: "flight-search-fab control-stack-button", "aria-controls": "flight-search-panel", onClick: () => toggleControlPanel("search") },
     searchIconSvg(),
   );
-  const panelClose = h(
-    "button",
-    { type: "button", className: "flight-search-panel-close control-panel-close", onClick: () => closeControlPanel("search") },
-    "Close search ✕",
+  const panel = h(
+    "div",
+    { id: "flight-search-panel", className: "flight-search-panel control-panel" },
+    h("button", { type: "button", className: "flight-search-panel-close control-panel-close", onClick: () => closeControlPanel("search") }, "Close search ✕"),
+    // pointPick.ts appends its "Point at a plane" button here, at the top of the panel.
+    h("div", { className: "flight-search-pick" }),
+    h("span", { className: "flight-search-eyebrow" }, "Query // Flight No."),
+    form,
+    messageEl,
+    hits,
+    watchedEl,
+    airportEl,
+    airportBox.status,
   );
-  const eyebrow = h("span", { className: "flight-search-eyebrow" }, "Query // Flight No.");
-  const panel = h("div", { id: "flight-search-panel", className: "flight-search-panel control-panel" }, panelClose, eyebrow, input, chips, watchedList, airportPanel, flightBox.status, airportBox.status);
   const container = h("div", { className: "flight-search" }, fab, panel);
 
-  /** Watched flights matching the typed query, by IATA number (SK528) or ICAO callsign (SAS528). */
-  function watchedMatches(q: string): { w: WatchedFlight; row: ScheduledFlight | null }[] {
-    return watched
-      .map((w) => ({ w, row: watchedStatus[watchKey(w)] ?? null }))
-      .filter(({ w, row }) => watchedMatchesQuery(w, row, q));
-  }
-
-  function renderWatchedChips(): void {
-    clear(chips);
-    for (const w of watched) {
-      chips.appendChild(watchedChip(w, isAirborne(watchedStatus[watchKey(w)] ?? null), () => goToWatched(w)));
-    }
-    chips.hidden = watched.length === 0;
-  }
-
-  function renderWatchedRows(): void {
-    clear(watchedList);
-    const q = flightBox.query.trim();
-    const matches = flightBox.open && q ? watchedMatches(q) : [];
-    for (const { w, row } of matches) {
-      const airborne = isAirborne(row);
-      watchedList.appendChild(
-        watchedRow(w, airborne, () => {
-          if (airborne) goToWatched(w);
-        }),
-      );
-    }
-    watchedList.hidden = matches.length === 0;
-  }
-
-  function closeDropdowns(): void {
-    flightBox.open = false;
-    airportBox.open = false;
-  }
-
-  /** The one place the phone panel's open state is written: it must go through
-   * the shared stack so another panel never stays open underneath. */
-  function setOpen(next: boolean): void {
-    mobilePanelOpen = next;
-    if (!next) closeDropdowns();
-    renderAll();
-  }
-
-  function closeMobilePanel(): void {
+  function onEscape(): void {
     closeControlPanel("search");
   }
 
-  /**
-   * Keeps the focus trap in step with the panel's own open state: the phone
-   * overlay is modal (Tab stays inside, Escape closes, focus returns to the
-   * FAB), the desktop dropdown is not. Called from renderAll, so every path
-   * that opens or closes the panel (the FAB, the close button, a selection,
-   * Escape, a tap outside) goes through here.
-   */
+  // --- render: the shell, the hits and the watch list each only when their own
+  // state changed, so a background poll or a selection never rebuilds (and drops
+  // focus from) the hits ---
+  function renderHits(): void {
+    clear(hits);
+    if (messageEl.textContent !== message) messageEl.textContent = message;
+    if (!rows.length && !live.length) return;
+    hits.appendChild(
+      hitsList({
+        rows,
+        live,
+        watched,
+        date: searchedDate,
+        onWatch: watch,
+        onGotoRow: (f) => {
+          closeOnPhone();
+          store.get("goToFlight")(f);
+        },
+        onGotoLive: chooseLive,
+      }),
+    );
+  }
+
+  function renderWatched(): void {
+    clear(watchedEl);
+    if (!watched.length) return;
+    const list = h("ul", { className: "flight-search-watchlist" });
+    let scrollTarget: HTMLElement | null = null;
+    for (const w of watched) {
+      const item = watchedItem(w);
+      if (pendingScrollKey && watchKey(w) === pendingScrollKey) scrollTarget = item;
+      list.appendChild(item);
+    }
+    watchedEl.append(h("div", { className: "flight-search-heading" }, "Watched flights"), list);
+    if (scrollTarget) scrollToNew(scrollTarget);
+  }
+
+  function watchedItem(w: WatchedFlight): HTMLElement {
+    const key = watchKey(w);
+    return watchedRow({
+      w,
+      flight: status[key] ?? null,
+      notifyExpanded: notifyOpen === key,
+      onBell: () => {
+        notifyOpen = notifyOpen === key ? null : key;
+        renderWatched();
+      },
+      onGoto: () => {
+        closeOnPhone();
+        store.get("goToWatched")(w);
+      },
+      onRemove: () => store.get("unwatchFlight")(w),
+      notify: () => notifyBlock({ w, rerender: renderWatched, enable: (f) => void enableNotifications(f) }),
+    });
+  }
+
+  /** Brings a fresh watch entry into the panel's own scroll box (phone overlay and desktop card alike). */
+  function scrollToNew(target: HTMLElement): void {
+    // "nearest": scrolls the panel, not the page, and does nothing when it already fits.
+    target.scrollIntoView({ block: "nearest" });
+    // The row grows a line once the poll fills its schedule detail, which can
+    // clip it at the box's edge: keep it pinned until its status row lands.
+    if (pendingScrollKey && pendingScrollKey in status) {
+      pendingScrollKey = null;
+      rescrollWhenSettled(target, panel);
+    }
+  }
+
+  /** The phone overlay is a modal dialog; on desktop the same element is inline and carries neither. */
   function syncModal(): void {
-    const modal = mobilePanelOpen && isPhone();
+    const modal = open && isPhone();
     if (modal && !trap) {
-      // A full-screen overlay is a modal dialog to assistive tech; on desktop
-      // the same element is an inline dropdown and carries neither attribute.
       for (const [name, value] of Object.entries(PANEL_MODAL_ATTRS)) panel.setAttribute(name, value);
-      trap = activateModal(panel, { onEscape: closeMobilePanel, returnTo: fab });
+      trap = activateModal(panel, { onEscape: () => closeControlPanel("search"), returnTo: fab });
     } else if (!modal && trap) {
       trap.release();
       trap = null;
@@ -233,55 +286,52 @@ export function mount(root: HTMLElement, store: AppStore): () => void {
     }
   }
 
-  function renderAll(): void {
-    panel.classList.toggle("control-panel--open", mobilePanelOpen);
-    panel.classList.toggle("flight-search-panel--open", mobilePanelOpen);
-    fab.setAttribute("aria-expanded", String(mobilePanelOpen));
-    fab.setAttribute("aria-label", mobilePanelOpen ? "Close search" : "Search flights");
-    flightBox.syncInput();
+  function renderShell(): void {
+    panel.classList.toggle("control-panel--open", open);
+    panel.classList.toggle("flight-search-panel--open", open);
+    renderFab(fab, watched.length, open);
     airportBox.syncInput();
-    renderWatchedChips();
-    flightBox.render();
     airportBox.render();
     syncModal();
   }
-  renderAll();
 
-  function handlePointerDown(e: PointerEvent): void {
-    if (container.contains(e.target as Node)) return;
-    // The map (or another stack button): close the phone panel through the
-    // shared stack, and drop the desktop dropdown on the same tap.
-    if (mobilePanelOpen) {
-      closeControlPanel("search");
-      return;
-    }
-    if (flightBox.open || airportBox.open) {
-      closeDropdowns();
-      renderAll();
-    }
+  /** The one place the open state is written; it goes through the shared stack so another panel never stays open underneath. */
+  function setOpen(next: boolean): void {
+    open = next;
+    if (!next) airportBox.open = false;
+    renderShell();
   }
-  document.addEventListener("pointerdown", handlePointerDown);
 
-  // A watch added/removed, or a status refresh from the background poll:
-  // re-render the chips and the matching rows.
-  const unsubscribeWatched = store.subscribeMany(["watchedFlights", "watchedStatus"], () => {
-    watched = store.get("watchedFlights");
-    watchedStatus = store.get("watchedStatus");
-    renderAll();
+  // A tap outside on desktop drops the airport dropdown (the stack closes the phone overlay).
+  const removePointerDown = onPointerDownOutside(container, () => {
+    if (open || !airportBox.open) return;
+    airportBox.open = false;
+    airportBox.render();
   });
 
+  // A watch added or removed: the badge, the hits' Watch/Watching and the list.
+  const unsubscribeWatched = store.subscribe("watchedFlights", (next) => {
+    watched = next;
+    renderShell();
+    renderHits();
+    renderWatched();
+  });
+  // A status refresh from the background poll (watchFollow.ts): only the list shows it.
+  const unsubscribeStatus = store.subscribe("watchedStatus", (next) => {
+    status = next;
+    renderWatched();
+  });
+
+  renderShell();
+  renderHits();
+  renderWatched();
   root.appendChild(container);
-  const unregister = registerControlPanel("search", {
-    panel,
-    button: fab,
-    open: () => setOpen(true),
-    close: () => setOpen(false),
-  });
+  const unregister = registerControlPanel("search", { panel, button: fab, open: () => setOpen(true), close: () => setOpen(false) });
   return () => {
     unregister();
     unsubscribeWatched();
-    document.removeEventListener("pointerdown", handlePointerDown);
-    flightBox.dispose();
+    unsubscribeStatus();
+    removePointerDown();
     airportBox.dispose();
     trap?.release();
     trap = null;
