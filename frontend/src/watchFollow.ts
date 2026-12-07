@@ -213,7 +213,7 @@ export function createWatchFollow({ store, positions, renderAircraftLayer, selec
   }
 
   /**
-   * Polls every watched flight on the same cheap Swedavia endpoint the Watch
+   * Polls every watched flight on the same cheap Swedavia endpoint the search
    * panel used to poll (but only while it was open), follows each one that is
    * airborne, and raises the departure toast on the tick it leaves the ground.
    * Runs for the whole session, paused while the tab is hidden.
@@ -257,10 +257,14 @@ export function createWatchFollow({ store, positions, renderAircraftLayer, selec
       selectAircraft(known);
       return;
     }
+    // Only a watched flight's own position is kept for the map's watched extra:
+    // a plane merely jumped to from a search result must not be drawn as watched
+    // until the background poll confirms its watch (see watchedIcao24s).
+    const watched = watchedIcao24s().has(icao24);
     fetchFlightLive(icao24)
       .then((p) => {
         if (!p) return;
-        watchedLive.set(icao24, { ...p, asOf: Date.now() });
+        if (watched) watchedLive.set(icao24, { ...p, asOf: Date.now() });
         selectAircraft(p);
         renderAircraftLayer();
       })

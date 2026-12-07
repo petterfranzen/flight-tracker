@@ -159,3 +159,27 @@ test("a watched flight going airborne raises a toast once, and is drawn on the m
   await expect.poll(() => searches.length, { timeout: 10_000 }).toBeGreaterThan(pollsBefore);
   await expect.poll(() => toast.isVisible(), { timeout: 10_000 }).toBe(false);
 });
+
+test("Go to on an unwatched result selects the plane but keeps no watched extra", async ({ page }) => {
+  await mockFlightApi(page);
+  // The viewport's /live omits the plane, so only a watched extra (watchedLive)
+  // could draw it — a plane merely jumped to must not become one.
+  await page.route(/\/api\/flights\/live\?/, (route) => route.fulfill({ json: LIVE_FIXTURE.filter((p) => p.icao24 !== plane.icao24) }));
+  await page.route("**/api/schedule/search*", (route) => route.fulfill({ json: [row(true)] }));
+  await page.goto("/");
+  await waitForMapReady(page);
+  await setMapView(page, plane.latitude, plane.longitude, 12);
+
+  // An unwatched search hit still offers Go to; it selects and centres the
+  // plane.  The plane, not being watched, must not be stored in watchedLive,
+  // so the watched-extras set stays empty on the next render.  The store is a
+  // direct check; declutter can't mask an entry that is there.
+  const hit = await searchFlight(page, "SK2112", "SK2112 LHR → ARN");
+  await hit.getByRole("button", { name: "Go to" }).click();
+  await expect
+    .poll(async () => (await renderedPlanes(page)).some((p) => p.icao24 === plane.icao24 && p.selected), { timeout: 10_000 })
+    .toBe(true);
+  await expect
+    .poll(async () => page.evaluate((icao) => !!(window as any).__watchedLive?.has(icao), plane.icao24), { timeout: 5_000 })
+    .toBe(false);
+});

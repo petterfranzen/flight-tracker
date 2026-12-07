@@ -1,5 +1,5 @@
-import { expect, test, type Page } from "@playwright/test";
-import { LIVE_FIXTURE, mockFlightApi, renderedPlanes, waitForMapReady } from "./helpers";
+import { expect, test } from "@playwright/test";
+import { LIVE_FIXTURE, mockFlightApi, renderedPlanes, searchFlight, waitForMapReady } from "./helpers";
 
 // One search panel behind the magnifier: a flight number searches the
 // schedule (the old Watch panel's lookup), each hit can be watched and, once
@@ -27,12 +27,6 @@ const row = (airborne: boolean) => ({
   airborne,
 });
 
-async function searchFlight(page: Page, flight: string): Promise<void> {
-  const input = page.getByRole("textbox", { name: "Flight number" });
-  await input.fill(flight);
-  await input.press("Enter");
-}
-
 test("a flight number shows its schedule row; Watch lists it and badges the magnifier", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await mockFlightApi(page);
@@ -58,9 +52,7 @@ test("a flight number shows its schedule row; Watch lists it and badges the magn
   const field = (await page.getByRole("textbox", { name: "Flight number" }).boundingBox())!;
   expect(pick.y + pick.height).toBeLessThanOrEqual(field.y);
   expect(pick.y + pick.height).toBeLessThanOrEqual(844);
-  await searchFlight(page, "Sk527");
-
-  const hit = page.locator(".flight-search-hit");
+  const hit = await searchFlight(page, "Sk527", "SK527 ARN → LHR");
   await expect(hit).toContainText("SK527 ARN → LHR");
   await expect(hit).toContainText("gate F58");
   await expect(hit).toContainText("Scheduled");
@@ -92,8 +84,7 @@ test("an airborne schedule result offers Go to, which selects its plane", async 
   await page.goto("/");
   await waitForMapReady(page);
 
-  await searchFlight(page, "SK527");
-  const hit = page.locator(".flight-search-hit");
+  const hit = await searchFlight(page, "SK527", "SK527 ARN → LHR");
   await expect(hit).toContainText("Departed");
   await expect(hit.getByRole("button", { name: "Watch", exact: true })).toBeVisible(); // unwatched, and still offers Go to
   await hit.getByRole("button", { name: "Go to" }).click();
@@ -119,4 +110,33 @@ test("a callsign no board lists still finds the live plane", async ({ page }) =>
   await expect
     .poll(async () => (await renderedPlanes(page)).some((p) => p.icao24 === plane.icao24 && p.selected), { timeout: 10_000 })
     .toBe(true);
+});
+
+test("a schedule lookup that fails still shows the live hits, with a note", async ({ page }) => {
+  await mockFlightApi(page);
+  await page.route("**/api/schedule/search*", (route) => route.fulfill({ status: 500, json: null }));
+  await page.goto("/");
+  await waitForMapReady(page);
+
+  // The live lookup still answers, so the plane is listed; the failed schedule
+  // lookup is a one-line note beside it, not silence.
+  await searchFlight(page, "SAS2112");
+  await expect(page.locator(".flight-search-hit--live")).toContainText("SAS2112");
+  await expect(page.locator(".flight-search-message")).toHaveText("Schedule lookup failed (500)");
+});
+
+test("a live lookup that fails with no schedule rows reports the search failure", async ({ page }) => {
+  await mockFlightApi(page);
+  // The schedule answers with nothing; the live lookup is what fails, so the
+  // panel must say the search failed rather than claim no flights matched.
+  await page.route("**/api/flights/search*", (route) => route.fulfill({ status: 500, json: null }));
+  await page.goto("/");
+  await waitForMapReady(page);
+
+  const input = page.getByRole("textbox", { name: "Flight number" });
+  await input.fill("SAS2112");
+  await input.press("Enter");
+
+  await expect(page.locator(".flight-search-message")).toHaveText("Search failed (500)");
+  await expect(page.locator(".flight-search-hit")).toHaveCount(0);
 });

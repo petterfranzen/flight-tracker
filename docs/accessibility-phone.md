@@ -17,7 +17,7 @@ an `aria-label`; the gaps were behaviour, not naming:
 - Tab is trapped inside a modal panel, Escape closes it, and focus returns to
   the control that opened it (the FAB). One shared helper does all three
   (`frontend/src/ui/a11y.ts`), so the four panels cannot drift apart.
-- Escape also closes the watch panel and the aircraft dossier at every width
+- Escape also closes the search panel and the aircraft dossier at every width
   (they are not modal, so they get the key without a trap); the shared handler
   stands down while a modal panel is open, so one keypress never closes two
   things. The search box already closed its own dropdown on Escape, and still
@@ -36,7 +36,7 @@ actually hits it. Fixed at 390 and 360:
   fields (~39px tall);
 - the Favourites drawer's close button and each row's remove ✕ (~25px);
 - the legend's close button and its four swatch rows (~16px tall);
-- the watch panel's four form fields (~30px);
+- the search panel's four form fields (~30px);
 - the install pill's action and dismiss buttons (were 44px-tall *hit* areas drawn
   by a `::after`, but only on a phone now is the box itself 44px).
 
