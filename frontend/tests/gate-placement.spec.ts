@@ -642,6 +642,21 @@ test.describe("gate index: a gate resolves with no gate tile loaded", () => {
     expect(nearestStandFromIndex("ESPA", { lat: stand.lat, lon: stand.lon }, 60)).toBeNull();
   });
 
+  test("the nearest gate or stand: either kind within range, null beyond it or at an unknown airport", () => {
+    // ESSA 53 is both a stand (two points) and a gate (one point, ~28 m north of
+    // the stand's first point). Either kind answers when the report sits on its
+    // own point; a gate-only or stand-only fallback would miss one of them.
+    const stand = GATE_INDEX.ESSA.stands["53"];
+    const gate = GATE_INDEX.ESSA.gates["53"];
+    const atStand = { lat: stand[0][1], lon: stand[0][0] };
+    const atGate = { lat: gate[0][1], lon: gate[0][0] };
+    expect(nearestGateOrStandFromIndex("ESSA", atStand, 60)).toEqual({ ref: "53", kind: "stand", lat: stand[0][1], lon: stand[0][0] });
+    expect(nearestGateOrStandFromIndex("ESSA", atGate, 60)).toEqual({ ref: "53", kind: "gate", lat: gate[0][1], lon: gate[0][0] });
+    expect(nearestGateOrStandFromIndex("ESSA", { lat: stand[0][1] + 0.01, lon: stand[0][0] }, 60)).toBeNull();
+    expect(nearestGateOrStandFromIndex("ESPA", atStand, 60)).toBeNull();
+    expect(nearestGateOrStandFromIndex(null, atStand, 60)).toBeNull();
+  });
+
   // gateMinZoom 99 (the zoom tests): every tile is served without a gate
   // point, so only the index can place the plane. Returns the plane as drawn.
   async function openIndexed(page: Page, zoom: number, gateMinZoom: number) {
