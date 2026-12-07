@@ -642,8 +642,10 @@ class AeroDataBoxArrivalProviderTest {
     void applicationYmlSetsTheCostBudgetsAndDefaults() {
         Properties p = applicationYml();
         Map<String, String> expected = Map.of(
-                "flighttracker.confirmation.providers.aerodatabox.monthly-budget", "380",
-                "flighttracker.confirmation.providers.aerodatabox.daily-budget", "14",
+                "flighttracker.confirmation.providers.aerodatabox.monthly-budget", "300",
+                "flighttracker.confirmation.providers.aerodatabox.daily-budget", "11",
+                "flighttracker.confirmation.providers.aerodatabox-details.monthly-budget", "80",
+                "flighttracker.confirmation.providers.aerodatabox-details.daily-budget", "6",
                 "flighttracker.confirmation.aerodatabox.api-key", "${AERODATABOX_API_KEY:}",
                 "flighttracker.confirmation.aerodatabox.base-url", BASE,
                 "flighttracker.confirmation.aerodatabox.host", "aerodatabox.p.rapidapi.com",
