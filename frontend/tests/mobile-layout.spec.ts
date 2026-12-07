@@ -1,5 +1,10 @@
-import { expect, test } from "@playwright/test";
-import { findMarkerNear, LIVE_FIXTURE, mockFlightApi, searchFlight, setMapView, settledBox, waitForMapReady, waitForPlanes } from "./helpers";
+import { expect, test, type Page } from "@playwright/test";
+import { findMarkerNear, LIVE_FIXTURE, mockFlightApi, planeTarget, searchFlight, setMapView, settledBox, waitForMapReady, waitForPlanes } from "./helpers";
+
+/** Clicks 4aad15 itself once it is drawn (it can drop out for a moment after a view change). */
+async function selectDrawn(page: Page, icao24: string): Promise<void> {
+  await expect(() => planeTarget(page, icao24).click()).toPass({ timeout: 10_000 });
+}
 
 // Verifies the mobile hide-by-default/reveal-on-demand treatment (see
 // MOBILE_BREAKPOINT_PX in FlightMap.tsx) without disturbing desktop: every
@@ -82,8 +87,7 @@ test.describe("mobile layout", () => {
     const target = LIVE_FIXTURE.find((p) => p.icao24 === "4aad15")!;
     await setMapView(page, target.latitude, target.longitude, 11);
     await waitForPlanes(page);
-    await page.waitForTimeout(500);
-    await (await findMarkerNear(page, target.latitude, target.longitude)).click();
+    await selectDrawn(page, target.icao24);
     await page.getByText(`ICAO24 ${target.icao24.toUpperCase()}`).waitFor({ state: "attached", timeout: 2_000 });
     // The favourite buttons live in the expanded sheet; the collapsed one is a short peek.
     await page.locator(".details-panel-expand-toggle").click();
@@ -150,8 +154,8 @@ test.describe("mobile layout", () => {
     const target = LIVE_FIXTURE.find((p) => p.icao24 === "4aad15")!;
     await setMapView(page, target.latitude, target.longitude, 11);
     await waitForPlanes(page);
-    await page.waitForTimeout(500);
-    await (await findMarkerNear(page, target.latitude, target.longitude)).click();
+    await selectDrawn(page, target.icao24);
+    await expect(page.getByText("ICAO24 4AAD15")).toBeAttached({ timeout: 5_000 });
     await expect(page.locator(".details-panel-expand-toggle")).toBeVisible();
     // Polled: the panel re-renders as the selection's data arrives, and a
     // read that lands on a just-replaced element measures 0.
@@ -188,8 +192,7 @@ test.describe("mobile layout", () => {
     const target = LIVE_FIXTURE.find((p) => p.icao24 === "4aad15")!;
     await setMapView(page, target.latitude, target.longitude, 11);
     await waitForPlanes(page);
-    await page.waitForTimeout(500);
-    await (await findMarkerNear(page, target.latitude, target.longitude)).click();
+    await selectDrawn(page, target.icao24);
     await page.getByText("ICAO24 4AAD15").waitFor({ state: "attached", timeout: 5_000 });
     await expect(page.locator(".details-panel-field", { hasText: "Registration" })).toContainText("TC-RSC", { timeout: 5_000 });
 
@@ -201,7 +204,7 @@ test.describe("mobile layout", () => {
     await toggle.click();
     await expect(toggle).toHaveText("▼");
     await expect(toggle).toHaveAttribute("aria-label", "Show less");
-    await page.waitForTimeout(500);
+    await settledBox(page.locator(".details-panel"));
 
     const m = await page.evaluate(() => {
       const inner = document.querySelector(".details-panel-inner")!;
@@ -239,10 +242,8 @@ test.describe("mobile layout", () => {
     const target = LIVE_FIXTURE.find((p) => p.icao24 === "4aad15")!;
     await setMapView(page, target.latitude, target.longitude, 11);
     await waitForPlanes(page);
-    await page.waitForTimeout(500);
-
-    const marker = await findMarkerNear(page, target.latitude, target.longitude);
-    await marker.click();
+    await selectDrawn(page, target.icao24);
+    await expect(page.getByText("ICAO24 4AAD15")).toBeAttached({ timeout: 5_000 });
 
     const panel = page.locator(".details-panel");
     await expect(panel).toBeVisible();
@@ -319,9 +320,8 @@ test.describe("mobile layout", () => {
     const target = LIVE_FIXTURE.find((p) => p.icao24 === "4aad15")!;
     await setMapView(page, target.latitude, target.longitude, 11);
     await waitForPlanes(page);
-    await page.waitForTimeout(500);
-    const marker = await findMarkerNear(page, target.latitude, target.longitude);
-    await marker.click();
+    await selectDrawn(page, target.icao24);
+    await expect(page.getByText("ICAO24 4AAD15")).toBeAttached({ timeout: 5_000 });
 
     const panel = page.locator(".details-panel");
     await expect(panel).toBeVisible();
@@ -383,8 +383,8 @@ test.describe("mobile layout", () => {
     const target = LIVE_FIXTURE.find((p) => p.icao24 === "4aad15")!;
     await setMapView(page, target.latitude, target.longitude, 11);
     await waitForPlanes(page);
-    await page.waitForTimeout(500);
-    await (await findMarkerNear(page, target.latitude, target.longitude)).click();
+    await selectDrawn(page, target.icao24);
+    await expect(page.getByText("ICAO24 4AAD15")).toBeAttached({ timeout: 5_000 });
 
     const panel = page.locator(".details-panel");
     await expect(panel).toBeVisible();
@@ -435,14 +435,13 @@ test.describe("mobile layout", () => {
     const target = LIVE_FIXTURE.find((p) => p.icao24 === "4aad15")!;
     await setMapView(page, target.latitude, target.longitude, 11);
     await waitForPlanes(page);
-    await page.waitForTimeout(500);
-    await (await findMarkerNear(page, target.latitude, target.longitude)).click();
+    await selectDrawn(page, target.icao24);
     await page.getByText("ICAO24 4AAD15").waitFor({ state: "attached", timeout: 5_000 });
     await expect(page.locator(".details-panel-field", { hasText: "Registration" })).toContainText("TC-RSC", { timeout: 5_000 });
 
     await page.locator(".details-panel-expand-toggle").click();
     await expect(page.locator(".details-panel-fields")).toBeVisible();
-    await page.waitForTimeout(500);
+    await settledBox(page.locator(".details-panel"));
 
     const m = await page.evaluate(() => {
       const inner = document.querySelector(".details-panel-inner") as HTMLElement;
@@ -501,8 +500,8 @@ test.describe("mobile layout", () => {
 
     await page.locator(".details-panel-expand-toggle").click();
     await expect(page.locator(".details-panel")).toHaveClass(/details-panel--expanded/);
-    // Past the sheet's 250ms height transition, so the clip has settled.
-    await page.waitForTimeout(800);
+    // Until the sheet's height transition has settled, so the clip has settled.
+    await settledBox(page.locator(".details-panel"));
 
     const hit = (sel: string) => `(() => {
       const b = document.querySelector(${JSON.stringify(sel)}).getBoundingClientRect();
@@ -533,7 +532,7 @@ test.describe("mobile layout", () => {
     // Collapsing gives the whole column back.
     await page.locator(".details-panel-expand-toggle").click();
     await expect(page.locator(".details-panel")).not.toHaveClass(/details-panel--expanded/);
-    await page.waitForTimeout(400);
+    await settledBox(page.locator(".details-panel"));
     expect(await page.evaluate(hit(".map-locate"))).toBe(true);
   });
 });
