@@ -138,7 +138,18 @@ public class PositionPersistenceService {
             if (aircraftRepository.insertIfAbsent(r.icao24())) {
                 newAircraft.add(r);
             }
-            if (isUnchangedGroundReport(r)) continue; // write reduction — see that method's own javadoc
+            if (isUnchangedGroundReport(r)) {
+                // Write reduction only: still refresh the in-memory live
+                // state (no row, no event) so a parked aircraft that keeps
+                // reporting the same spot keeps advancing its observedAt
+                // and the landedSince streak it carries. Without this the
+                // live entry ages out at LONGEST_VISIBILITY, is evicted, and
+                // the next sweep report re-adds the aircraft as "just
+                // landed" — visible for another 24 h and never leaving the
+                // map. See AuditParkedAircraftTest.
+                liveStateStore.upsert(r, sourceName);
+                continue;
+            }
             var inserted = positionRepository.insertIgnoringDuplicate(new FlightPosition(
                     r.icao24(), r.callsign(), r.observedAt(),
                     r.latitude(), r.longitude(), r.altitudeM(),
@@ -253,11 +264,14 @@ public class PositionPersistenceService {
         // Write reduction (PLAN.md §6 item 7) applied before batching: a
         // parked aircraft's identical on_ground report is dropped here so
         // it costs neither the flight_position insert below nor a
-        // LiveStateStore.upsert (also skipped for these, further down —
-        // there's nothing new to record). distinctIcao24s for the aircraft
+        // distinct-icao24 aircraft upsert. distinctIcao24s for the aircraft
         // upsert is derived from this filtered list too: every icao24 in
         // it is one LiveStateStore already has a record of onGround=true
-        // for, so it can never be a new aircraft.
+        // for, so it can never be a new aircraft. LiveStateStore.upsert is
+        // NOT skipped for these, though — it still runs for every report
+        // below, keeping the live entry's observedAt (and its landedSince
+        // streak) fresh so a parked aircraft is never evicted and re-added
+        // as "just landed". See AuditParkedAircraftTest.
         List<RawPositionReport> toInsert = reports.stream().filter(r -> !isUnchangedGroundReport(r)).toList();
 
         // PLAN.md §6 item 5: "verify < 2s on this machine and log the
@@ -293,8 +307,12 @@ public class PositionPersistenceService {
         // LiveStateStore.upsert is an in-memory ConcurrentHashMap.compute —
         // no JDBC batching to do here, unlike the two DB writes above; a
         // plain loop over ~13k reports is microseconds, not worth building
-        // a batch API for.
-        for (RawPositionReport r : toInsert) {
+        // a batch API for. Loops over every report, not just toInsert:
+        // upsert's own observed_at guard no-ops a true duplicate, and this
+        // is what keeps a parked aircraft's live entry fresh so it is not
+        // evicted and re-added as "just landed" — see the write-reduction
+        // comment above.
+        for (RawPositionReport r : reports) {
             liveStateStore.upsert(r, sourceName);
         }
 
