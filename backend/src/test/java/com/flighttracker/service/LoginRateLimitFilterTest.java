@@ -119,7 +119,7 @@ class LoginRateLimitFilterTest {
         assertThat(filter.trackedKeys()).isEqualTo(1);
 
         LoginRateLimitFilter refusing = new LoginRateLimitFilter(
-                new ClientIpResolver("127.0.0.1,::1"), 20, 0, false, "", clock);
+                new ClientIpResolver("127.0.0.1,::1"), 20, 0, false, "pepper", clock);
         for (int i = 0; i < 100; i++) assertThat(hit(refusing, AUTHORIZE, "198.51.100." + i).getStatus()).isEqualTo(429);
         assertThat(refusing.trackedKeys()).isZero();
     }
