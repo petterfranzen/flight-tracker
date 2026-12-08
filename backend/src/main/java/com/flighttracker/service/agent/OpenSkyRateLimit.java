@@ -30,6 +30,12 @@ public class OpenSkyRateLimit {
     static final String RETRY_AFTER_HEADER = "X-Rate-Limit-Retry-After-Seconds";
     /** The standard header OpenSky may send instead (typically on a 429). */
     static final String RETRY_AFTER_HTTP_HEADER = "Retry-After";
+    /**
+     * Longest reset honoured, one day (OpenSky's budget window). A bogus
+     * header can neither park the client for years nor overflow
+     * {@code Instant.plusSeconds}; a negative one counts as "reset now".
+     */
+    static final long MAX_RESET_SECONDS = 86_400L;
 
     /** -1 until a response actually tells us; not every answer carries the headers. */
     private volatile long remaining = -1;
@@ -42,7 +48,7 @@ public class OpenSkyRateLimit {
         if (left != null) remaining = left;
         Long retryAfter = longHeader(headers, RETRY_AFTER_HEADER);
         if (retryAfter == null) retryAfter = longHeader(headers, RETRY_AFTER_HTTP_HEADER);
-        if (retryAfter != null) resetAt = now.plusSeconds(retryAfter);
+        if (retryAfter != null) resetAt = now.plusSeconds(Math.max(0L, Math.min(retryAfter, MAX_RESET_SECONDS)));
     }
 
     /** False until a response has carried {@link #REMAINING_HEADER} — the cue to keep polling as before rather than guess. */

@@ -3,6 +3,8 @@ package com.flighttracker.controller;
 import com.flighttracker.model.FlightPosition;
 import com.flighttracker.service.LiveVisibilityWindows;
 import com.flighttracker.service.live.LiveStateStore;
+import com.flighttracker.service.schedule.FlightDetails;
+import com.flighttracker.service.schedule.FlightDetailsService;
 import com.flighttracker.service.schedule.FlightScheduleService;
 import com.flighttracker.service.schedule.ScheduledFlight;
 import org.springframework.http.HttpStatus;
@@ -16,7 +18,10 @@ import org.springframework.web.server.ResponseStatusException;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
+import java.time.format.DateTimeParseException;
 import java.util.List;
+import java.util.Locale;
+import java.util.regex.Pattern;
 
 /**
  * Find a flight before it is airborne: by flight number ({@code ?flight=BA778}) or by route
@@ -34,11 +39,19 @@ public class ScheduleController {
     /** "ok", "stale" (an older board stood in for one that failed) or "incomplete" (a board is missing). */
     public static final String STATUS_HEADER = "X-Schedule-Status";
 
+    /** A flight number after upper-casing: two airline characters, 1-4 digits, an optional letter. */
+    static final Pattern FLIGHT_NUMBER = Pattern.compile("^[A-Z0-9]{2}\\d{1,4}[A-Z]?$");
+    /** How far around today a details date may fall: yesterday (a just-departed flight) to a week ahead. */
+    static final int DAYS_BACK = 1;
+    static final int DAYS_AHEAD = 7;
+
     private final FlightScheduleService schedule;
+    private final FlightDetailsService details;
     private final LiveStateStore liveStateStore;
 
-    public ScheduleController(FlightScheduleService schedule, LiveStateStore liveStateStore) {
+    public ScheduleController(FlightScheduleService schedule, FlightDetailsService details, LiveStateStore liveStateStore) {
         this.schedule = schedule;
+        this.details = details;
         this.liveStateStore = liveStateStore;
     }
 
@@ -61,6 +74,45 @@ public class ScheduleController {
         List<ScheduledFlight> found = find(params, day, outcome);
         return ResponseEntity.ok().header(STATUS_HEADER, outcome.status())
                 .body(found.stream().map(this::withLive).toList());
+    }
+
+    /**
+     * Both ends of one flight from AeroDataBox ({@code ?flight=FR4693&date=2026-12-06}): the Swedish
+     * end a Swedavia board already knows, plus the departure's airport, terminal, gate and times. The
+     * controllers answers the JSON, or {@code 204} when nothing is known; a flight number or date that
+     * is malformed or out of range is a {@code 400}. Covered by the same (open) security as /search.
+     */
+    @GetMapping("/details")
+    public ResponseEntity<FlightDetails> details(@RequestParam(required = false) String flight,
+                                                 @RequestParam(required = false) String date) {
+        return details.details(flightNumber(flight), detailsDay(date))
+                .map(ResponseEntity::ok)
+                .orElseGet(() -> ResponseEntity.noContent().build());
+    }
+
+    /** The flight number, upper-cased and validated; anything unlike {@code FR4693} is a 400. */
+    static String flightNumber(String flight) {
+        String value = flight == null ? "" : flight.replaceAll("\\s+", "").toUpperCase(Locale.ROOT);
+        if (!FLIGHT_NUMBER.matcher(value).matches()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "flight must be a flight number such as FR4693");
+        }
+        return value;
+    }
+
+    /** The requested day (yyyy-MM-dd), which must be within a day back and a week ahead of today. */
+    LocalDate detailsDay(String date) {
+        LocalDate day;
+        try {
+            day = LocalDate.parse(date == null ? "" : date.trim());
+        } catch (DateTimeParseException e) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "date must be yyyy-MM-dd");
+        }
+        LocalDate today = schedule.today();
+        if (day.isBefore(today.minusDays(DAYS_BACK)) || day.isAfter(today.plusDays(DAYS_AHEAD))) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "date must be within " + DAYS_BACK + " day back and " + DAYS_AHEAD + " days ahead");
+        }
+        return day;
     }
 
     private List<ScheduledFlight> find(ScheduleSearchParams q, LocalDate day, FlightScheduleService.Outcome outcome) {

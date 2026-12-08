@@ -345,8 +345,8 @@ public class AeroDataBoxArrivalProvider implements ArrivalConfirmationProvider {
         }
     }
 
-    /** See {@link AeroDataBoxResponse#parseTime}. */
+    /** See {@link AeroDataBoxJson#parseTime(String)}. */
     static Instant parseTime(String value) {
-        return AeroDataBoxResponse.parseTime(value);
+        return AeroDataBoxJson.parseTime(value);
     }
 }

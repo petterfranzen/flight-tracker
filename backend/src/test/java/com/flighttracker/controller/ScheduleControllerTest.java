@@ -2,6 +2,7 @@ package com.flighttracker.controller;
 
 import com.flighttracker.model.FlightPosition;
 import com.flighttracker.service.live.LiveStateStore;
+import com.flighttracker.service.schedule.FlightDetailsService;
 import com.flighttracker.service.schedule.FlightScheduleService;
 import com.flighttracker.service.schedule.ScheduledFlight;
 import org.junit.jupiter.api.BeforeEach;
@@ -32,7 +33,7 @@ class ScheduleControllerTest {
 
     private final FlightScheduleService schedule = mock(FlightScheduleService.class);
     private final LiveStateStore live = mock(LiveStateStore.class);
-    private final ScheduleController controller = new ScheduleController(schedule, live);
+    private final ScheduleController controller = new ScheduleController(schedule, mock(FlightDetailsService.class), live);
 
     @BeforeEach
     void setUp() {

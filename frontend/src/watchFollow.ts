@@ -1,6 +1,7 @@
 import type { AppStore } from "./state/appState";
 import type { FlightPosition, LiveMarker } from "./types/flight";
 import { saveWatched, watchKey, type WatchedFlight } from "./watchlist";
+import { pruneWatched } from "./watchStatus";
 import { fetchFlightLive, searchScheduleWithStatus, type ScheduledFlight, type ScheduleStatus } from "./api/flightApi";
 import { NOTIFY_ENABLED, notificationPermission, showOsNotification } from "./notify/notifier";
 import { emptyState, forgetFlight, loadNotifyState, pruneNotifyState, saveNotifyState } from "./notify/state";
@@ -168,7 +169,20 @@ export function createWatchFollow({ store, positions, renderAircraftLayer, selec
   /** Publish the poll's result to the store and the map, then raise its notices. */
   function publish(acc: PollAccumulator, list: WatchedFlight[]): void {
     dropStaleLive(acc.airborneNow);
+    // Flights the age rules have finished with leave the list on their own, so
+    // the FAB's watched count falls without the user removing them (#535).
+    const { kept, removed } = pruneWatched(list, acc.status, Date.now());
+    if (removed.length) {
+      for (const w of removed) {
+        const key = watchKey(w);
+        delete acc.status[key];
+        watchedAirborne.delete(key);
+        if (NOTIFY_ENABLED) forgetFlight(key);
+      }
+      saveWatched(kept);
+    }
     store.set("watchedStatus", acc.status);
+    if (removed.length) store.set("watchedFlights", kept);
     renderAircraftLayer();
 
     if (NOTIFY_ENABLED) pollNotifications(acc, list);
