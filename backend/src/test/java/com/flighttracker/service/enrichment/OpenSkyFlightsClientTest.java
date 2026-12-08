@@ -7,8 +7,10 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
 import java.io.IOException;
+import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
+import java.time.ZoneId;
 import java.util.Arrays;
 import java.util.Optional;
 
@@ -47,9 +49,14 @@ class OpenSkyFlightsClientTest {
 
     /** A fresh client over the stub, with the given token answer. */
     private OpenSkyFlightsClient client(Optional<String> token) {
+        return client(token, Clock.systemUTC());
+    }
+
+    /** A fresh client with a fixed clock for deterministic begin/end assertions. */
+    private OpenSkyFlightsClient client(Optional<String> token, Clock clock) {
         OpenSkyOAuthTokenProvider tokenProvider = mock(OpenSkyOAuthTokenProvider.class);
         when(tokenProvider.getAccessToken()).thenReturn(token);
-        return new OpenSkyFlightsClient(opensky.baseUrl(), tokenProvider);
+        return new OpenSkyFlightsClient(opensky.baseUrl(), tokenProvider, clock);
     }
 
     /** One /flights/aircraft element; each airport is a JSON literal (quoted string or {@code null}). */
@@ -156,4 +163,72 @@ class OpenSkyFlightsClientTest {
         // current leg even though it's the only one the reply offers.
         assertThat(clientWithToken().fetchRoute("abc123", Instant.ofEpochSecond(now))).isEmpty();
     }
+
+    @Test
+    void fetchRouteRecentLeg_requestsTightWindowThatDoesNotCrossMidnight() {
+        // legStart = 2 h ago → earliest = 2 h 45 min ago → begin approx 2 h 45 min ago
+        // window is under 3 h, stays within the same UTC day → 4 credits, not 30
+        Instant now = Instant.parse("2026-12-08T12:00:00Z");
+        Clock fixed = Clock.fixed(now, ZoneId.of("UTC"));
+        Instant legStart = now.minus(Duration.ofHours(2));
+
+        FlightJson leg = new FlightJson("abc123",
+                legStart.getEpochSecond() - Duration.ofMinutes(10).toSeconds(),
+                now.getEpochSecond(),
+                "\"ESSA\"", "\"EGLL\"");
+        opensky.reply(200, listOf(leg));
+
+        clientWithToken(fixed).fetchRoute("abc123", legStart);
+
+        // begin = legStart - 45 min = now - 2 h 45 min; end = now
+        long expectedBegin = now.getEpochSecond() - Duration.ofMinutes(165).toSeconds();
+        assertThat(opensky.requests()).singleElement()
+                .satisfies(r -> assertThat(r.query()).contains("begin=" + expectedBegin));
+    }
+
+    @Test
+    void fetchRouteOldLeg_clampsWindowToTwentyFourHours() {
+        // legStart = 30 h ago → earliest = 30 h 45 min ago → clamped to 24 h
+        Instant now = Instant.parse("2026-12-08T12:00:00Z");
+        Clock fixed = Clock.fixed(now, ZoneId.of("UTC"));
+        Instant legStart = now.minus(Duration.ofHours(30));
+
+        FlightJson leg = new FlightJson("abc123",
+                legStart.getEpochSecond() - Duration.ofMinutes(10).toSeconds(),
+                legStart.getEpochSecond() + Duration.ofHours(2).toSeconds(),
+                "\"EDDF\"", "\"ESSA\"");
+        opensky.reply(200, listOf(leg));
+
+        clientWithToken(fixed).fetchRoute("abc123", legStart);
+
+        // begin clamped to 24 h before now
+        long expectedBegin = now.getEpochSecond() - Duration.ofHours(24).toSeconds();
+        assertThat(opensky.requests()).singleElement()
+                .satisfies(r -> assertThat(r.query()).contains("begin=" + expectedBegin));
+    }
+
+    @Test
+    void confirmLanded_requestsFromObservedAtMinusTolerance() {
+        // sinceObservedAt = 1 h ago → begin = 1 h 45 min ago
+        Instant now = Instant.parse("2026-12-08T12:00:00Z");
+        Clock fixed = Clock.fixed(now, ZoneId.of("UTC"));
+        Instant sinceObservedAt = now.minus(Duration.ofHours(1));
+
+        FlightJson landed = new FlightJson("abc123",
+                sinceObservedAt.getEpochSecond(),
+                now.getEpochSecond(),
+                "\"ESSA\"", "\"EGLL\"");
+        opensky.reply(200, listOf(landed));
+
+        clientWithToken(fixed).confirmLanded("abc123", sinceObservedAt);
+
+        long expectedBegin = now.getEpochSecond() - Duration.ofMinutes(105).toSeconds();
+        assertThat(opensky.requests()).singleElement()
+                .satisfies(r -> assertThat(r.query()).contains("begin=" + expectedBegin));
+    }
+
+    private OpenSkyFlightsClient clientWithToken(Clock clock) {
+        return client(Optional.of("test-token"), clock);
+    }
+
 }

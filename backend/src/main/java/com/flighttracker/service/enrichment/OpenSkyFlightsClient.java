@@ -132,7 +132,7 @@ public class OpenSkyFlightsClient {
     public Optional<Route> fetchRoute(String icao24, Instant legStart) {
         if (legStart == null) return Optional.empty();
         Instant earliest = legStart.minus(LEG_MATCH_TOLERANCE);
-        return fetchFlights(icao24).stream()
+        return fetchFlights(icao24, earliest).stream()
                 .filter(f -> f.firstSeen() != null && !Instant.ofEpochSecond(f.firstSeen()).isBefore(earliest))
                 .filter(f -> f.estDepartureAirport() != null || f.estArrivalAirport() != null)
                 .max(Comparator.comparingLong(f -> f.lastSeen() == null ? 0 : f.lastSeen()))
@@ -157,7 +157,7 @@ public class OpenSkyFlightsClient {
      *         or genuinely still airborne).
      */
     public Optional<Instant> confirmLanded(String icao24, Instant sinceObservedAt) {
-        List<OpenSkyFlight> flights = fetchFlights(icao24);
+        List<OpenSkyFlight> flights = fetchFlights(icao24, sinceObservedAt.minus(LEG_MATCH_TOLERANCE));
         return flights.stream()
                 .filter(f -> f.lastSeen() != null && f.estArrivalAirport() != null)
                 .map(f -> Instant.ofEpochSecond(f.lastSeen()))
@@ -165,7 +165,7 @@ public class OpenSkyFlightsClient {
                 .max(Comparator.naturalOrder());
     }
 
-    private List<OpenSkyFlight> fetchFlights(String icao24) {
+    private List<OpenSkyFlight> fetchFlights(String icao24, Instant from) {
         Optional<String> token = tokenProvider.getAccessToken();
         if (token.isEmpty()) return List.of();
 
@@ -187,7 +187,8 @@ public class OpenSkyFlightsClient {
         }
 
         long end = now.getEpochSecond();
-        long begin = end - LOOKBACK.toSeconds();
+        long lookbackBegin = end - LOOKBACK.toSeconds();
+        long begin = Math.max(from.getEpochSecond(), lookbackBegin);
         String url = baseUrl + "/flights/aircraft?icao24=" + icao24 + "&begin=" + begin + "&end=" + end;
 
         try {
