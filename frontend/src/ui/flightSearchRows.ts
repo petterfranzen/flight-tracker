@@ -1,6 +1,7 @@
 import type { ScheduledFlight } from "../api/flightApi";
 import type { FlightPosition } from "../types/flight";
 import { watchKey, type WatchedFlight } from "../watchlist";
+import { watchDetail } from "../watchStatus";
 import { NOTIFY_ENABLED, notificationPermission, showOsNotification } from "../notify/notifier";
 import { notifyStateFor, setFlightEnabled } from "../notify/state";
 import { h } from "./h";
@@ -75,6 +76,8 @@ export function hitsList(o: HitsOptions): HTMLElement {
 export interface WatchedRowOptions {
   w: WatchedFlight;
   flight: ScheduledFlight | null;
+  /** A past-day flight whose status is over: the row is "finished" and dimmed. */
+  finished: boolean;
   notifyExpanded: boolean;
   onBell: () => void;
   onGoto: () => void;
@@ -105,13 +108,15 @@ function bellButton(o: WatchedRowOptions): HTMLElement | null {
 }
 
 function gotoOrGround(o: WatchedRowOptions): HTMLElement {
-  return isAirborne(o.flight) ? gotoButton(o.w.flightNumber, o.onGoto) : h("span", { className: "flight-search-ground" }, "not airborne yet");
+  if (isAirborne(o.flight)) return gotoButton(o.w.flightNumber, o.onGoto);
+  const text = o.finished ? "finished" : watchDetail(o.flight);
+  return h("span", { className: `flight-search-ground${o.finished ? " flight-search-ground--finished" : ""}` }, text);
 }
 
 /** One watched flight: name, schedule detail, Go to / bell / remove. */
 export function watchedRow(o: WatchedRowOptions): HTMLElement {
   const { w, flight } = o;
-  return h("li", { className: "flight-search-item" },
+  return h("li", { className: `flight-search-item${o.finished ? " flight-search-item--finished" : ""}` },
     h("span", { className: "flight-search-name" }, `${w.flightNumber} ${w.label} - ${w.date}`),
     h("span", { className: "flight-search-detail" }, flight ? describe(flight) : "no data yet"),
     h("div", { className: "flight-search-actions" },

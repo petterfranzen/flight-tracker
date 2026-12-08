@@ -73,10 +73,10 @@ class OpenSkyFlightsClientTest {
     }
 
     @Test
-    void fetchRouteWithNoLegStart_isEmptyAndMakesNoRequest() {
+    void fetchRouteWithNoLegStart_returnsEmptyAndMakesNoRequest() {
         OpenSkyFlightsClient client = clientWithToken();
 
-        assertThat(client.fetchRoute("abc123", null)).isEmpty();
+        assertThat(client.fetchRoute("abc123", null)).contains(Optional.empty());
         assertThat(opensky.requests()).isEmpty();
     }
 
@@ -91,9 +91,8 @@ class OpenSkyFlightsClientTest {
                 "\"ESSA\"", "\"EGLL\"");
         opensky.reply(200, listOf(olderLeg, currentLeg));
 
-        Optional<Route> route = clientWithToken().fetchRoute("abc123", Instant.ofEpochSecond(now));
-
-        assertThat(route).contains(new Route("ESSA", null, null, null, "EGLL", null, null, null));
+        assertThat(clientWithToken().fetchRoute("abc123", Instant.ofEpochSecond(now)))
+                .contains(Optional.of(new Route("ESSA", null, null, null, "EGLL", null, null, null)));
         assertThat(opensky.requests()).singleElement()
                 .satisfies(r -> assertThat(r.method() + " " + r.path()).isEqualTo("GET /flights/aircraft"));
     }
@@ -105,8 +104,10 @@ class OpenSkyFlightsClientTest {
                 "\"ESSA\"", "\"EGLL\"");
         opensky.reply(200, listOf(landed));
 
-        assertThat(clientWithToken().confirmLanded("abc123", Instant.ofEpochSecond(now - Duration.ofMinutes(10).toSeconds())))
-                .contains(Instant.ofEpochSecond(now));
+        OpenSkyFlightsClient.LandingCheck check = clientWithToken().confirmLanded(
+                "abc123", Instant.ofEpochSecond(now - Duration.ofMinutes(10).toSeconds()));
+        assertThat(check.answered()).isTrue();
+        assertThat(check.landedAt()).contains(Instant.ofEpochSecond(now));
     }
 
     @Test
@@ -117,16 +118,25 @@ class OpenSkyFlightsClientTest {
                 "\"ESSA\"", "\"EGLL\"");
         opensky.reply(200, listOf(old));
 
-        assertThat(clientWithToken().confirmLanded("abc123", Instant.ofEpochSecond(now - Duration.ofMinutes(5).toSeconds())))
-                .isEmpty();
+        OpenSkyFlightsClient.LandingCheck check = clientWithToken().confirmLanded(
+                "abc123", Instant.ofEpochSecond(now - Duration.ofMinutes(5).toSeconds()));
+        assertThat(check.answered()).isTrue();
+        assertThat(check.landedAt()).isEmpty();
     }
 
-    @ParameterizedTest(name = "HTTP {0} -> empty")
-    @ValueSource(ints = {404, 500})
-    void serverErrorStatus_degradesToEmpty(int status) {
-        opensky.reply(status, "{}");
+    @Test
+    void serverErrorStatus500_degradesToEmpty() {
+        opensky.reply(500, "{}");
 
         assertThat(clientWithToken().fetchRoute("abc123", Instant.now())).isEmpty();
+    }
+
+    @Test
+    void notFound_returnsEmptyInnerRoute() {
+        opensky.reply(404, "{}");
+
+        assertThat(clientWithToken().fetchRoute("abc123", Instant.now()))
+                .contains(Optional.empty());
     }
 
     @Test
@@ -145,7 +155,7 @@ class OpenSkyFlightsClientTest {
     }
 
     @Test
-    void fetchRoute_returnsEmptyWhenTheReplyOnlyHoldsThePreviousLeg() {
+    void fetchRoute_returnsEmptyInnerRouteWhenTheReplyOnlyHoldsThePreviousLeg() {
         long now = Instant.now().getEpochSecond();
         FlightJson previousLeg = new FlightJson("abc123",
                 now - Duration.ofHours(3).toSeconds(), now - Duration.ofHours(2).toSeconds(),
@@ -154,6 +164,8 @@ class OpenSkyFlightsClientTest {
 
         // firstSeen is before legStart - 45 min, so this record can't be the
         // current leg even though it's the only one the reply offers.
-        assertThat(clientWithToken().fetchRoute("abc123", Instant.ofEpochSecond(now))).isEmpty();
+        // OpenSky answered — the outer is present, and the inner is empty.
+        assertThat(clientWithToken().fetchRoute("abc123", Instant.ofEpochSecond(now)))
+                .contains(Optional.empty());
     }
 }

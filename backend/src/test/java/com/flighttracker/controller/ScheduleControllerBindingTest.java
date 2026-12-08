@@ -1,6 +1,7 @@
 package com.flighttracker.controller;
 
 import com.flighttracker.service.live.LiveStateStore;
+import com.flighttracker.service.schedule.FlightDetailsService;
 import com.flighttracker.service.schedule.FlightScheduleService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -27,7 +28,7 @@ class ScheduleControllerBindingTest {
 
     private final FlightScheduleService schedule = mock(FlightScheduleService.class);
     private final MockMvc mvc = MockMvcBuilders
-            .standaloneSetup(new ScheduleController(schedule, mock(LiveStateStore.class)))
+            .standaloneSetup(new ScheduleController(schedule, mock(FlightDetailsService.class), mock(LiveStateStore.class)))
             .build();
 
     @BeforeEach

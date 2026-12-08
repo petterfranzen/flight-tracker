@@ -269,6 +269,7 @@ function createFeeds(store: AppStore, traffic: TrafficState, actions: SelectionA
     renderAircraftLayer: () => scene.renderAircraftLayer(),
     selectAircraft: (marker) => actions.handleSelectAircraft(marker),
   });
+  (window as any).__watchedLive = watchFollow.watchedLive;
 
   // ---- favorites ----
   const favoriteActions = createFavoriteActions({
