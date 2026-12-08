@@ -1,0 +1,34 @@
+[
+  {
+    "departure": {
+      "airport": {
+        "icao": "EGSS",
+        "iata": "STN",
+        "name": "London Stansted"
+      },
+      "scheduledTime": {
+        "utc": "2026-12-06 10:05Z"
+      },
+      "quality": [
+        "Basic"
+      ]
+    },
+    "arrival": {
+      "airport": {
+        "icao": "ESSA",
+        "iata": "ARN",
+        "name": "Stockholm Arlanda"
+      },
+      "scheduledTime": {
+        "utc": "2026-12-06 12:50Z"
+      }
+    },
+    "number": "FR 4693",
+    "status": "Expected",
+    "codeshareStatus": "Unknown",
+    "aircraft": {
+      "reg": "EI-EMK",
+      "model": "Boeing 737-800"
+    }
+  }
+]

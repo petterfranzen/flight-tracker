@@ -1,0 +1,58 @@
+[
+  {
+    "greatCircleDistance": {
+      "km": 1410
+    },
+    "departure": {
+      "airport": {
+        "icao": "EGSS",
+        "iata": "STN",
+        "name": "London Stansted"
+      },
+      "scheduledTime": {
+        "utc": "2026-12-06 10:05Z",
+        "local": "2026-12-06 10:05+00:00"
+      },
+      "revisedTime": {
+        "utc": "2026-12-06 10:20Z",
+        "local": "2026-12-06 10:20+00:00"
+      },
+      "runwayTime": {
+        "utc": "2026-12-06 10:24Z",
+        "local": "2026-12-06 10:24+00:00"
+      },
+      "terminal": "1",
+      "gate": "12",
+      "quality": [
+        "Basic"
+      ]
+    },
+    "arrival": {
+      "airport": {
+        "icao": "ESSA",
+        "iata": "ARN",
+        "name": "Stockholm Arlanda"
+      },
+      "scheduledTime": {
+        "utc": "2026-12-06 12:50Z",
+        "local": "2026-12-06 13:50+01:00"
+      },
+      "terminal": "5",
+      "gate": "D18",
+      "quality": [
+        "Basic"
+      ]
+    },
+    "lastUpdatedUtc": "2026-12-06 09:00Z",
+    "number": "FR 4693",
+    "callSign": "RYR4693",
+    "status": "Expected",
+    "codeshareStatus": "IsOperator",
+    "isCargo": false,
+    "aircraft": {
+      "reg": "EI-EMK",
+      "modeS": "4ca7b3",
+      "model": "Boeing 737-800"
+    }
+  }
+]
