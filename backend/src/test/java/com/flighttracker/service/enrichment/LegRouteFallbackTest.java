@@ -36,7 +36,7 @@ class LegRouteFallbackTest {
 
     @Test
     void aMissIsRetriedOnlyAfterTheRetryInterval() {
-        when(flightsClient.fetchRoute("48415e", LEG)).thenReturn(Optional.empty());
+        when(flightsClient.fetchRoute("48415e", LEG)).thenReturn(Optional.of(Optional.empty()));
 
         assertThat(fallback.routeFor("48415e", LEG)).isEmpty();
         clock.advance(LegRouteFallback.RETRY_AFTER_MISS.minusSeconds(1));
@@ -51,7 +51,7 @@ class LegRouteFallbackTest {
     @Test
     void aFoundRouteIsKeptForTheWholeLeg() {
         Route route = new Route("EHAM", "Schiphol", 52.3, 4.76, "ESSA", "Arlanda", 59.65, 17.92);
-        when(flightsClient.fetchRoute("48415e", LEG)).thenReturn(Optional.of(route));
+        when(flightsClient.fetchRoute("48415e", LEG)).thenReturn(Optional.of(Optional.of(route)));
 
         assertThat(fallback.routeFor("48415e", LEG)).contains(route);
         clock.advance(LegRouteFallback.RETRY_AFTER_MISS.multipliedBy(2));
@@ -64,7 +64,7 @@ class LegRouteFallbackTest {
     @Test
     void backfillsMissingNamesAndCoordinatesFromTheLocalTable() {
         when(flightsClient.fetchRoute("48415e", LEG))
-                .thenReturn(Optional.of(new Route("EHAM", null, null, null, "LFPG", "Paris CDG", null, null)));
+                .thenReturn(Optional.of(Optional.of(new Route("EHAM", null, null, null, "LFPG", "Paris CDG", null, null))));
         when(airportLookup.lookup("EHAM")).thenReturn(Optional.of(airport("EHAM", "Schiphol", 52.3, 4.76)));
 
         assertThat(fallback.routeFor("48415e", LEG))
@@ -73,9 +73,18 @@ class LegRouteFallbackTest {
     }
 
     @Test
+    void anUnansweredCallIsNotCachedAndRetriedImmediately() {
+        when(flightsClient.fetchRoute("48415e", LEG)).thenReturn(Optional.empty());
+
+        assertThat(fallback.routeFor("48415e", LEG)).isEmpty();
+        assertThat(fallback.routeFor("48415e", LEG)).isEmpty();
+        verify(flightsClient, times(2)).fetchRoute("48415e", LEG);
+    }
+
+    @Test
     void leavesTheRouteAsIsWhenNothingIsFound() {
         Route bare = new Route("ZZZZ", null, null, null, "YYYY", null, null, null);
-        when(flightsClient.fetchRoute("48415e", LEG)).thenReturn(Optional.of(bare));
+        when(flightsClient.fetchRoute("48415e", LEG)).thenReturn(Optional.of(Optional.of(bare)));
         when(airportLookup.lookup(any())).thenReturn(Optional.empty());
 
         assertThat(fallback.routeFor("48415e", LEG)).containsSame(bare);

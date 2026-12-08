@@ -43,7 +43,7 @@ class AircraftEnrichmentServiceRouteTest {
         when(callsignRoutes.resolve(any())).thenReturn(Optional.empty());
         when(airportLookup.lookup(any())).thenReturn(Optional.empty());
         Instant leg1 = NOW.minusSeconds(7200);
-        when(flightsClient.fetchRoute("48415e", leg1)).thenReturn(Optional.of(AMS_CDG));
+        when(flightsClient.fetchRoute("48415e", leg1)).thenReturn(Optional.of(Optional.of(AMS_CDG)));
 
         assertThat(service.routeFor("48415e", "CHARTER1", leg1)).contains(AMS_CDG);
         assertThat(service.routeFor("48415e", "CHARTER1", leg1)).contains(AMS_CDG);
@@ -52,7 +52,7 @@ class AircraftEnrichmentServiceRouteTest {
 
         // A new leg never reuses the previous leg's answer.
         Instant leg2 = NOW.minusSeconds(600);
-        when(flightsClient.fetchRoute("48415e", leg2)).thenReturn(Optional.empty());
+        when(flightsClient.fetchRoute("48415e", leg2)).thenReturn(Optional.of(Optional.empty()));
         assertThat(service.routeFor("48415e", "CHARTER1", leg2)).isEmpty();
         assertThat(service.knownRoute("48415e", "CHARTER1")).isEmpty();
     }
