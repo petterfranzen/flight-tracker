@@ -122,21 +122,28 @@ public class OpenSkyFlightsClient {
 
     /**
      * Origin/destination of the flight record that belongs to the current
-     * leg (started at {@code legStart}), or empty. /flights/aircraft only
-     * lists flights OpenSky has finished processing, so for an aircraft
-     * still in the air its newest record is the *previous* leg — taking
-     * "the latest one" regardless (as this used to) is how a finished
-     * leg's destination ended up displayed for the next flight. With no
-     * known leg start nothing can be matched, so nothing is returned.
+     * leg (started at {@code legStart}). The outer Optional is empty when
+     * OpenSky was never asked (no token, cooling down, pacing, credit spent,
+     * error — callers must not cache a miss that was never checked); the
+     * inner Optional is empty when OpenSky answered but found no matching
+     * record. /flights/aircraft only lists flights OpenSky has finished
+     * processing, so for an aircraft still in the air its newest record is
+     * the *previous* leg — taking "the latest one" regardless (as this used
+     * to) is how a finished leg's destination ended up displayed for the
+     * next flight. With no known leg start nothing can be matched, so
+     * nothing is returned.
      */
-    public Optional<Route> fetchRoute(String icao24, Instant legStart) {
-        if (legStart == null) return Optional.empty();
+    public Optional<Optional<Route>> fetchRoute(String icao24, Instant legStart) {
+        if (legStart == null) return Optional.of(Optional.empty());
         Instant earliest = legStart.minus(LEG_MATCH_TOLERANCE);
-        return fetchFlights(icao24).stream()
+        Optional<List<OpenSkyFlight>> flights = fetchFlights(icao24);
+        if (flights.isEmpty()) return Optional.empty();
+        Optional<Route> route = flights.get().stream()
                 .filter(f -> f.firstSeen() != null && !Instant.ofEpochSecond(f.firstSeen()).isBefore(earliest))
                 .filter(f -> f.estDepartureAirport() != null || f.estArrivalAirport() != null)
                 .max(Comparator.comparingLong(f -> f.lastSeen() == null ? 0 : f.lastSeen()))
                 .map(f -> new Route(f.estDepartureAirport(), null, null, null, f.estArrivalAirport(), null, null, null));
+        return Optional.of(route);
     }
 
     /**
@@ -150,24 +157,26 @@ public class OpenSkyFlightsClient {
      * happened to catch, so its lastSeen is a materially better signal
      * than "we personally stopped hearing from it" alone.
      *
-     * @return the confirmed landing time (OpenSky's lastSeen) for the most
-     *         recent flight record whose lastSeen is at or after
-     *         sinceObservedAt and which has a known arrival airport; empty
-     *         if there's no such record (no data yet, OpenSky unavailable,
-     *         or genuinely still airborne).
+     * @return whether OpenSky was reached and, if so, the confirmed landing
+     *         time (OpenSky's lastSeen) for the most recent flight record
+     *         whose lastSeen is at or after sinceObservedAt and which has a
+     *         known arrival airport; the landedAt field is empty when
+     *         OpenSky answered but found no such record.
      */
-    public Optional<Instant> confirmLanded(String icao24, Instant sinceObservedAt) {
-        List<OpenSkyFlight> flights = fetchFlights(icao24);
-        return flights.stream()
+    public LandingCheck confirmLanded(String icao24, Instant sinceObservedAt) {
+        Optional<List<OpenSkyFlight>> flights = fetchFlights(icao24);
+        if (flights.isEmpty()) return new LandingCheck(false, Optional.empty());
+        Optional<Instant> landed = flights.get().stream()
                 .filter(f -> f.lastSeen() != null && f.estArrivalAirport() != null)
                 .map(f -> Instant.ofEpochSecond(f.lastSeen()))
                 .filter(lastSeen -> !lastSeen.isBefore(sinceObservedAt))
                 .max(Comparator.naturalOrder());
+        return new LandingCheck(true, landed);
     }
 
-    private List<OpenSkyFlight> fetchFlights(String icao24) {
+    private Optional<List<OpenSkyFlight>> fetchFlights(String icao24) {
         Optional<String> token = tokenProvider.getAccessToken();
-        if (token.isEmpty()) return List.of();
+        if (token.isEmpty()) return Optional.empty();
 
         Instant now = clock.instant();
         synchronized (backoff) {
@@ -177,11 +186,11 @@ public class OpenSkyFlightsClient {
             // exactly as before.
             if (rateLimit.exhausted(now)) {
                 log.debug("OpenSky flights lookup skipped: /flights credit budget spent until {}", rateLimit.resetAt());
-                return List.of();
+                return Optional.empty();
             }
-            if (backoff.isCoolingDown(now)) return List.of();
+            if (backoff.isCoolingDown(now)) return Optional.empty();
             if (Duration.between(lastCallAttemptAt, now).compareTo(MIN_CALL_INTERVAL) < 0) {
-                return List.of();
+                return Optional.empty();
             }
             lastCallAttemptAt = now;
         }
@@ -202,7 +211,7 @@ public class OpenSkyFlightsClient {
                 backoff.recordSuccess();
             }
             List<OpenSkyFlight> flights = entity.getBody();
-            return flights == null ? List.of() : flights;
+            return Optional.ofNullable(flights == null ? List.of() : flights);
         } catch (HttpClientErrorException.TooManyRequests e) {
             Duration wait;
             synchronized (backoff) {
@@ -218,7 +227,7 @@ public class OpenSkyFlightsClient {
                 }
             }
             log.warn("OpenSky flights lookup throttled (429) — backing off {}s", wait.toSeconds());
-            return List.of();
+            return Optional.empty();
         } catch (HttpClientErrorException.NotFound e) {
             // OpenSky answers 404 for "no flights for this aircraft in the
             // window" — routine for anything not currently on a tracked leg,
@@ -226,14 +235,16 @@ public class OpenSkyFlightsClient {
             // OpenSky answered. Backing off on it used to stall the next
             // aircraft's route/landing lookup for no reason.
             synchronized (backoff) { backoff.recordSuccess(); }
-            log.debug("OpenSky flights lookup failed for {}: {}", icao24, e.toString());
-            return List.of();
+            log.debug("OpenSky flights lookup for {}: 404 — answered with no flights", icao24);
+            return Optional.of(List.of());
         } catch (Exception e) {
             synchronized (backoff) { backoff.recordFailure(MIN_BACKOFF, MAX_BACKOFF); }
             log.warn("OpenSky flights lookup failed for {}: {}", icao24, e.toString());
-            return List.of();
+            return Optional.empty();
         }
     }
+
+    public record LandingCheck(boolean answered, Optional<Instant> landedAt) {}
 
     private record OpenSkyFlight(String icao24, Long firstSeen, Long lastSeen, String estDepartureAirport, String estArrivalAirport) {
     }

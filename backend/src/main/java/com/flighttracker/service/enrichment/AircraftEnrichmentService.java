@@ -131,9 +131,10 @@ public class AircraftEnrichmentService {
             return Optional.ofNullable(aircraft.landingConfirmedAt());
         }
 
-        Optional<Instant> confirmedAt = flightsClient.confirmLanded(icao24, lastObservedAt);
-        aircraftRepository.updateLandingCheck(icao24, lastObservedAt, confirmedAt.orElse(null));
-        return confirmedAt;
+        OpenSkyFlightsClient.LandingCheck check = flightsClient.confirmLanded(icao24, lastObservedAt);
+        if (!check.answered()) return Optional.empty();
+        aircraftRepository.updateLandingCheck(icao24, lastObservedAt, check.landedAt().orElse(null));
+        return check.landedAt();
     }
 
     /**
