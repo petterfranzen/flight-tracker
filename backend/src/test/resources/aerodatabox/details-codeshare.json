@@ -1,0 +1,66 @@
+[
+  {
+    "departure": {
+      "airport": {
+        "icao": "EICK",
+        "iata": "ORK",
+        "name": "Cork"
+      },
+      "scheduledTime": {
+        "utc": "2026-12-06 06:30Z"
+      },
+      "terminal": "1",
+      "gate": "3"
+    },
+    "arrival": {
+      "airport": {
+        "icao": "LEMG",
+        "iata": "AGP",
+        "name": "Malaga"
+      },
+      "scheduledTime": {
+        "utc": "2026-12-06 09:10Z"
+      }
+    },
+    "number": "FR 4691",
+    "status": "Expected",
+    "codeshareStatus": "IsOperator",
+    "aircraft": {
+      "reg": "EI-DWX",
+      "model": "Boeing 737-800"
+    }
+  },
+  {
+    "departure": {
+      "airport": {
+        "icao": "EGSS",
+        "iata": "STN",
+        "name": "London Stansted"
+      },
+      "scheduledTime": {
+        "utc": "2026-12-06 10:05Z"
+      },
+      "terminal": "1",
+      "gate": "12"
+    },
+    "arrival": {
+      "airport": {
+        "icao": "ESSA",
+        "iata": "ARN",
+        "name": "Stockholm Arlanda"
+      },
+      "scheduledTime": {
+        "utc": "2026-12-06 12:50Z"
+      },
+      "terminal": "5",
+      "gate": "D18"
+    },
+    "number": "FR 4693",
+    "status": "Expected",
+    "codeshareStatus": "IsCodeshared",
+    "aircraft": {
+      "reg": "EI-EMK",
+      "model": "Boeing 737-800"
+    }
+  }
+]

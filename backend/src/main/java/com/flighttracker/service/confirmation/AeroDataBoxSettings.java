@@ -5,9 +5,13 @@ import org.springframework.stereotype.Component;
 
 import java.time.Duration;
 
-/** {@link AeroDataBoxArrivalProvider}'s configuration, as {@code flighttracker.confirmation.aerodatabox.*} gives it. */
+/**
+ * AeroDataBox's configuration, as {@code flighttracker.confirmation.aerodatabox.*} gives it. Shared by
+ * {@link AeroDataBoxArrivalProvider} (arrival confirmation) and the watched-flight details service,
+ * so the key, base URL and host are configured once.
+ */
 @Component
-record AeroDataBoxSettings(
+public record AeroDataBoxSettings(
         @Value("${flighttracker.confirmation.aerodatabox.enabled:true}") boolean enabled,
         @Value("${flighttracker.confirmation.aerodatabox.api-key:}") String apiKey,
         @Value("${flighttracker.confirmation.aerodatabox.base-url:https://aerodatabox.p.rapidapi.com}") String baseUrl,
@@ -19,7 +23,7 @@ record AeroDataBoxSettings(
         @Value("${flighttracker.confirmation.aerodatabox.gate-wait-minutes:0}") long gateWaitMinutes) {
 
     /** {@code Number} or {@code CallSign}; anything else (a typo) falls back to {@code Number}. */
-    String searchByOrDefault() {
+    public String searchByOrDefault() {
         if (searchBy != null && searchBy.trim().equalsIgnoreCase("CallSign")) return "CallSign";
         return "Number";
     }

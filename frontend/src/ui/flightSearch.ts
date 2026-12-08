@@ -2,6 +2,7 @@ import type { AppStore } from "../state/appState";
 import type { FlightPosition } from "../types/flight";
 import { searchFlights, searchFlightsByAirport, searchSchedule, type ScheduledFlight, type ScheduleQuery } from "../api/flightApi";
 import { watchKey, type WatchedFlight } from "../watchlist";
+import { isFinished } from "../watchStatus";
 import { notificationPermission, requestNotificationPermission } from "../notify/notifier";
 import { setFlightEnabled } from "../notify/state";
 import { h, clear } from "./h";
@@ -244,9 +245,11 @@ export function mount(root: HTMLElement, store: AppStore): () => void {
 
   function watchedItem(w: WatchedFlight): HTMLElement {
     const key = watchKey(w);
+    const flight = status[key] ?? null;
     return watchedRow({
       w,
-      flight: status[key] ?? null,
+      flight,
+      finished: isFinished(w, flight),
       notifyExpanded: notifyOpen === key,
       onBell: () => {
         notifyOpen = notifyOpen === key ? null : key;

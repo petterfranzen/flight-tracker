@@ -213,11 +213,20 @@ flighttracker:
         monthly-budget: 800
         daily-budget: 100
       # AeroDataBox (RapidAPI Basic plan): 400 units a month, and once they are spent
-      # calls are rejected until it renews. A lookup is Tier 2 = 2 units, so 380 units
-      # is about 190 lookups, with headroom; 14 a day spreads them over the month.
+      # calls are rejected until it renews. A lookup is Tier 2 = 2 units. The 380 units
+      # are split between the two jobs that use the same key: 300 here for arrival
+      # confirmation (AeroDataBoxArrivalProvider, ~150 lookups, 11 a day), and the 80
+      # under aerodatabox-details below for the both-ends detail of a watched flight.
       aerodatabox:
-        monthly-budget: 380
-        daily-budget: 14
+        monthly-budget: 300
+        daily-budget: 11
+      # AeroDataBox details (FlightDetailsService): the departure end of a watched flight,
+      # which the Swedavia boards cannot give. It shares the 400-unit Basic plan, so it
+      # takes the rest of the split: 80 units = 40 dated per-flight lookups a month, 6
+      # units (3 lookups) a day. A cached answer is served when this budget is spent.
+      aerodatabox-details:
+        monthly-budget: 80
+        daily-budget: 6
     # Swedavia FlightInfo v2 (SwedaviaArrivalsProvider, arrivals boards for the ten
     # Swedavia airports). Enabled only when the flag is on AND a key is present.
     # Keys come from the environment, never from this file (deploy/hetzner/env.example).
