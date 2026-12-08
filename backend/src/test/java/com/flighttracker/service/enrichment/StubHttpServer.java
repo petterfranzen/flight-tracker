@@ -27,7 +27,7 @@ final class StubHttpServer implements AutoCloseable {
         }
     }
 
-    record Recorded(String method, String path, String contentType, String body) {
+    record Recorded(String method, String path, String query, String contentType, String body) {
     }
 
     private final HttpServer server;
@@ -71,7 +71,8 @@ final class StubHttpServer implements AutoCloseable {
 
     private void serve(HttpExchange exchange) throws IOException {
         String body = new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
-        Recorded recorded = new Recorded(exchange.getRequestMethod(), exchange.getRequestURI().getPath(),
+        String query = exchange.getRequestURI().getQuery();
+        Recorded recorded = new Recorded(exchange.getRequestMethod(), exchange.getRequestURI().getPath(), query,
                 exchange.getRequestHeaders().getFirst("Content-Type"), body);
         requests.add(recorded);
         Reply reply = handler.apply(recorded);

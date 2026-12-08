@@ -136,7 +136,7 @@ public class OpenSkyFlightsClient {
     public Optional<Optional<Route>> fetchRoute(String icao24, Instant legStart) {
         if (legStart == null) return Optional.of(Optional.empty());
         Instant earliest = legStart.minus(LEG_MATCH_TOLERANCE);
-        Optional<List<OpenSkyFlight>> flights = fetchFlights(icao24);
+        Optional<List<OpenSkyFlight>> flights = fetchFlights(icao24, earliest);
         if (flights.isEmpty()) return Optional.empty();
         Optional<Route> route = flights.get().stream()
                 .filter(f -> f.firstSeen() != null && !Instant.ofEpochSecond(f.firstSeen()).isBefore(earliest))
@@ -164,7 +164,7 @@ public class OpenSkyFlightsClient {
      *         OpenSky answered but found no such record.
      */
     public LandingCheck confirmLanded(String icao24, Instant sinceObservedAt) {
-        Optional<List<OpenSkyFlight>> flights = fetchFlights(icao24);
+        Optional<List<OpenSkyFlight>> flights = fetchFlights(icao24, sinceObservedAt.minus(LEG_MATCH_TOLERANCE));
         if (flights.isEmpty()) return new LandingCheck(false, Optional.empty());
         Optional<Instant> landed = flights.get().stream()
                 .filter(f -> f.lastSeen() != null && f.estArrivalAirport() != null)
@@ -174,7 +174,7 @@ public class OpenSkyFlightsClient {
         return new LandingCheck(true, landed);
     }
 
-    private Optional<List<OpenSkyFlight>> fetchFlights(String icao24) {
+    private Optional<List<OpenSkyFlight>> fetchFlights(String icao24, Instant from) {
         Optional<String> token = tokenProvider.getAccessToken();
         if (token.isEmpty()) return Optional.empty();
 
@@ -196,7 +196,8 @@ public class OpenSkyFlightsClient {
         }
 
         long end = now.getEpochSecond();
-        long begin = end - LOOKBACK.toSeconds();
+        long lookbackBegin = end - LOOKBACK.toSeconds();
+        long begin = Math.max(from.getEpochSecond(), lookbackBegin);
         String url = baseUrl + "/flights/aircraft?icao24=" + icao24 + "&begin=" + begin + "&end=" + end;
 
         try {
