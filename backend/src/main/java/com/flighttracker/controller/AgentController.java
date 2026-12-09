@@ -92,6 +92,7 @@ public class AgentController {
 
         Optional<Instant> quotaResetAt = pollWindowService.restart(key, local);
         if (quotaResetAt.isPresent()) {
+            hotPollUserBudget.refund(key, local, pollWindowService.pollWindowSeconds());
             long retryAfterSeconds = Math.max(0, Duration.between(Instant.now(), quotaResetAt.get()).toSeconds());
             return ResponseEntity.status(429)
                     .header("Retry-After", String.valueOf(retryAfterSeconds))
