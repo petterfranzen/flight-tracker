@@ -216,6 +216,14 @@ public class EstimatorAgent {
 
     private void estimateOne(LiveAircraft a, Tick tick) {
         try {
+            // A rotorcraft (OpenSky category 8) hovers and manoeuvres off its
+            // last heading, so neither dead reckoning nor coverage-gap
+            // projection is useful; its last real position stands. Clear any
+            // stale estimate instead.
+            if (Integer.valueOf(8).equals(a.category())) {
+                clearEstimate(a, tick);
+                return;
+            }
             Optional<Route> route = routeService.cached(a.callsign());
             if (isInGap(a)) {
                 estimateGap(a, route, tick);
@@ -254,14 +262,6 @@ public class EstimatorAgent {
     }
 
     private void deadReckon(LiveAircraft a, Optional<Route> route, Tick tick) {
-        // A rotorcraft (OpenSky category 8) hovers and manoeuvres off its
-        // last heading, so projecting it forward along that heading gives a
-        // wrong estimate; its last real position is the better answer. Clear
-        // any stale projection instead of re-projecting.
-        if (Integer.valueOf(8).equals(a.category())) {
-            clearEstimate(a, tick);
-            return;
-        }
         // The raw last report, not the display position: that may
         // already be last cycle's estimate, and projecting from it
         // would count the elapsed time twice.

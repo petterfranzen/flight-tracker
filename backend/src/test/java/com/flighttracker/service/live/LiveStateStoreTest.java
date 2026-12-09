@@ -601,4 +601,14 @@ class LiveStateStoreTest {
         assertThat(markers).singleElement()
                 .extracting(LiveMarker::getState).isEqualTo(TrackState.LANDED_INFERRED);
     }
+    @Test
+    void upsertWithCategory_thenApplyEstimate_preservesCategory() {
+        LiveStateStore store = store();
+        store.upsert(new RawPositionReport("abc123", "SAS100", T0, 59.0, 18.0,
+                10_000.0, 200.0, 90.0, 0.0, false, 8), "opensky");
+        store.writeEstimate("abc123", T0, new EstimatedPosition(59.5, 18.5, T0.plusSeconds(5)));
+
+        assertThat(store.get("abc123").orElseThrow().category()).isEqualTo(8);
+    }
+
 }
