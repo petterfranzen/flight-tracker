@@ -189,7 +189,6 @@ class EstimatorAgentTest {
     void rotorcraftCategory8_isNeverDeadReckoned() {
         Instant observedAt = NOW.minus(Duration.ofMinutes(5));
         givenLive(at60(observedAt, 8));
-        when(routeService.cached("SAS123")).thenReturn(Optional.of(routeTo(0.0, 90.0)));
         when(liveStateStore.icao24sWithEstimate()).thenReturn(Set.of("abc123"));
 
         newAgent().refresh();
@@ -198,6 +197,21 @@ class EstimatorAgentTest {
         // and any stale projection is cleared rather than re-projected.
         verify(liveStateStore).writeEstimate("abc123", observedAt, EstimatedPosition.CLEAR);
         verify(liveStateStore, never()).writeEstimate(eq("abc123"), eq(observedAt),
+                argThat(e -> e.latitude() != null));
+    }
+
+    @Test
+    void rotorcraftCategory8_inACoverageGap_getsNoEstimate() {
+        Instant observedAt = NOW.minusSeconds(300);
+        givenLive(at60(observedAt, 8));
+        // Put it in a coverage gap: a covering poll completed well after the last report.
+        tracker.recordPoll(NOW.minusSeconds(20), WORLDISH);
+
+        newAgent().refresh();
+
+        // A rotorcraft in a gap gets no gap estimate and no dead-reckoned estimate.
+        verify(liveStateStore, never()).writeGapEstimate(any(), any(), any());
+        verify(liveStateStore, never()).writeEstimate(eq("abc123"), any(),
                 argThat(e -> e.latitude() != null));
     }
 
