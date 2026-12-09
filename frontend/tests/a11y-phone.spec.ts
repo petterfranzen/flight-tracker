@@ -327,7 +327,7 @@ test.describe("phone accessibility", () => {
     expect(overflow).toBeLessThanOrEqual(0);
   });
 
-  // section9-hq#420: the watch panel's four fields inherited the panel's own
+  // section9-hq#420: the search panel's four fields inherited the panel's own
   // 12px, so every focus on them zoomed the page on iOS. Search already
   // carried the 16px guard; watch was missed. Asserted at both phone widths
   // the audit named, with each panel that holds a field open.

@@ -53,7 +53,11 @@ final class LegRouteFallback {
         if (cached != null && cached.answers(legStart, now)) {
             return Optional.ofNullable(cached.route());
         }
-        Optional<Route> route = flightsClient.fetchRoute(icao24, legStart).map(this::backfillNames);
+        Optional<Optional<Route>> result = flightsClient.fetchRoute(icao24, legStart);
+        if (result.isEmpty()) {
+            return Optional.empty();      // unanswered — don't cache
+        }
+        Optional<Route> route = result.get().map(this::backfillNames);
         routes.put(icao24, new Entry(legStart, route.orElse(null), now));
         return route;
     }

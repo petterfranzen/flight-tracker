@@ -2,6 +2,7 @@ import type { AppStore } from "../state/appState";
 import type { FlightPosition } from "../types/flight";
 import { searchFlights, searchFlightsByAirport, searchSchedule, type ScheduledFlight, type ScheduleQuery } from "../api/flightApi";
 import { watchKey, type WatchedFlight } from "../watchlist";
+import { isFinished } from "../watchStatus";
 import { notificationPermission, requestNotificationPermission } from "../notify/notifier";
 import { setFlightEnabled } from "../notify/state";
 import { h, clear } from "./h";
@@ -64,17 +65,50 @@ function onPointerDownOutside(container: HTMLElement, handler: () => void): () =
   return () => document.removeEventListener("pointerdown", listener);
 }
 
+/** The HTTP status in a fetch error's message ("Search failed (500)" / "flight search failed: 500"), or null. */
+function statusOf(reason: unknown): number | null {
+  const m = reason instanceof Error ? reason.message.match(/(\d{3})/) : null;
+  return m ? Number(m[1]) : null;
+}
+
+/** A failed lookup's own message, or a generic fallback when it carries none. */
+function reasonMessage(reason: unknown): string {
+  return reason instanceof Error ? reason.message : "Search failed";
+}
+
+/** A failed lookup named beside the results it did not stop: "Schedule lookup failed (500)". */
+function lookupNote(what: string, reason: unknown): string {
+  const status = statusOf(reason);
+  return status === null ? reasonMessage(reason) : `${what} (${status})`;
+}
+
+/**
+ * The search's honest status line, "" when it found what it was asked for. A
+ * schedule lookup that failed is a note beside the live hits it still has (or
+ * the whole result when it has none); a live lookup that failed with no
+ * schedule rows is the whole failure, never "No matching flights".
+ */
+function searchError(
+  schedule: PromiseSettledResult<ScheduledFlight[]>,
+  live: PromiseSettledResult<FlightPosition[]>,
+  rows: ScheduledFlight[],
+  hits: FlightPosition[],
+): string {
+  if (schedule.status === "rejected") {
+    return hits.length ? lookupNote("Schedule lookup failed", schedule.reason) : reasonMessage(schedule.reason);
+  }
+  if (live.status === "rejected" && !rows.length) return lookupNote("Search failed", live.reason);
+  return "";
+}
+
 /** Both lookups for one query: the schedule (Swedavia boards) and, for a flight number, live callsigns. */
-async function runSearch(query: ScheduleQuery): Promise<{ rows: ScheduledFlight[]; live: FlightPosition[]; error: string | null }> {
+async function runSearch(query: ScheduleQuery): Promise<{ rows: ScheduledFlight[]; live: FlightPosition[]; error: string }> {
   const [schedule, live] = await Promise.allSettled([searchSchedule(query), query.flight ? searchFlights(query.flight) : Promise.resolve([])]);
   const rows = schedule.status === "fulfilled" ? schedule.value : [];
   // A plane a schedule row already offers (Go to) is not listed twice.
   const listed = new Set(rows.map((r) => r.icao24).filter(Boolean));
-  return {
-    rows,
-    live: live.status === "fulfilled" ? live.value.filter((p) => !listed.has(p.icao24)) : [],
-    error: schedule.status === "rejected" ? (schedule.reason instanceof Error ? schedule.reason.message : "Search failed") : null,
-  };
+  const hits = live.status === "fulfilled" ? live.value.filter((p) => !listed.has(p.icao24)) : [];
+  return { rows, live: hits, error: searchError(schedule, live, rows, hits) };
 }
 
 /**
@@ -162,7 +196,7 @@ export function mount(root: HTMLElement, store: AppStore): () => void {
     if (seq !== searchSeq) return; // a newer search has been sent since
     ({ rows, live } = result);
     searchedDate = query.date;
-    message = rows.length || live.length ? "" : (result.error ?? "No matching flights");
+    message = result.error || (rows.length || live.length ? "" : "No matching flights");
     renderHits();
   }
 
@@ -244,9 +278,11 @@ export function mount(root: HTMLElement, store: AppStore): () => void {
 
   function watchedItem(w: WatchedFlight): HTMLElement {
     const key = watchKey(w);
+    const flight = status[key] ?? null;
     return watchedRow({
       w,
-      flight: status[key] ?? null,
+      flight,
+      finished: isFinished(w, flight),
       notifyExpanded: notifyOpen === key,
       onBell: () => {
         notifyOpen = notifyOpen === key ? null : key;

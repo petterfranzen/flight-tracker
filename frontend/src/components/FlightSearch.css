@@ -262,6 +262,10 @@
 }
 .flight-search-watch:disabled { opacity: 0.6; cursor: default; }
 .flight-search-ground { color: var(--color-text-muted); }
+/* A past-day flight the age rules have finished with (#535): dimmed with the
+   muted token, and it drops out of the list on its own after 24 h. */
+.flight-search-ground--finished, .flight-search-item--finished { color: var(--color-text-muted); }
+.flight-search-item--finished { opacity: 0.72; }
 
 /* Notifications bell (#82 design §5): a 44x44 action-line control, a filled
    dot once this flight is opted in, and a compact consent block under it. */
