@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { LIVE_FIXTURE, mockFlightApi, renderedPlanes, searchFlight, waitForMapReady } from "./helpers";
+import { LIVE_FIXTURE, mockFlightApi, renderedPlanes, searchFlight, seedWatched, waitForMapReady } from "./helpers";
 
 // One search panel behind the magnifier: a flight number searches the
 // schedule (the old Watch panel's lookup), each hit can be watched and, once
@@ -139,4 +139,131 @@ test("a live lookup that fails with no schedule rows reports the search failure"
 
   await expect(page.locator(".flight-search-message")).toHaveText("Search failed (500)");
   await expect(page.locator(".flight-search-hit")).toHaveCount(0);
+});
+
+const detailsFixture = {
+  departure: {
+    iata: "STN", airportName: "London Stansted", terminal: "1", gate: "12",
+    scheduled: "2026-12-06T10:05:00Z", revised: "2026-12-06T10:20:00Z", actual: "2026-12-06T10:24:00Z"
+  },
+  arrival: {
+    iata: "ARN", airportName: "Stockholm Arlanda", terminal: "5", gate: "D18",
+    scheduled: "2026-12-06T12:50:00Z", revised: null, actual: null
+  },
+  status: "Expected",
+  aircraftModel: "Boeing 737-800",
+  registration: "EI-EMK",
+  fetchedAt: "2026-12-06T08:00:00Z"
+};
+
+test("a watched flight shows both ends with gate, terminal and delay from details", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await mockFlightApi(page);
+  await seedWatched(page, [{
+    flightNumber: "FR4693",
+    date: "2026-12-06",
+    airport: "ARN",
+    label: "STN → ARN"
+  }]);
+
+  await page.route("**/api/schedule/search*", (route) => {
+    const url = new URL(route.request().url());
+    if (url.searchParams.get("flight") === "FR4693") {
+      return route.fulfill({ json: [{
+        flightNumber: "FR4693", callsign: null, direction: "arrivals", airport: "ARN",
+        departureIata: "STN", arrivalIata: "ARN",
+        scheduled: "2026-12-06T10:05:00Z", estimated: null, actual: null,
+        gate: "12", terminal: "1", statusCode: "SCH", status: "Scheduled",
+        icao24: null, airborne: false
+      }]});
+    }
+    return route.fulfill({ json: [] });
+  });
+
+  await page.route("**/api/schedule/details*", (route) => route.fulfill({ json: detailsFixture }));
+
+  await page.goto("/");
+  await waitForMapReady(page);
+
+  const fab = page.locator(".flight-search-fab");
+  await fab.click();
+
+  const item = page.locator(".flight-search-item");
+  await expect(item).toContainText("FR4693");
+  const detail = item.locator(".flight-search-detail");
+  // Both end lines with IATA, gate and terminal
+  await expect(detail).toContainText("dep STN");
+  await expect(detail).toContainText("gate 12");
+  await expect(detail).toContainText("T1");
+  await expect(detail).toContainText("arr ARN");
+  await expect(detail).toContainText("gate D18");
+  await expect(detail).toContainText("T5");
+  // Aircraft detail line
+  await expect(detail).toContainText("Boeing 737-800");
+  await expect(detail).toContainText("EI-EMK");
+  await expect(detail).toContainText("Expected");
+});
+
+test("a watched flight whose details return 204 falls back to the single Swedavia line", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await mockFlightApi(page);
+  await seedWatched(page, [{
+    flightNumber: "FR4693",
+    date: "2026-12-06",
+    airport: "ARN",
+    label: "STN → ARN"
+  }]);
+
+  await page.route("**/api/schedule/search*", (route) => {
+    const url = new URL(route.request().url());
+    if (url.searchParams.get("flight") === "FR4693") {
+      return route.fulfill({ json: [{
+        flightNumber: "FR4693", callsign: null, direction: "arrivals", airport: "ARN",
+        departureIata: "STN", arrivalIata: "ARN",
+        scheduled: "2026-12-06T10:05:00Z", estimated: null, actual: null,
+        gate: "12", terminal: "1", statusCode: "SCH", status: "Scheduled",
+        icao24: null, airborne: false
+      }]});
+    }
+    return route.fulfill({ json: [] });
+  });
+
+  await page.route("**/api/schedule/details*", (route) => route.fulfill({ status: 204 }));
+
+  await page.goto("/");
+  await waitForMapReady(page);
+
+  const fab = page.locator(".flight-search-fab");
+  await fab.click();
+
+  const item = page.locator(".flight-search-item");
+  const detail = item.locator(".flight-search-detail");
+  // The old single-line format: "arr <time> · gate 12 · Scheduled"
+  await expect(detail).toContainText("arr");
+  await expect(detail).toContainText("gate 12");
+  await expect(detail).toContainText("Scheduled");
+  // Must NOT contain the details-format terminal prefixes
+  await expect(detail).not.toContainText("T1");
+});
+
+test("a search result not watched makes no details request", async ({ page }) => {
+  await mockFlightApi(page);
+
+  const detailsUrls: string[] = [];
+  await page.route("**/api/schedule/details*", (route) => {
+    detailsUrls.push(route.request().url());
+    return route.fulfill({ status: 204 });
+  });
+
+  await page.route("**/api/schedule/search*", (route) => route.fulfill({ json: [row(false)] }));
+
+  await page.goto("/");
+  await waitForMapReady(page);
+
+  await searchFlight(page, "SK527", "SK527 ARN → LHR");
+  const hits = page.locator(".flight-search-hits");
+  await expect(hits).toContainText("SK527");
+
+  // No details request was made — details are only for watched flights
+  expect(detailsUrls).toHaveLength(0);
 });

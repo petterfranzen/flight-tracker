@@ -1,7 +1,7 @@
 import type { AircraftDossier, AirportInfo, AirportSelection, LiveMarker, SelectedPosition, TrackStatus } from "../types/flight";
 import type { FavoriteAircraft, FavoriteRoute } from "../favorites";
 import type { WatchedFlight } from "../watchlist";
-import type { ScheduledFlight } from "../api/flightApi";
+import type { FlightDetails, ScheduledFlight } from "../api/flightApi";
 import type { Store } from "./store";
 
 /**
@@ -54,6 +54,7 @@ export interface AppState extends Record<string, unknown> {
   /** Watched flights (localStorage, like favorites) and the last schedule row seen for each, keyed by watchKey. */
   watchedFlights: WatchedFlight[];
   watchedStatus: Record<string, ScheduledFlight | null>;
+  watchedDetails: Record<string, FlightDetails | null>;
   /** Set while a watched flight has just gone airborne; the toast offers to go to it. */
   departureToast: WatchedFlight | null;
   /** General watched-flight event banner (#82): take-off or landing, with Go to. */

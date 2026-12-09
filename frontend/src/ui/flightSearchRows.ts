@@ -1,4 +1,4 @@
-import type { ScheduledFlight } from "../api/flightApi";
+import type { FlightDetails, FlightEnd, ScheduledFlight } from "../api/flightApi";
 import type { FlightPosition } from "../types/flight";
 import { watchKey, type WatchedFlight } from "../watchlist";
 import { watchDetail } from "../watchStatus";
@@ -10,6 +10,67 @@ import { h } from "./h";
 
 const timeOf = (iso: string | null): string =>
   iso ? new Date(iso).toLocaleTimeString("sv-SE", { hour: "2-digit", minute: "2-digit", timeZone: "Europe/Stockholm" }) : "–";
+
+
+/** The user's local HH:MM for a UTC instant, or empty when missing. */
+function localTime(iso: string | null): string {
+  if (!iso) return "";
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return "";
+  return d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+}
+
+/** Minutes between scheduled and the best-known time (actual > revised > scheduled); null when there is none or it is not positive. */
+function delayMin(scheduled: string | null, best: string | null): number | null {
+  if (!scheduled || !best) return null;
+  const s = new Date(scheduled).getTime();
+  const b = new Date(best).getTime();
+  if (Number.isNaN(s) || Number.isNaN(b)) return null;
+  const diff = Math.round((b - s) / 60_000);
+  return diff > 0 ? diff : null;
+}
+
+/** The best-known time for one end: actual, else revised, else scheduled. */
+function bestTime(end: FlightEnd | null): string | null {
+  if (!end) return null;
+  return end.actual ?? end.revised ?? end.scheduled ?? null;
+}
+
+/** One end as a compact line: "dep STN 12:05 → 12:20 (+15) · T1 · gate 42". */
+function formatEnd(prefix: string, end: FlightEnd | null): string {
+  if (!end) return "";
+  const sched = localTime(end.scheduled);
+  if (!sched) return "";
+  const parts: string[] = [prefix + " " + (end.iata ?? "?") + " " + sched];
+  const best = bestTime(end);
+  const delay = delayMin(end.scheduled, best);
+  if (best && delay !== null && delay >= 0) {
+    parts.push(" → " + localTime(best) + (delay > 0 ? " (+" + delay + ")" : ""));
+  } else if (best && best !== end.scheduled) {
+    parts.push(" → " + localTime(best));
+  }
+  if (end.terminal) parts.push(" · T" + end.terminal);
+  if (end.gate) parts.push(" · gate " + end.gate);
+  return parts.join("");
+}
+
+/** The aircraft detail line, each field only when known: "B738 · EI-ABC · Scheduled". */
+function aircraftLine(d: FlightDetails): string {
+  const parts: string[] = [];
+  if (d.aircraftModel) parts.push(d.aircraftModel);
+  if (d.registration) parts.push(d.registration);
+  if (d.status) parts.push(d.status);
+  return parts.join(" · ");
+}
+
+/** Two compact end lines plus an aircraft detail line, one per line. Empty when details are not yet known. */
+function detailsText(d: FlightDetails | null): string {
+  if (!d) return "";
+  const dep = formatEnd("dep", d.departure);
+  const arr = formatEnd("arr", d.arrival);
+  const ac = aircraftLine(d);
+  return [dep, arr, ac].filter(Boolean).join("\n");
+}
 
 export function describe(f: ScheduledFlight): string {
   const est = f.estimated && f.estimated !== f.scheduled ? ` → est ${timeOf(f.estimated)}` : "";
@@ -76,6 +137,7 @@ export function hitsList(o: HitsOptions): HTMLElement {
 export interface WatchedRowOptions {
   w: WatchedFlight;
   flight: ScheduledFlight | null;
+  details: FlightDetails | null;
   /** A past-day flight whose status is over: the row is "finished" and dimmed. */
   finished: boolean;
   notifyExpanded: boolean;
@@ -115,10 +177,12 @@ function gotoOrGround(o: WatchedRowOptions): HTMLElement {
 
 /** One watched flight: name, schedule detail, Go to / bell / remove. */
 export function watchedRow(o: WatchedRowOptions): HTMLElement {
-  const { w, flight } = o;
+  const { w, flight, details } = o;
+  const detailLines = detailsText(details);
+  const detail = detailLines || (flight ? describe(flight) : "no data yet");
   return h("li", { className: `flight-search-item${o.finished ? " flight-search-item--finished" : ""}` },
     h("span", { className: "flight-search-name" }, `${w.flightNumber} ${w.label} - ${w.date}`),
-    h("span", { className: "flight-search-detail" }, flight ? describe(flight) : "no data yet"),
+    h("span", { className: "flight-search-detail" }, detail),
     h("div", { className: "flight-search-actions" },
       gotoOrGround(o),
       bellButton(o),

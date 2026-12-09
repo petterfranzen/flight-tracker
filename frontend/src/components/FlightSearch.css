@@ -228,6 +228,7 @@
 }
 .flight-search-date::-webkit-date-and-time-value { text-align: left; }
 .flight-search-or, .flight-search-message, .flight-search-detail { color: var(--color-text-muted); }
+.flight-search-item .flight-search-detail { white-space: pre-line; }
 .flight-search-message { margin: 6px 0 0; }
 .flight-search-message:empty { margin: 0; } /* the stable live region, between messages */
 .flight-search-heading { margin: 10px 0 4px; font-weight: 600; }

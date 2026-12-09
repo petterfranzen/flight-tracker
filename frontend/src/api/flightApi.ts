@@ -277,3 +277,35 @@ function scheduleStatus(headers: Headers): ScheduleStatus {
 export async function searchSchedule(p: ScheduleQuery): Promise<ScheduledFlight[]> {
   return (await searchScheduleWithStatus(p)).rows;
 }
+
+/** One end of a flight as AeroDataBox reports it. Every field is nullable. */
+export interface FlightEnd {
+  iata: string | null;
+  airportName: string | null;
+  terminal: string | null;
+  gate: string | null;
+  scheduled: string | null;   // UTC instant
+  revised: string | null;     // UTC instant
+  actual: string | null;      // UTC instant
+}
+
+/** Both ends of a flight from AeroDataBox (/api/schedule/details). Every field is nullable. */
+export interface FlightDetails {
+  departure: FlightEnd | null;
+  arrival: FlightEnd | null;
+  status: string | null;
+  aircraftModel: string | null;
+  registration: string | null;
+  fetchedAt: string | null;
+}
+
+/**
+ * Fetch both ends of a watched flight from AeroDataBox.
+ * Null on 204 (nothing known yet — fall back to the Swedavia row).
+ */
+export async function fetchFlightDetails(flight: string, date: string): Promise<FlightDetails | null> {
+  const res = await fetch(`/api/schedule/details?flight=${encodeURIComponent(flight)}&date=${encodeURIComponent(date)}`);
+  if (res.status === 204) return null;
+  if (!res.ok) throw new Error(`details fetch failed: ${res.status}`);
+  return res.json();
+}

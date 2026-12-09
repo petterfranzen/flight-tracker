@@ -31,6 +31,7 @@ export function createInitialState(): AppState {
 
     watchedFlights: loadWatched(),
     watchedStatus: {},
+    watchedDetails: {},
     departureToast: null,
     watchNotice: null,
 

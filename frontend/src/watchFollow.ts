@@ -2,7 +2,7 @@ import type { AppStore } from "./state/appState";
 import type { FlightPosition, LiveMarker } from "./types/flight";
 import { saveWatched, watchKey, type WatchedFlight } from "./watchlist";
 import { pruneWatched } from "./watchStatus";
-import { fetchFlightLive, searchScheduleWithStatus, type ScheduledFlight, type ScheduleStatus } from "./api/flightApi";
+import { fetchFlightDetails, fetchFlightLive, searchScheduleWithStatus, type FlightDetails, type ScheduledFlight, type ScheduleStatus } from "./api/flightApi";
 import { NOTIFY_ENABLED, notificationPermission, showOsNotification } from "./notify/notifier";
 import { emptyState, forgetFlight, loadNotifyState, pruneNotifyState, saveNotifyState } from "./notify/state";
 import { chooseChannel, observeFlight } from "./notify/detect";
@@ -65,6 +65,7 @@ interface PollAccumulator {
   fetches: Promise<void>[];
   departed: WatchedFlight[];
   notifySamples: NotifySample[];
+  details: Record<string, FlightDetails | null>;
 }
 
 export function createWatchFollow({ store, positions, renderAircraftLayer, selectAircraft }: WatchFollowDeps): WatchFollow {
@@ -104,6 +105,22 @@ export function createWatchFollow({ store, positions, renderAircraftLayer, selec
     );
   }
 
+
+  /** Resolve every watched flight's details; a fetch that fails leaves null. */
+  async function resolveDetails(list: WatchedFlight[]): Promise<[key: string, details: FlightDetails | null][]> {
+    return Promise.all(
+      list.map(async (w) => {
+        try {
+          const d = await fetchFlightDetails(w.flightNumber, w.date);
+          return [watchKey(w), d] as const;
+        } catch {
+          return [watchKey(w), null] as const;
+        }
+      }),
+    );
+  }
+
+
   function newPollAccumulator(): PollAccumulator {
     return {
       status: {},
@@ -112,6 +129,7 @@ export function createWatchFollow({ store, positions, renderAircraftLayer, selec
       fetches: [],
       departed: [],
       notifySamples: [],
+      details: {},
     };
   }
 
@@ -176,12 +194,14 @@ export function createWatchFollow({ store, positions, renderAircraftLayer, selec
       for (const w of removed) {
         const key = watchKey(w);
         delete acc.status[key];
+        delete acc.details[key];
         watchedAirborne.delete(key);
         if (NOTIFY_ENABLED) forgetFlight(key);
       }
       saveWatched(kept);
     }
     store.set("watchedStatus", acc.status);
+    store.set("watchedDetails", { ...store.get("watchedDetails"), ...acc.details });
     if (removed.length) store.set("watchedFlights", kept);
     renderAircraftLayer();
 
@@ -237,8 +257,10 @@ export function createWatchFollow({ store, positions, renderAircraftLayer, selec
     const list = store.get("watchedFlights");
     const prev = store.get("watchedStatus");
     const entries = await resolveSchedule(list, prev);
+    const detailsEntries = await resolveDetails(list);
     if (gen !== watchGen) return;
     const acc = newPollAccumulator();
+    for (const [key, d] of detailsEntries) acc.details[key] = d;
     for (const entry of entries) applyEntry(acc, entry, list);
     await Promise.all(acc.fetches);
     if (gen !== watchGen) return;
@@ -301,6 +323,9 @@ export function createWatchFollow({ store, positions, renderAircraftLayer, selec
     const status = { ...store.get("watchedStatus") };
     delete status[key];
     store.set("watchedStatus", status);
+    const details = { ...store.get("watchedDetails") };
+    delete details[key];
+    store.set("watchedDetails", details);
     watchedAirborne.delete(key);
     if (NOTIFY_ENABLED) forgetFlight(key);
     store.set("watchedFlights", next);

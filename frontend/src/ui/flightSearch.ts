@@ -1,6 +1,6 @@
 import type { AppStore } from "../state/appState";
 import type { FlightPosition } from "../types/flight";
-import { searchFlights, searchFlightsByAirport, searchSchedule, type ScheduledFlight, type ScheduleQuery } from "../api/flightApi";
+import { searchFlights, searchFlightsByAirport, searchSchedule, type FlightDetails, type ScheduledFlight, type ScheduleQuery } from "../api/flightApi";
 import { watchKey, type WatchedFlight } from "../watchlist";
 import { isFinished } from "../watchStatus";
 import { notificationPermission, requestNotificationPermission } from "../notify/notifier";
@@ -136,6 +136,7 @@ export function mount(root: HTMLElement, store: AppStore): () => void {
   let searchSeq = 0;
   let watched: WatchedFlight[] = store.get("watchedFlights");
   let status: Record<string, ScheduledFlight | null> = store.get("watchedStatus");
+  let details: Record<string, FlightDetails | null> = store.get("watchedDetails");
   // Which watched row's notification block is expanded; null when none is.
   let notifyOpen: string | null = null;
   // Set when a watch is added, so the next render brings its row into view
@@ -279,9 +280,11 @@ export function mount(root: HTMLElement, store: AppStore): () => void {
   function watchedItem(w: WatchedFlight): HTMLElement {
     const key = watchKey(w);
     const flight = status[key] ?? null;
+    const det = details[key] ?? null;
     return watchedRow({
       w,
       flight,
+      details: det,
       finished: isFinished(w, flight),
       notifyExpanded: notifyOpen === key,
       onBell: () => {
@@ -357,6 +360,11 @@ export function mount(root: HTMLElement, store: AppStore): () => void {
     status = next;
     renderWatched();
   });
+  // Details refresh from the same poll.
+  const unsubscribeDetails = store.subscribe("watchedDetails", (next) => {
+    details = next;
+    renderWatched();
+  });
 
   renderShell();
   renderHits();
@@ -367,6 +375,7 @@ export function mount(root: HTMLElement, store: AppStore): () => void {
     unregister();
     unsubscribeWatched();
     unsubscribeStatus();
+    unsubscribeDetails();
     removePointerDown();
     airportBox.dispose();
     trap?.release();
