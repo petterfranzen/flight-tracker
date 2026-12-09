@@ -179,6 +179,36 @@ public class HotPollUserBudget {
         return granted[0];
     }
 
+
+    /**
+     * Removes the last grant of {@code grantSeconds} seconds for this key,
+     * returning the budget it consumed — the inverse of {@link #tryGrant}.
+     * A no-op when {@code isLocal} is true (local callers never spent budget).
+     * When the key has no grants left after the refund, its app_state row is
+     * deleted too, matching {@link #sweep()}.
+     */
+    public void refund(String key, boolean isLocal, long grantSeconds) {
+        if (isLocal) return;
+
+        ClientKeyToken token = ClientKeyToken.of(ipHashPepper, key);
+        grantsByKey.computeIfPresent(token, (k, history) -> {
+            var it = history.descendingIterator();
+            while (it.hasNext()) {
+                Grant g = it.next();
+                if (g.seconds() == grantSeconds) {
+                    it.remove();
+                    break;
+                }
+            }
+            if (history.isEmpty()) {
+                appState.delete(KEY_PREFIX + token.value());
+                return null;
+            }
+            persist(token, history);
+            return history;
+        });
+    }
+
     private void persist(ClientKeyToken token, Deque<Grant> history) {
         String encoded = history.stream().map(Grant::encode).reduce((a, b) -> a + "," + b).orElse("");
         appState.put(KEY_PREFIX + token.value(), encoded);
