@@ -10,6 +10,7 @@ import java.time.Instant;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Locale;
+import java.util.Optional;
 import java.util.Set;
 
 /**
@@ -60,6 +61,28 @@ public class LiveFlightSearch {
      * nulls last (no prefix-match ranking here, unlike byCallsign).
      */
     public List<FlightPosition> byAirport(String pattern, Instant staleAirborneCutoff, Instant landedCutoff) {
+        String trimmed = pattern.trim();
+        // An exact 3-letter or 4-alphanum code resolves to that airport
+        // only — no substring match on names — so "ARN" finds ESSA and
+        // never Barnstable.  "Kalmar" and "Heathrow" still work as before.
+        if (isExactCode(trimmed)) {
+            Optional<String> exactIcao = airportRepository.icaoCodeForExactIataOrIcao(trimmed);
+            if (exactIcao.isPresent()) {
+                Set<String> codes = Set.of(exactIcao.get());
+                List<LiveAircraft> candidates = liveStateStore.liveAircraft(staleAirborneCutoff, landedCutoff);
+                if (candidates.isEmpty()) return List.of();
+                return candidates.stream()
+                        .filter(live -> enrichmentService.knownRoute(live.icao24(), live.callsign())
+                                .filter(route -> matchesCode(route.originAirport(), codes)
+                                        || matchesCode(route.destinationAirport(), codes))
+                                .isPresent())
+                        .sorted(BY_CALLSIGN_NULLS_LAST)
+                        .limit(RESULT_LIMIT)
+                        .map(LiveFlightSearch::toFlightPosition)
+                        .toList();
+            }
+        }
+
         String needle = pattern.toLowerCase(Locale.ROOT);
         Set<String> matchingCodes = airportRepository.findIcaoCodesMatching(needle);
         List<LiveAircraft> candidates = liveStateStore.liveAircraft(staleAirborneCutoff, landedCutoff);
@@ -71,6 +94,11 @@ public class LiveFlightSearch {
                 .limit(RESULT_LIMIT)
                 .map(LiveFlightSearch::toFlightPosition)
                 .toList();
+    }
+
+    private static boolean isExactCode(String s) {
+        if (s.length() == 3) return s.chars().allMatch(Character::isLetter);
+        return s.length() == 4 && s.chars().allMatch(Character::isLetterOrDigit);
     }
 
     private boolean flies(LiveAircraft live, String needle, Set<String> matchingCodes) {

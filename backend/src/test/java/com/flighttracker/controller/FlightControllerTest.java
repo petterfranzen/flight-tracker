@@ -105,6 +105,60 @@ class FlightControllerTest {
         verify(liveStateStore, never()).searchByCallsign(any(), any(), any(), anyInt());
     }
 
+
+    @Test
+    void airportExactIataCode_matchesOnlyThatAirport_notASubstringHitOnNames() {
+        // "ARN" is 3 letters — isExactCode → icaoCodeForExactIataOrIcao("ARN")
+        // returns "ESSA" → match only that ICAO code, no name substring.
+        // A flight to Barnstable (named "Barnstable Municipal Airport")
+        // must NOT match even though "arn" is a substring of its name.
+        when(airportRepository.icaoCodeForExactIataOrIcao("ARN")).thenReturn(Optional.of("ESSA"));
+        when(liveStateStore.liveAircraft(any(), any()))
+                .thenReturn(List.of(live("abc123", "BRX101"), live("def456", "AAL100")));
+        when(enrichmentService.knownRoute("abc123", "BRX101"))
+                .thenReturn(Optional.of(route("ESSB", null, "ESSA", "Stockholm Arlanda")));
+        when(enrichmentService.knownRoute("def456", "AAL100"))
+                .thenReturn(Optional.of(route("KHYA", null, "KMIA", "Barnstable Municipal Airport")));
+
+        List<FlightPosition> result = controller().search(null, "ARN");
+
+        assertThat(result).extracting(FlightPosition::icao24).containsExactly("abc123");
+        verify(airportRepository, never()).findIcaoCodesMatching(any());
+    }
+
+    @Test
+    void airportExactIcaoCode_matchesOnlyThatAirport() {
+        // "essa" is 4 alphanumeric chars — isExactCode → treated like ARN above.
+        when(airportRepository.icaoCodeForExactIataOrIcao("essa")).thenReturn(Optional.of("ESSA"));
+        when(liveStateStore.liveAircraft(any(), any()))
+                .thenReturn(List.of(live("abc123", "BRX101"), live("def456", "SAS100")));
+        when(enrichmentService.knownRoute("abc123", "BRX101"))
+                .thenReturn(Optional.of(route("ESSB", null, "ESSA", "Stockholm Arlanda")));
+        when(enrichmentService.knownRoute("def456", "SAS100"))
+                .thenReturn(Optional.of(route("ESSA", "Stockholm Arlanda", "EGLL", "London Heathrow")));
+
+        List<FlightPosition> result = controller().search(null, "essa");
+
+        assertThat(result).extracting(FlightPosition::icao24).containsExactly("abc123", "def456");
+        verify(airportRepository, never()).findIcaoCodesMatching(any());
+    }
+
+    @Test
+    void airportNonExistentIataCode_fallsBackToSubstringSearch() {
+        // "XQZ" is 3 letters so isExactCode is true, but no airport holds it →
+        // icaoCodeForExactIataOrIcao returns empty → falls through to substring.
+        when(airportRepository.icaoCodeForExactIataOrIcao("XQZ")).thenReturn(Optional.empty());
+        when(airportRepository.findIcaoCodesMatching("xqz")).thenReturn(Set.of("KXQZ"));
+        when(liveStateStore.liveAircraft(any(), any())).thenReturn(List.of(live("abc123", "SAS100")));
+        when(enrichmentService.knownRoute("abc123", "SAS100"))
+                .thenReturn(Optional.of(route("KXQZ", "Xqz Airport", "ESSA", null)));
+
+        List<FlightPosition> result = controller().search(null, "XQZ");
+
+        assertThat(result).extracting(FlightPosition::icao24).containsExactly("abc123");
+        verify(airportRepository).findIcaoCodesMatching("xqz");
+    }
+
     @Test
     void airportNonBlank_matchesRouteNameEvenWithoutAReferenceTableHit() {
         when(airportRepository.findIcaoCodesMatching("arlanda")).thenReturn(Set.of());
