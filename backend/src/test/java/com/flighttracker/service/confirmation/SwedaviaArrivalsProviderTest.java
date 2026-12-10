@@ -531,6 +531,6 @@ class SwedaviaArrivalsProviderTest {
                         "flighttracker.confirmation.swedavia.base-url",
                         "flighttracker.confirmation.swedavia.api-key",
                         "flighttracker.confirmation.swedavia.api-key-secondary").map(p::getProperty))
-                .containsExactly("9000", "300", BASE, "${SWEDAVIA_API_KEY:}", "${SWEDAVIA_API_KEY_SECONDARY:}");
+                .containsExactly("9000", "200", BASE, "${SWEDAVIA_API_KEY:}", "${SWEDAVIA_API_KEY_SECONDARY:}");
     }
 }
