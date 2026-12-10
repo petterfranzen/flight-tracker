@@ -57,6 +57,24 @@ public class AirportRepository {
      * search resolves "Kalmar" to ESMQ once here, then matches live flights
      * against the codes in memory instead of one lookup per flight.
      */
+    /**
+     * Resolves an exact IATA code (3 uppercase letters) or ICAO code (4
+     * uppercase alphanumerics) to its {@code icao_code}, case-insensitively.
+     * Returns empty when no airport holds that exact code — see
+     * LiveFlightSearch.byAirport for how this short-circuits the airport
+     * pattern match.
+     */
+    public Optional<String> icaoCodeForExactIataOrIcao(String code) {
+        return jdbcClient.sql("""
+                SELECT icao_code FROM airport
+                WHERE UPPER(iata_code) = :code
+                   OR UPPER(icao_code) = :code
+                """)
+                .param("code", code.toUpperCase(Locale.ROOT))
+                .query(String.class)
+                .optional();
+    }
+
     public Set<String> findIcaoCodesMatching(String needle) {
         String like = "%" + needle.toLowerCase(Locale.ROOT)
                 .replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%";
