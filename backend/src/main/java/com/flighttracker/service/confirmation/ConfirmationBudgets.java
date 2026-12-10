@@ -12,12 +12,14 @@ import java.time.Clock;
 import java.time.LocalDate;
 import java.time.YearMonth;
 import java.time.ZoneOffset;
+import java.time.format.DateTimeParseException;
 import java.util.HashMap;
 import java.util.Map;
 
 /**
  * Per-provider call budgets in cost units: a UTC-day budget that resets at
- * midnight and a UTC-month budget that resets on the 1st. Limits come from
+ * midnight and a UTC-month budget that resets on a configurable day of the
+ * month (default the 1st). Limits come from
  * {@code flighttracker.confirmation.providers.<id>.daily-budget} and
  * {@code .monthly-budget}; a missing monthly budget is unlimited and a
  * missing daily one falls back to the global {@code flighttracker.confirmation.daily-budget}.
@@ -48,16 +50,52 @@ public class ConfirmationBudgets {
     static final String KEY_PREFIX = "confirmation.budget.";
     static final double WARN_FRACTION = 0.8;
 
+    /** The start date of the monthly billing period that {@code day} falls in, given a reset day (1-28). */
+    static LocalDate monthlyPeriodStart(LocalDate day, int resetDay) {
+        if (day.getDayOfMonth() >= resetDay) {
+            return LocalDate.of(day.getYear(), day.getMonth(), resetDay);
+        }
+        return LocalDate.of(day.getYear(), day.getMonth(), resetDay).minusMonths(1);
+    }
+
+    /**
+     * Parses a stored month period string. Accepts the new {@code yyyy-MM-dd} format and,
+     * for backward compatibility with values persisted before the reset-day feature, the old
+     * {@code yyyy-MM} (YearMonth) format. An old YearMonth is mapped to the period that contains
+     * its 1st, given {@code resetDay}.
+     */
+    static LocalDate parseMonthPeriod(String s, int resetDay) {
+        try {
+            return LocalDate.parse(s);
+        } catch (DateTimeParseException e) {
+            // Old format: yyyy-MM — convert via the 1st of that month
+            YearMonth ym = YearMonth.parse(s);
+            return monthlyPeriodStart(ym.atDay(1), resetDay);
+        }
+    }
+
     private static final class Counter {
         final String providerId;
         final BudgetPeriod<LocalDate> day;
-        final BudgetPeriod<YearMonth> month;
+        final BudgetPeriod<LocalDate> month;
+        final int monthlyResetDay;
         boolean warned;
 
-        Counter(String providerId, Integer dailyLimit, Integer monthlyLimit) {
+        Counter(String providerId, Integer dailyLimit, Integer monthlyLimit, int monthlyResetDay) {
             this.providerId = providerId;
+            this.monthlyResetDay = monthlyResetDay;
             day = new BudgetPeriod<>("daily", "00:00 UTC", dailyLimit);
-            month = new BudgetPeriod<>("monthly", "the 1st (UTC)", monthlyLimit);
+            month = new BudgetPeriod<>("monthly", "the " + monthlyResetDay + nth(monthlyResetDay) + " at 00:00 UTC", monthlyLimit);
+        }
+
+        private static String nth(int n) {
+            if (n >= 11 && n <= 13) return "th";
+            return switch (n % 10) {
+                case 1 -> "st";
+                case 2 -> "nd";
+                case 3 -> "rd";
+                default -> "th";
+            };
         }
     }
 
@@ -133,7 +171,7 @@ public class ConfirmationBudgets {
         }
     }
 
-    private static boolean passedWarnLevel(BudgetPeriod<YearMonth> month) {
+    private static boolean passedWarnLevel(BudgetPeriod<LocalDate> month) {
         return month.limit != null && month.units >= WARN_FRACTION * month.limit;
     }
 
@@ -151,15 +189,21 @@ public class ConfirmationBudgets {
             counters.put(providerId, c);
         }
         c.day.rollTo(today);
-        if (c.month.rollTo(YearMonth.from(today))) c.warned = false;
+        if (c.month.rollTo(monthlyPeriodStart(today, c.monthlyResetDay))) c.warned = false;
         return c;
     }
 
     private Counter newCounter(String providerId) {
         String prefix = "flighttracker.confirmation.providers." + providerId + ".";
+        int resetDay = env.getProperty(prefix + "monthly-reset-day", Integer.class, 1);
+        if (resetDay < 1 || resetDay > 28) {
+            log.warn("monthly-reset-day {} for provider {} is outside 1-28; falling back to 1", resetDay, providerId);
+            resetDay = 1;
+        }
         return new Counter(providerId,
                 env.getProperty(prefix + "daily-budget", Integer.class, defaultDailyBudget),
-                env.getProperty(prefix + "monthly-budget", Integer.class));
+                env.getProperty(prefix + "monthly-budget", Integer.class),
+                resetDay);
     }
 
     /**
@@ -187,9 +231,9 @@ public class ConfirmationBudgets {
     private static boolean readStored(String value, Counter c, LocalDate today) {
         String[] parts = value.split("\\|", -1);
         boolean dayOk = parts.length == 2 && c.day.read(parts[0], LocalDate::parse);
-        boolean monthOk = parts.length == 2 && c.month.read(parts[1], YearMonth::parse);
+        boolean monthOk = parts.length == 2 && c.month.read(parts[1], s -> parseMonthPeriod(s, c.monthlyResetDay));
         if (!dayOk) c.day.block(today);
-        if (!monthOk) c.month.block(YearMonth.from(today));
+        if (!monthOk) c.month.block(monthlyPeriodStart(today, c.monthlyResetDay));
         return dayOk && monthOk;
     }
 
