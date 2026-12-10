@@ -206,16 +206,19 @@ flighttracker:
     providers:
       swedavia:
         monthly-budget: 9000
-        # Swedavia's quota renews on the 15th, not the 1st (its 10 Dec email: 7.5k of
-        # 10k used, renews 15 Dec), so our calendar-month counter does not protect it.
-        # Until the budget period follows the renewal day, keep the daily caps low
-        # enough that a whole period stays under 10,000: (200 + 60) x 31 = 8,060.
+        # Swedavia's quota renews on the 15th (its 10 Dec email: 7.5k of 10k used), so the
+        # budget period now starts on the 15th too. The counter for the period that ends
+        # 14 Dec only started on the 1st, so keep the low daily caps until after the 15th:
+        # (200 + 60) x 31 = 8,060. Then raise them back to 300 and 100.
         daily-budget: 200
+        monthly-reset-day: 15  # Swedavia's free-tier quota (10,000 calls) renews on the 15th
       # Flight search boards (FlightScheduleService) share Swedavia's 10,000 a month with the
-      # entry above, so 9000 + 800 leaves headroom. A search costs up to six units, cached 5 min.
+      # entry above, so 9000 + 800 leaves headroom. Both share one 10,000-call quota that renews
+      # on the 15th. A search costs up to six units, cached 5 min.
       swedavia-schedule:
         monthly-budget: 800
         daily-budget: 60
+        monthly-reset-day: 15
       # AeroDataBox (RapidAPI Basic plan): 400 units a month, and once they are spent
       # calls are rejected until it renews. A lookup is Tier 2 = 2 units. The 380 units
       # are split between the two jobs that use the same key: 300 here for arrival
