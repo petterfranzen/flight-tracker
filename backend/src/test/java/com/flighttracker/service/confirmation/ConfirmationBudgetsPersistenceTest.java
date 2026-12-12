@@ -144,4 +144,26 @@ class ConfirmationBudgetsPersistenceTest {
             assertThat(ctx.getBean(ArrivalConfirmationService.class)).isNotNull();
         }
     }
+
+    @Test
+    void anOldYearMonthStoredValue_isCountedAfterRestart() {
+        // Write the pre-upgrade format (yyyy-MM for the month) directly into app_state
+        AppStateRepository state = new AppStateRepository(new JdbcTemplate(open()), clock);
+        state.put("confirmation.budget.swe", "2026-12-14:3|2026-12:7");
+        env.setProperty("flighttracker.confirmation.providers.swe.monthly-reset-day", "15");
+        env.setProperty("flighttracker.confirmation.providers.swe.monthly-budget", "10");
+
+        // Restart on Dec 14: the old yyyy-MM 2026-12 maps (via its 1st) to the period
+        // starting Nov 15, which is the current period for Dec 14 with reset day 15.
+        clock.set(Instant.parse("2026-12-14T12:00:00Z"));
+        ConfirmationBudgets after = boot();
+        assertThat(after.unitsThisMonth("swe")).isEqualTo(7);
+        assertThat(after.tryCharge("swe", 4)).isFalse(); // 7 + 4 > 10
+
+        // Persist in new format and restart again
+        after.tryCharge("swe", 2); // 7 + 2 = 9
+        ConfirmationBudgets secondBoot = boot();
+        assertThat(secondBoot.unitsThisMonth("swe")).isEqualTo(9);
+    }
+
 }

@@ -144,7 +144,7 @@ class ConfirmationBudgetsTest {
         ConfirmationBudgets before = budgets(300);
         before.tryCharge("adb", 2);
         before.tryCharge("adb", 2);
-        assertThat(appState.rows).containsEntry("confirmation.budget.adb", "2026-10-12:4|2026-10:4");
+        assertThat(appState.rows).containsEntry("confirmation.budget.adb", "2026-10-12:4|2026-10-01:4");
 
         ConfirmationBudgets after = budgets(300); // a restart: new instance, same app_state
 
@@ -178,7 +178,7 @@ class ConfirmationBudgetsTest {
         assertThat(b.tryCharge("p", 1)).isFalse();
         clock.set(Instant.parse("2026-11-01T00:00:01Z"));
         assertThat(b.tryCharge("p", 1)).isTrue();
-        assertThat(appState.rows.get("confirmation.budget.p")).isEqualTo("2026-11-01:1|2026-11:1");
+        assertThat(appState.rows.get("confirmation.budget.p")).isEqualTo("2026-11-01:1|2026-11-01:1");
     }
 
     @Test
@@ -290,4 +290,70 @@ class ConfirmationBudgetsTest {
 
         assertThat(phaseLogger.currentPhase()).isEqualTo(PhaseLogger.STARTING_UP);
     }
+
+    @Test
+    void withResetDay15_december14and15LandInDifferentMonthlyPeriods() {
+        setBudget("swe", "monthly", 10);
+        setBudget("swe", "daily", 100);
+        env.setProperty("flighttracker.confirmation.providers.swe.monthly-reset-day", "15");
+        ConfirmationBudgets b = budgets(300);
+
+        // Dec 14: still in the Nov 15-Dec 14 period
+        clock.set(Instant.parse("2026-12-14T12:00:00Z"));
+        assertThat(b.tryCharge("swe", 5)).isTrue();
+        assertThat(b.unitsThisMonth("swe")).isEqualTo(5);
+
+        // Dec 15: new period Dec 15-Jan 14, monthly resets
+        clock.set(Instant.parse("2026-12-15T00:00:01Z"));
+        assertThat(b.unitsToday("swe")).isZero();
+        assertThat(b.unitsThisMonth("swe")).isZero();
+        assertThat(b.tryCharge("swe", 7)).isTrue();
+        assertThat(b.unitsThisMonth("swe")).isEqualTo(7);
+    }
+
+    @Test
+    void withResetDay15_theMonthlyBudgetStopsCallsEvenWhenDailyHasRoom() {
+        setBudget("swe", "monthly", 10);
+        env.setProperty("flighttracker.confirmation.providers.swe.monthly-reset-day", "15");
+        ConfirmationBudgets b = budgets(300);
+
+        clock.set(Instant.parse("2026-12-15T12:00:00Z"));
+        assertThat(charges(b, "swe", 6, 2, 3)).containsExactly(true, true, false);
+        assertThat(b.unitsThisMonth("swe")).isEqualTo(8);
+    }
+
+    @Test
+    void withDefaultResetDay1_behavesAsBefore() {
+        setBudget("p", "monthly", 4);
+        ConfirmationBudgets b = budgets(300);
+        clock.set(Instant.parse("2026-10-31T23:59:00Z"));
+        assertThat(charges(b, "p", 4, 1)).endsWith(false);
+
+        clock.set(Instant.parse("2026-11-01T00:00:00Z"));
+        assertThat(b.tryCharge("p", 4)).isTrue();
+        assertThat(units(b, "p")).containsExactly(4, 4);
+    }
+
+    @Test
+    void anOldYearMonthStoredValue_isCountedAfterUpgrade() {
+        // Simulate a pre-upgrade persisted value with old yyyy-MM format
+        appState.put("confirmation.budget.swe", "2026-12-14:3|2026-12:7");
+        env.setProperty("flighttracker.confirmation.providers.swe.monthly-reset-day", "15");
+        env.setProperty("flighttracker.confirmation.providers.swe.monthly-budget", "10");
+        env.setProperty("flighttracker.confirmation.providers.swe.daily-budget", "100");
+
+        // Dec 14: the old YearMonth 2026-12 maps via its 1st (Dec 1) to period starting Nov 15.
+        // That period covers Dec 1-14, so the 7 monthly units are counted against it.
+        clock.set(Instant.parse("2026-12-14T12:00:00Z"));
+        ConfirmationBudgets b = budgets(300);
+        assertThat(b.unitsThisMonth("swe")).isEqualTo(7);
+        assertThat(charges(b, "swe", 4)).containsExactly(false); // 7 + 4 > 10
+        assertThat(b.tryCharge("swe", 3)).isTrue(); // 7 + 3 = 10
+
+        // Dec 15: new period, old units should roll over
+        clock.set(Instant.parse("2026-12-15T00:00:01Z"));
+        assertThat(b.unitsThisMonth("swe")).isZero();
+        assertThat(b.tryCharge("swe", 5)).isTrue();
+    }
+
 }

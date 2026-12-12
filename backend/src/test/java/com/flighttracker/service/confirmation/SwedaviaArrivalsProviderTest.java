@@ -528,9 +528,13 @@ class SwedaviaArrivalsProviderTest {
         assertThat(Stream.of(
                         "flighttracker.confirmation.providers.swedavia.monthly-budget",
                         "flighttracker.confirmation.providers.swedavia.daily-budget",
+                        "flighttracker.confirmation.providers.swedavia.monthly-reset-day",
+                        "flighttracker.confirmation.providers.swedavia-schedule.monthly-budget",
+                        "flighttracker.confirmation.providers.swedavia-schedule.daily-budget",
+                        "flighttracker.confirmation.providers.swedavia-schedule.monthly-reset-day",
                         "flighttracker.confirmation.swedavia.base-url",
                         "flighttracker.confirmation.swedavia.api-key",
                         "flighttracker.confirmation.swedavia.api-key-secondary").map(p::getProperty))
-                .containsExactly("9000", "200", BASE, "${SWEDAVIA_API_KEY:}", "${SWEDAVIA_API_KEY_SECONDARY:}");
+                .containsExactly("9000", "200", "15", "800", "60", "15", BASE, "${SWEDAVIA_API_KEY:}", "${SWEDAVIA_API_KEY_SECONDARY:}");
     }
 }
