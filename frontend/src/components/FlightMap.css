@@ -874,6 +874,23 @@ html.standalone .app-shell {
 /* Invisible on desktop: dt/dd stay direct grid items of .details-panel-fields.
    The mobile sheet turns it into a real box (see the media query below). */
 .details-panel-field { display: contents; }
+
+/* Wide fields (Origin / Destination): stack the value under the label,
+   full-width and left-aligned, so long airport names fit in at most two
+   lines instead of the four right-aligned lines the narrow right column
+   forced on desktop.  The mobile sheet does the same thing already (its
+   own .details-panel-field--wide rule in the media query below). */
+.details-panel-field--wide {
+  display: flex;
+  flex-direction: column;
+  grid-column: 1 / -1;
+}
+.details-panel-field--wide dt { color: var(--color-text-muted); }
+.details-panel-field--wide dd {
+  text-align: left;
+  margin: 2px 0 0;
+}
+
 .details-panel-fields dt { color: var(--color-text-muted); }
 .details-panel-fields dd { margin: 0; text-align: right; }
 
