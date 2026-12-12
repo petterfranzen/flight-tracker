@@ -397,3 +397,62 @@ test("a search result that is not watched makes no details request", async ({ pa
   await expect(hit).toContainText("Scheduled");
   expect(detailsCalled).toBe(false);
 });
+
+test("an unwatch during a watched-flights poll stays unwatched even when the poll prunes another flight", async ({ page }) => {
+  // Base time: 2026-11-04 12:00Z (Stockholm local 13:00).  The finished flight
+  // (SK527) landed 2026-11-03 10:00Z, over 24 h before base, so it is pruned.
+  const base = new Date("2026-11-04T12:00:00Z");
+  await page.clock.install({ time: base });
+  await mockFlightApi(page);
+
+  // Hold SK2112's schedule response so the poll stalls mid-resolve.
+  let releaseSchedule: () => void;
+  const held = new Promise<void>((r) => { releaseSchedule = r; });
+
+  await page.route("**/api/schedule/search*", async (route) => {
+    const flight = (new URL(route.request().url()).searchParams.get("flight") ?? "").toUpperCase();
+    if (flight === "SK527") {
+      return route.fulfill({ json: [statusRow("SK527", "Landed", {
+        scheduled: "2026-11-03T09:00:00Z",
+        actual: "2026-11-03T10:00:00Z",
+      })] });
+    }
+    if (flight === "SK2112") {
+      await held;
+      return route.fulfill({ json: [statusRow("SK2112", "Scheduled", {
+        scheduled: "2026-11-04T15:00:00Z",
+      })] });
+    }
+    return route.fulfill({ json: [] });
+  });
+
+  await seedWatched(page, [
+    { flightNumber: "SK527", date: "2026-11-03", airport: "ARN", label: "ARN → LHR" },
+    { flightNumber: "SK2112", date: "2026-11-04", airport: "ARN", label: "ARN → LHR" },
+  ]);
+
+  await page.goto("/");
+  await waitForMapReady(page);
+
+  // Both flights appear at once (loaded from localStorage).
+  await expect(page.locator(".flight-search-item")).toHaveCount(2);
+  await expect(page.locator(".flight-search-count")).toHaveText("2");
+
+  // Unwatch SK2112 while its schedule response is still held.
+  await page.locator(".flight-search-item", { hasText: "SK2112" })
+    .locator(".flight-search-remove").click();
+
+  // Release the held response — the poll sees watchGen bumped and bails.
+  releaseSchedule!();
+
+  // SK527 survives one poll (the poll bailed before pruning it).
+  await expect.poll(() => page.locator(".flight-search-item").count(), { timeout: 5_000 }).toBe(1);
+  await expect(page.locator(".flight-search-item")).toContainText("SK527");
+
+  // Advance one poll interval: the next poll prunes SK527.
+  await page.clock.runFor(61_000);
+
+  // Neither flight remains: SK2112 was unwatched, SK527 was pruned.
+  await expect.poll(() => page.locator(".flight-search-item").count(), { timeout: 5_000 }).toBe(0);
+  await expect(page.locator(".flight-search-count")).toHaveCount(0);
+});

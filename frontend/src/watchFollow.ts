@@ -182,7 +182,14 @@ export function createWatchFollow({ store, positions, renderAircraftLayer, selec
     dropStaleLive(acc.airborneNow);
     // Flights the age rules have finished with leave the list on their own, so
     // the FAB's watched count falls without the user removing them (#535).
-    const { kept, removed } = pruneWatched(list, acc.status, Date.now());
+    const { removed } = pruneWatched(list, acc.status, Date.now());
+    // Keep only the pruned keys out of the store's *current* list (read at
+    // write time), never the pre-poll snapshot: an unwatch during the poll
+    // would otherwise come back from the snapshot.
+    const removedKeys = new Set(removed.map((w) => watchKey(w)));
+    const current = removed.length
+      ? store.get("watchedFlights").filter((w) => !removedKeys.has(watchKey(w)))
+      : null;
     if (removed.length) {
       for (const w of removed) {
         const key = watchKey(w);
@@ -190,11 +197,11 @@ export function createWatchFollow({ store, positions, renderAircraftLayer, selec
         watchedAirborne.delete(key);
         if (NOTIFY_ENABLED) forgetFlight(key);
       }
-      saveWatched(kept);
+      saveWatched(current!);
     }
     store.set("watchedStatus", acc.status);
     store.set("watchedDetails", acc.detailsNow);
-    if (removed.length) store.set("watchedFlights", kept);
+    if (current) store.set("watchedFlights", current);
     renderAircraftLayer();
 
     if (NOTIFY_ENABLED) pollNotifications(acc, list);
@@ -307,6 +314,7 @@ export function createWatchFollow({ store, positions, renderAircraftLayer, selec
   }
 
   function unwatchFlight(w: WatchedFlight): void {
+    ++watchGen; // invalidate any in-flight poll so it never writes back the unwatched flight
     const key = watchKey(w);
     const next = store.get("watchedFlights").filter((x) => watchKey(x) !== key);
     saveWatched(next);
