@@ -1,4 +1,4 @@
-import type { ScheduledFlight } from "../api/flightApi";
+import type { FlightDetails, FlightEnd, ScheduledFlight } from "../api/flightApi";
 import type { FlightPosition } from "../types/flight";
 import { watchKey, type WatchedFlight } from "../watchlist";
 import { watchDetail } from "../watchStatus";
@@ -10,6 +10,58 @@ import { h } from "./h";
 
 const timeOf = (iso: string | null): string =>
   iso ? new Date(iso).toLocaleTimeString("sv-SE", { hour: "2-digit", minute: "2-digit", timeZone: "Europe/Stockholm" }) : "–";
+
+/** Local time from a UTC ISO string, using the user's timezone (the airport's own offset is not in the API). */
+const localTime = (iso: string | null): string =>
+  iso ? new Date(iso).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : "–";
+
+/** Delay in minutes between scheduled and a later time (revised or actual), or null when the later time is not later. */
+const delayMinutes = (scheduled: string | null, later: string | null): number | null => {
+  if (!scheduled || !later) return null;
+  const delta = new Date(later).getTime() - new Date(scheduled).getTime();
+  return delta > 0 ? Math.round(delta / 60_000) : null;
+};
+
+/** The best time to show for one flight end: actual > revised > scheduled. */
+const bestTime = (end: FlightEnd | null): string | null =>
+  end === null ? null : (end.actual ?? end.revised ?? end.scheduled);
+
+/** One compact line for a flight end: "dep ARN 12:05 → 12:20 (+15) · T5 · gate D18". */
+function endLine(label: string, end: FlightEnd | null): string {
+  if (!end) return "";
+  const iata = end.iata ?? "?";
+  const sched = end.scheduled;
+  const best = bestTime(end);
+  const delay = sched && best ? delayMinutes(sched, best) : null;
+  const timePart = sched
+    ? `${localTime(sched)}${best && best !== sched ? ` → ${localTime(best)}${delay ? ` (+${delay})` : ""}` : ""}`
+    : "–";
+  const parts = [`${label} ${iata} ${timePart}`];
+  if (end.terminal) parts.push(`T${end.terminal}`);
+  if (end.gate) parts.push(`gate ${end.gate}`);
+  return parts.join(" · ");
+}
+
+/** The aircraft line: "B738 · EI-ABC · Scheduled" — each part only when known. */
+function aircraftLine(d: FlightDetails): string {
+  const parts: string[] = [];
+  if (d.aircraftModel) parts.push(d.aircraftModel);
+  if (d.registration) parts.push(d.registration);
+  if (d.status) parts.push(d.status);
+  return parts.join(" · ");
+}
+
+/** Build the detail lines DOM for a watched flight from its FlightDetails. */
+function detailsDom(d: FlightDetails): DocumentFragment {
+  const f = document.createDocumentFragment();
+  const dep = endLine("dep", d.departure);
+  const arr = endLine("arr", d.arrival);
+  const ac = aircraftLine(d);
+  if (dep) f.appendChild(h("span", { className: "flight-search-detail-data" }, dep));
+  if (arr) f.appendChild(h("span", { className: "flight-search-detail-data" }, arr));
+  if (ac) f.appendChild(h("span", { className: "flight-search-detail-ac" }, ac));
+  return f;
+}
 
 export function describe(f: ScheduledFlight): string {
   const est = f.estimated && f.estimated !== f.scheduled ? ` → est ${timeOf(f.estimated)}` : "";
@@ -76,6 +128,7 @@ export function hitsList(o: HitsOptions): HTMLElement {
 export interface WatchedRowOptions {
   w: WatchedFlight;
   flight: ScheduledFlight | null;
+  details: FlightDetails | null;
   /** A past-day flight whose status is over: the row is "finished" and dimmed. */
   finished: boolean;
   notifyExpanded: boolean;
@@ -118,7 +171,7 @@ export function watchedRow(o: WatchedRowOptions): HTMLElement {
   const { w, flight } = o;
   return h("li", { className: `flight-search-item${o.finished ? " flight-search-item--finished" : ""}` },
     h("span", { className: "flight-search-name" }, `${w.flightNumber} ${w.label} - ${w.date}`),
-    h("span", { className: "flight-search-detail" }, flight ? describe(flight) : "no data yet"),
+    o.details ? detailsDom(o.details) : h("span", { className: "flight-search-detail" }, flight ? describe(flight) : "no data yet"),
     h("div", { className: "flight-search-actions" },
       gotoOrGround(o),
       bellButton(o),

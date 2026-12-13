@@ -136,6 +136,7 @@ export function mount(root: HTMLElement, store: AppStore): () => void {
   let searchSeq = 0;
   let watched: WatchedFlight[] = store.get("watchedFlights");
   let status: Record<string, ScheduledFlight | null> = store.get("watchedStatus");
+  let watchedDetails: Record<string, import("../api/flightApi").FlightDetails | null> = store.get("watchedDetails");
   // Which watched row's notification block is expanded; null when none is.
   let notifyOpen: string | null = null;
   // Set when a watch is added, so the next render brings its row into view
@@ -279,9 +280,11 @@ export function mount(root: HTMLElement, store: AppStore): () => void {
   function watchedItem(w: WatchedFlight): HTMLElement {
     const key = watchKey(w);
     const flight = status[key] ?? null;
+    const details = watchedDetails[key] ?? null;
     return watchedRow({
       w,
       flight,
+      details,
       finished: isFinished(w, flight),
       notifyExpanded: notifyOpen === key,
       onBell: () => {
@@ -357,6 +360,10 @@ export function mount(root: HTMLElement, store: AppStore): () => void {
     status = next;
     renderWatched();
   });
+  const unsubscribeDetails = store.subscribe("watchedDetails", (next) => {
+    watchedDetails = next;
+    renderWatched();
+  });
 
   renderShell();
   renderHits();
@@ -367,6 +374,7 @@ export function mount(root: HTMLElement, store: AppStore): () => void {
     unregister();
     unsubscribeWatched();
     unsubscribeStatus();
+    unsubscribeDetails();
     removePointerDown();
     airportBox.dispose();
     trap?.release();

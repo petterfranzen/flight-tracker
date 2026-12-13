@@ -264,3 +264,136 @@ test("a watch with no status more than two days past leaves the list on its own 
   await expect(items).toHaveCount(1);
   await expect(items).toContainText("SK2112");
 });
+
+// --- section9-hq#560: watched-flight details (both ends, aircraft) ---
+
+/** AeroDataBox details as /api/schedule/details returns them. */
+const detailsFixture = (over: Record<string, unknown> = {}) => ({
+  departure: {
+    iata: "STN",
+    airportName: "London Stansted",
+    terminal: "1",
+    gate: "42",
+    scheduled: "2026-11-03T09:00:00Z",
+    revised: "2026-11-03T09:15:00Z",
+    actual: null,
+  },
+  arrival: {
+    iata: "ARN",
+    airportName: "Stockholm Arlanda",
+    terminal: "5",
+    gate: "D18",
+    scheduled: "2026-11-03T12:50:00Z",
+    revised: null,
+    actual: null,
+  },
+  status: "Scheduled",
+  aircraftModel: "B738",
+  registration: "EI-ABC",
+  fetchedAt: "2026-11-03T07:00:00Z",
+  ...over,
+});
+
+test("a watched flight shows both ends with gate, terminal and delay", async ({ page }) => {
+  await page.clock.install({ time: new Date("2026-11-03T12:00:00Z") });
+  await mockFlightApi(page);
+  await page.route("**/api/schedule/search*", (route) =>
+    route.fulfill({ json: [statusRow("SK527", "Scheduled")] }),
+  );
+  let detailsCalled = false;
+  await page.route("**/api/schedule/details*", (route) => {
+    detailsCalled = true;
+    const u = new URL(route.request().url());
+    expect(u.searchParams.get("flight")).toBe("SK527");
+    expect(u.searchParams.get("date")).toBe("2026-11-03");
+    return route.fulfill({ json: detailsFixture() });
+  });
+  await seedWatched(page, [
+    { flightNumber: "SK527", date: "2026-11-03", airport: "ARN", label: "ARN → LHR" },
+  ]);
+  await page.goto("/");
+  await waitForMapReady(page);
+
+  const item = page.locator(".flight-search-item");
+  await expect(item).toContainText("SK527");
+
+  // Two detail data lines (departure and arrival) plus the aircraft line.
+  const dataLines = item.locator(".flight-search-detail-data");
+  await expect(dataLines).toHaveCount(2);
+
+  // Departure line: airport, times, delay, terminal, gate.
+  await expect(dataLines.nth(0)).toContainText("dep STN");
+  await expect(dataLines.nth(0)).toContainText("T1");
+  await expect(dataLines.nth(0)).toContainText("gate 42");
+  // Revised 15 min later than scheduled: the delay.
+  await expect(dataLines.nth(0)).toContainText("(+15)");
+
+  // Arrival line: airport, terminal, gate.
+  await expect(dataLines.nth(1)).toContainText("arr ARN");
+  await expect(dataLines.nth(1)).toContainText("T5");
+  await expect(dataLines.nth(1)).toContainText("gate D18");
+
+  // Aircraft line.
+  const acLine = item.locator(".flight-search-detail-ac");
+  await expect(acLine).toContainText("B738");
+  await expect(acLine).toContainText("EI-ABC");
+  await expect(acLine).toContainText("Scheduled");
+
+  // The old single-line detail is gone.
+  await expect(item.locator(".flight-search-detail")).toHaveCount(0);
+
+  // Details were fetched once on boot.
+  expect(detailsCalled).toBe(true);
+});
+
+test("a 204 details falls back to the old single line", async ({ page }) => {
+  await page.clock.install({ time: new Date("2026-11-03T12:00:00Z") });
+  await mockFlightApi(page);
+  await page.route("**/api/schedule/search*", (route) =>
+    route.fulfill({ json: [statusRow("SK527", "Scheduled")] }),
+  );
+  // Details return 204 — no data.
+  await page.route("**/api/schedule/details*", (route) => route.fulfill({ status: 204 }));
+  await seedWatched(page, [
+    { flightNumber: "SK527", date: "2026-11-03", airport: "ARN", label: "ARN → LHR" },
+  ]);
+  await page.goto("/");
+  await waitForMapReady(page);
+
+  const item = page.locator(".flight-search-item");
+  await expect(item).toContainText("SK527");
+
+  // The old single-line format: schedule detail with gate from the board.
+  await expect(item.locator(".flight-search-detail")).toContainText("gate F58");
+  // No detail data or aircraft lines.
+  await expect(item.locator(".flight-search-detail-data")).toHaveCount(0);
+  await expect(item.locator(".flight-search-detail-ac")).toHaveCount(0);
+});
+
+test("a search result that is not watched makes no details request", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await mockFlightApi(page);
+  const scheduleRow = statusRow("SK527", "Scheduled");
+  await page.route("**/api/schedule/search*", (route) =>
+    route.fulfill({ json: [scheduleRow] }),
+  );
+  let detailsCalled = false;
+  await page.route("**/api/schedule/details*", (route) => {
+    detailsCalled = true;
+    return route.fulfill({ json: detailsFixture() });
+  });
+  await page.goto("/");
+  await waitForMapReady(page);
+
+  // Search for the flight without watching it.
+  await page.locator(".flight-search-fab").click();
+  await page.getByRole("textbox", { name: "Flight number" }).fill("SK527");
+  await page.locator(".flight-search-date").fill("2026-11-03");
+  await page.locator(".flight-search-submit").click();
+
+  // The search result appears, but no details request was made.
+  const hit = page.locator(".flight-search-hit");
+  await expect(hit).toContainText("SK527");
+  await expect(hit).toContainText("Scheduled");
+  expect(detailsCalled).toBe(false);
+});

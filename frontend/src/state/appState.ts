@@ -54,6 +54,8 @@ export interface AppState extends Record<string, unknown> {
   /** Watched flights (localStorage, like favorites) and the last schedule row seen for each, keyed by watchKey. */
   watchedFlights: WatchedFlight[];
   watchedStatus: Record<string, ScheduledFlight | null>;
+  /** FlightDetails for each watched flight, keyed by watchKey.  Null means the fetch returned 204 or failed. */
+  watchedDetails: Record<string, import("../api/flightApi").FlightDetails | null>;
   /** Set while a watched flight has just gone airborne; the toast offers to go to it. */
   departureToast: WatchedFlight | null;
   /** General watched-flight event banner (#82): take-off or landing, with Go to. */
