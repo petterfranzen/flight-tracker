@@ -2,7 +2,7 @@ import type { AppStore } from "./state/appState";
 import type { FlightPosition, LiveMarker } from "./types/flight";
 import { saveWatched, watchKey, type WatchedFlight } from "./watchlist";
 import { pruneWatched } from "./watchStatus";
-import { fetchFlightLive, searchScheduleWithStatus, type ScheduledFlight, type ScheduleStatus } from "./api/flightApi";
+import { fetchFlightLive, fetchScheduleDetails, searchScheduleWithStatus, type FlightDetails, type ScheduledFlight, type ScheduleStatus } from "./api/flightApi";
 import { NOTIFY_ENABLED, notificationPermission, showOsNotification } from "./notify/notifier";
 import { emptyState, forgetFlight, loadNotifyState, pruneNotifyState, saveNotifyState } from "./notify/state";
 import { chooseChannel, observeFlight } from "./notify/detect";
@@ -47,9 +47,6 @@ export interface WatchFollow {
   dismissWatchNotice: () => void;
 }
 
-/** One watched flight's schedule lookup, as a poll resolves it. */
-type ScheduleEntry = readonly [key: string, row: ScheduledFlight | null, boardStatus: ScheduleStatus];
-
 /** A row the notification detector gets to see on this poll. */
 interface NotifySample {
   key: string;
@@ -62,6 +59,7 @@ interface PollAccumulator {
   status: Record<string, ScheduledFlight | null>;
   airborneNow: Set<string>;
   positionsNow: Map<string, FlightPosition | null>;
+  detailsNow: Record<string, FlightDetails | null>;
   fetches: Promise<void>[];
   departed: WatchedFlight[];
   notifySamples: NotifySample[];
@@ -91,15 +89,26 @@ export function createWatchFollow({ store, positions, renderAircraftLayer, selec
   }
 
   /** Resolve every watched flight's schedule row; a lookup that fails keeps the row it already had. */
-  function resolveSchedule(list: WatchedFlight[], prev: Record<string, ScheduledFlight | null>): Promise<ScheduleEntry[]> {
+  /** One watched flight's schedule plus details lookups resolved. */
+  type ScheduleAndDetails = readonly [key: string, row: ScheduledFlight | null, boardStatus: ScheduleStatus, details: FlightDetails | null];
+
+  /** Resolve every watched flight's schedule row and details; a lookup that fails keeps the row it already had. */
+  function resolveScheduleAndDetails(list: WatchedFlight[], prev: Record<string, ScheduledFlight | null>): Promise<ScheduleAndDetails[]> {
     return Promise.all(
       list.map(async (w) => {
-        try {
-          const { rows, status } = await searchScheduleWithStatus({ flight: w.flightNumber, date: w.date, airport: w.airport });
-          return [watchKey(w), rows.find((r) => r.airport === w.airport) ?? null, status] as const;
-        } catch {
-          return [watchKey(w), prev[watchKey(w)] ?? null, "incomplete"] as const;
-        }
+        const key = watchKey(w);
+        const [entry, details] = await Promise.all([
+          (async () => {
+            try {
+              const { rows, status } = await searchScheduleWithStatus({ flight: w.flightNumber, date: w.date, airport: w.airport });
+              return [key, rows.find((r) => r.airport === w.airport) ?? null, status] as const;
+            } catch {
+              return [key, prev[key] ?? null, "incomplete"] as const;
+            }
+          })(),
+          fetchScheduleDetails(w.flightNumber, w.date).catch(() => null),
+        ]);
+        return [...entry, details] as const;
       }),
     );
   }
@@ -109,6 +118,7 @@ export function createWatchFollow({ store, positions, renderAircraftLayer, selec
       status: {},
       airborneNow: new Set<string>(),
       positionsNow: new Map<string, FlightPosition | null>(),
+      detailsNow: {},
       fetches: [],
       departed: [],
       notifySamples: [],
@@ -116,8 +126,9 @@ export function createWatchFollow({ store, positions, renderAircraftLayer, selec
   }
 
   /** Apply one resolved row: its status, its airborne transition, its position and its notice sample. */
-  function applyEntry(acc: PollAccumulator, [key, row, boardStatus]: ScheduleEntry, list: WatchedFlight[]): void {
+  function applyEntry(acc: PollAccumulator, [key, row, boardStatus, details]: ScheduleAndDetails, list: WatchedFlight[]): void {
     acc.status[key] = row;
+    acc.detailsNow[key] = details ?? null;
     const air = !!(row && row.airborne && row.icao24);
     const was = watchedAirborne.get(key);
     watchedAirborne.set(key, air);
@@ -182,6 +193,7 @@ export function createWatchFollow({ store, positions, renderAircraftLayer, selec
       saveWatched(kept);
     }
     store.set("watchedStatus", acc.status);
+    store.set("watchedDetails", acc.detailsNow);
     if (removed.length) store.set("watchedFlights", kept);
     renderAircraftLayer();
 
@@ -236,7 +248,7 @@ export function createWatchFollow({ store, positions, renderAircraftLayer, selec
     const gen = ++watchGen;
     const list = store.get("watchedFlights");
     const prev = store.get("watchedStatus");
-    const entries = await resolveSchedule(list, prev);
+    const entries = await resolveScheduleAndDetails(list, prev);
     if (gen !== watchGen) return;
     const acc = newPollAccumulator();
     for (const entry of entries) applyEntry(acc, entry, list);

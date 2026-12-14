@@ -277,3 +277,39 @@ function scheduleStatus(headers: Headers): ScheduleStatus {
 export async function searchSchedule(p: ScheduleQuery): Promise<ScheduledFlight[]> {
   return (await searchScheduleWithStatus(p)).rows;
 }
+
+/** One end of a flight from /api/schedule/details: airport, terminal, gate and the three times. */
+export interface FlightEnd {
+  iata: string | null;
+  airportName: string | null;
+  terminal: string | null;
+  gate: string | null;
+  scheduled: string | null;
+  revised: string | null;
+  actual: string | null;
+}
+
+/** Both ends plus the aircraft and status, as /api/schedule/details returns it. */
+export interface FlightDetails {
+  departure: FlightEnd | null;
+  arrival: FlightEnd | null;
+  status: string | null;
+  aircraftModel: string | null;
+  registration: string | null;
+  fetchedAt: string | null;
+}
+
+/**
+ * Both ends of one flight from AeroDataBox (the Swedavia board only knows its
+ * own end).  Returns null when the server has nothing (204) or the request fails.
+ */
+export async function fetchScheduleDetails(flight: string, date: string): Promise<FlightDetails | null> {
+  try {
+    const res = await fetch("/api/schedule/details?flight=" + encodeURIComponent(flight) + "&date=" + encodeURIComponent(date));
+    if (res.status === 204) return null;
+    if (!res.ok) return null;
+    return await res.json();
+  } catch {
+    return null;
+  }
+}

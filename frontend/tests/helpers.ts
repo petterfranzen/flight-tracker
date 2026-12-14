@@ -108,6 +108,8 @@ export async function mockFlightApi(
   // The schedule (Swedavia boards): no rows unless a test registers its own route,
   // so a flight-number search lists only the live callsign hits above.
   await page.route("**/api/schedule/search*", (route: Route) => route.fulfill({ json: [] }));
+  // Schedule details: no data (204) unless a test registers its own route.
+  await page.route("**/api/schedule/details*", (route: Route) => route.fulfill({ status: 204 }));
 
   // The coverage-gap status (fetchFlightStatus): unknown aircraft (404) unless a test registers its own route.
   await page.route("**/api/flights/*/status", (route: Route) => route.fulfill({ status: 404, json: null }));
