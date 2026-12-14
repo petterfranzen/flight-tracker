@@ -327,6 +327,9 @@ test("a watched flight shows both ends with gate, terminal and delay", async ({ 
   await expect(dataLines.nth(0)).toContainText("gate 42");
   // Revised 15 min later than scheduled: the delay.
   await expect(dataLines.nth(0)).toContainText("(+15)");
+  // 24 h Stockholm time like the rest of the app: 09:00Z is 10:00 CET.
+  await expect(dataLines.nth(0)).toContainText("10:00 → 10:15 (+15)");
+  await expect(dataLines.nth(0)).not.toContainText(/AM|PM/);
 
   // Arrival line: airport, terminal, gate.
   await expect(dataLines.nth(1)).toContainText("arr ARN");

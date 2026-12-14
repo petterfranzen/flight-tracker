@@ -11,9 +11,8 @@ import { h } from "./h";
 const timeOf = (iso: string | null): string =>
   iso ? new Date(iso).toLocaleTimeString("sv-SE", { hour: "2-digit", minute: "2-digit", timeZone: "Europe/Stockholm" }) : "–";
 
-/** Local time from a UTC ISO string, using the user's timezone (the airport's own offset is not in the API). */
-const localTime = (iso: string | null): string =>
-  iso ? new Date(iso).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : "–";
+/** 24 h Stockholm time, like every other time in the app (the airport's own offset is not in the API). */
+const localTime = timeOf;
 
 /** Delay in minutes between scheduled and a later time (revised or actual), or null when the later time is not later. */
 const delayMinutes = (scheduled: string | null, later: string | null): number | null => {

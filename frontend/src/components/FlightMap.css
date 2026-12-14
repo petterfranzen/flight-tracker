@@ -889,7 +889,8 @@ html.standalone .app-shell {
   grid-column: 1 / -1;
 }
 .details-panel-field--wide dt { color: var(--color-text-muted); }
-.details-panel-field--wide dd {
+/* Two classes, so it beats the side-by-side right-align rule below. */
+.details-panel-fields .details-panel-field--wide dd {
   text-align: left;
   margin: 0;
 }
