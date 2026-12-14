@@ -865,7 +865,10 @@ html.standalone .app-shell {
   display: grid;
   grid-template-columns: auto 1fr;
   column-gap: 12px;
-  row-gap: 8px;
+  /* 6px, not 8: Origin and Destination stack label over value (two lines each),
+     and the desktop dossier must stay within the viewport less 150px
+     (mobile-layout.spec.ts "desktop layout is unchanged"). */
+  row-gap: 6px;
   margin: 18px 0 0;
   padding-top: 14px;
   border-top: 1px solid var(--color-panel-border);
@@ -888,7 +891,7 @@ html.standalone .app-shell {
 .details-panel-field--wide dt { color: var(--color-text-muted); }
 .details-panel-field--wide dd {
   text-align: left;
-  margin: 2px 0 0;
+  margin: 0;
 }
 
 .details-panel-fields dt { color: var(--color-text-muted); }
