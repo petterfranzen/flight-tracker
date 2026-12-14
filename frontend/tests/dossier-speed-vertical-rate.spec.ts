@@ -182,6 +182,12 @@ test.describe("dossier field layout", () => {
 
     // Wide field: dd left edge aligns with dt left edge (same column).
     expect(Math.abs(oDd.x - oDt.x)).toBeLessThanOrEqual(2);
+    // ...and its text starts at the left, not pushed to the right edge.
+    const originAlign = await page.evaluate(() => {
+      const dt = [...document.querySelectorAll(".details-panel dt")].find((e) => e.textContent?.trim() === "Origin");
+      return getComputedStyle(dt!.nextElementSibling!).textAlign;
+    });
+    expect(originAlign).toBe("left");
 
     // Wide field: dd takes full panel content width (~256px at 300px panel).
     expect(oDd.w).toBeGreaterThanOrEqual(200);
