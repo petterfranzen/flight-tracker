@@ -119,3 +119,152 @@ test.describe("dossier values once the flight is over or the data is stale", () 
     await expect(value(page, "Altitude")).toHaveText("4755 m");
   });
 });
+
+test.describe("dossier field layout", () => {
+  // Origin and Destination ("wide" fields) stack value under label,
+  // full-width and left-aligned, so long airport names fit in at most
+  // two lines.  Short fields (Type, Phase, Altitude) keep the side-by-
+  // side label-left / value-right layout.  Assertions use geometry, not
+  // pixel snapshots, as the task asks.
+
+  const target = LIVE_FIXTURE.find((p) => p.icao24 === "4aad15")!;
+
+  async function openDossier(page: Page, dossier: Record<string, unknown>) {
+    await mockFlightApi(page);
+    await page.route("**/api/aircraft/4aad15", (route) =>
+      route.fulfill({ json: { icao24: "4aad15", ...dossier } }),
+    );
+    await page.goto("/");
+    await waitForMapReady(page);
+    await setMapView(page, target.latitude, target.longitude, 11);
+    await waitForPlanes(page);
+    await (await findMarkerNear(page, target.latitude, target.longitude)).click();
+    await page.getByText("ICAO24 4AAD15").waitFor({ timeout: 5_000 });
+  }
+
+  // Read an element's bounding rect by its tag name and text content.
+  // Uses in-page evaluate to avoid Playwright boundingBox() returning
+  // null for flex/grid children.
+  async function rect(page: Page, tag: string, text: string) {
+    return page.evaluate(({ t, txt }) => {
+      const el = [...document.querySelectorAll(t)].find(
+        e => e.textContent?.trim() === txt,
+      );
+      if (!el) throw new Error(t + ' "' + txt + '" not found');
+      const r = el.getBoundingClientRect();
+      return { x: r.x, y: r.y, w: r.width, h: r.height };
+    }, { t: tag, txt: text });
+  }
+
+  test("desktop: wide fields stack value under label, full width", async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await openDossier(page, {
+      model: "Airbus A320",
+      originAirportName: "Banjul International Airport",
+      originAirport: "GBYD",
+      originAirportIata: "BJL",
+      destinationAirportName: "Lungi International Airport",
+      destinationAirport: "GFLL",
+      destinationAirportIata: "FNA",
+      flightPhase: "LEVEL",
+    });
+
+    // Confirm elements are visible.
+    const originDd = page.locator(".details-panel dt", { hasText: /^Origin$/ }).locator("+ dd");
+    await expect(originDd).toBeVisible();
+    await expect(originDd).toContainText("Banjul");
+
+    const oDt = await rect(page, "dt", "Origin");
+    const oDd = await rect(page, "dd", "Banjul International Airport (GBYD / BJL)");
+
+    // Wide field: dd is below its dt (stacked, not side-by-side).
+    expect(oDd.y).toBeGreaterThanOrEqual(oDt.y + oDt.h - 1);
+
+    // Wide field: dd left edge aligns with dt left edge (same column).
+    expect(Math.abs(oDd.x - oDt.x)).toBeLessThanOrEqual(2);
+
+    // Wide field: dd takes full panel content width (~256px at 300px panel).
+    expect(oDd.w).toBeGreaterThanOrEqual(200);
+
+    const dDt = await rect(page, "dt", "Destination");
+    const dDd = await rect(page, "dd", "Lungi International Airport (GFLL / FNA)");
+    expect(dDd.y).toBeGreaterThanOrEqual(dDt.y + dDt.h - 1);
+    expect(Math.abs(dDd.x - dDt.x)).toBeLessThanOrEqual(2);
+    expect(dDd.w).toBeGreaterThanOrEqual(200);
+  });
+
+  test("desktop: short fields stay side-by-side, value right-aligned", async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 800 });
+    // Open with both wide and short fields so we can compare right edges.
+    await openDossier(page, {
+      model: "Boeing 737-800",
+      originAirportName: "Banjul International Airport",
+      originAirport: "GBYD",
+      originAirportIata: "BJL",
+      flightPhase: "CLIMBING",
+    });
+
+    // Type is a short field (no --wide class on its wrapper).
+    const typeWrapper = page.locator(".details-panel-field", { has: page.locator("dt", { hasText: /^Type$/ }) });
+    await expect(typeWrapper).not.toHaveClass(/details-panel-field--wide/);
+
+    const tDt = await rect(page, "dt", "Type");
+    const tDd = await rect(page, "dd", "Boeing 737-800");
+
+    // Side-by-side: dd starts to the right of dt.
+    expect(tDd.x).toBeGreaterThanOrEqual(tDt.x + tDt.w - 2);
+
+    // Right-aligned: the short field's dd right edge matches the wide
+    // field's dd right edge (both end at the same 1fr column edge).
+    const oDd = await rect(page, "dd", "Banjul International Airport (GBYD / BJL)");
+    const oRight = oDd.x + oDd.w;
+    const tRight = tDd.x + tDd.w;
+    expect(Math.abs(tRight - oRight)).toBeLessThanOrEqual(3);
+
+    // Phase also short: side-by-side.
+    const pDt = await rect(page, "dt", "Phase");
+    const pDd = await rect(page, "dd", "Climbing");
+    expect(pDd.x).toBeGreaterThanOrEqual(pDt.x + pDt.w - 2);
+  });
+
+  test("phone sheet unchanged at 390x844", async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await mockFlightApi(page);
+    await page.route("**/api/aircraft/4aad15", (route) =>
+      route.fulfill({ json: {
+        icao24: "4aad15",
+        model: "Airbus A320",
+        originAirportName: "Banjul International Airport",
+        originAirport: "GBYD",
+        destinationAirportName: "Lungi International Airport",
+        destinationAirport: "GFLL",
+      }}),
+    );
+    await page.goto("/");
+    await waitForMapReady(page);
+    await setMapView(page, target.latitude, target.longitude, 11);
+    await waitForPlanes(page);
+    await (await findMarkerNear(page, target.latitude, target.longitude)).click();
+
+    // On the phone the sheet is collapsed; the ICAO24 line is hidden.
+    // Wait for the callsign heading instead.
+    await page.locator(".details-panel h2").waitFor({ timeout: 5_000 });
+
+    // Tap to expand.
+    const toggle = page.locator(".details-panel-expand-toggle");
+    await expect(toggle).toBeVisible();
+    await toggle.click();
+
+    // The fields grid should now be visible.
+    const originDd = page.locator(".details-panel dt", { hasText: /^Origin$/ }).locator("+ dd");
+    const destDd = page.locator(".details-panel dt", { hasText: /^Destination$/ }).locator("+ dd");
+    await expect(originDd).toBeVisible();
+    await expect(destDd).toBeVisible();
+    await expect(originDd).toContainText("Banjul");
+    await expect(destDd).toContainText("Lungi");
+
+    // The phone layout uses a 2-column grid; wide fields span both.
+    const originField = page.locator(".details-panel-field", { has: page.locator("dt", { hasText: /^Origin$/ }) });
+    await expect(originField).toHaveClass(/details-panel-field--wide/);
+  });
+});
