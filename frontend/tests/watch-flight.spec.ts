@@ -156,6 +156,48 @@ test("on a phone the new watch entry is visible without scrolling the panel, and
   expect(remove!.height).toBeGreaterThanOrEqual(44);
 });
 
+test("on a short desktop window the flight number field stays on screen with many watched flights, and the route hints fit", async ({ page }) => {
+  await page.setViewportSize({ width: 1024, height: 700 });
+  await mockFlightApi(page);
+  await page.route("**/api/schedule/search*", (route) => route.fulfill({ json: [] }));
+  await seedWatched(page, [
+    { flightNumber: "SK145", date: "2026-12-08", airport: "ARN", label: "ARN → GOT" },
+    { flightNumber: "SK2112", date: "2026-11-02", airport: "ARN", label: "LHR → ARN" },
+    { flightNumber: "BA776", date: "2026-11-03", airport: "ARN", label: "LHR → ARN" },
+    { flightNumber: "DY4321", date: "2026-11-04", airport: "ARN", label: "ARN → OSL" },
+  ]);
+  await page.goto("/");
+  await waitForMapReady(page);
+  await expect(page.locator(".flight-search-item")).toHaveCount(4);
+
+  const g = await page.locator(".flight-search-panel").evaluate((el) => {
+    const box = el.getBoundingClientRect();
+    const input = el.querySelector(".flight-search-form .flight-search-input")!.getBoundingClientRect();
+    const watched = el.querySelector(".flight-search-watched") as HTMLElement;
+    const fits = [".flight-search-from", ".flight-search-to"].map((q) => {
+      const f = el.querySelector(q) as HTMLInputElement;
+      const cs = getComputedStyle(f);
+      const probe = document.createElement("span");
+      probe.style.cssText = `position:absolute;visibility:hidden;white-space:pre;font:${cs.font};letter-spacing:${cs.letterSpacing}`;
+      probe.textContent = f.placeholder;
+      document.body.appendChild(probe);
+      const w = probe.getBoundingClientRect().width;
+      probe.remove();
+      return f.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight) - w;
+    });
+    return {
+      top: box.top, bottom: box.bottom, scrollTop: el.scrollTop,
+      inputTop: input.top, inputBottom: input.bottom,
+      watchedScrolls: watched.scrollHeight > watched.clientHeight, fits,
+    };
+  });
+  expect(g.scrollTop).toBe(0);
+  expect(g.inputTop).toBeGreaterThanOrEqual(g.top);
+  expect(g.inputBottom).toBeLessThanOrEqual(g.bottom); // the field is visible without scrolling the card
+  expect(g.watchedScrolls).toBe(true); // the list scrolls on its own instead
+  for (const room of g.fits) expect(room).toBeGreaterThanOrEqual(0); // "From: LHR" / "To: ARN" are not clipped
+});
+
 test("on desktop the search card is compact: two watched flights fit, and fields, Search and remove share sane sizes (#551, #553)", async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 800 });
   await mockFlightApi(page);
