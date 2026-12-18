@@ -6,14 +6,17 @@ import com.flighttracker.service.ViewportService;
 import com.flighttracker.service.enrichment.OpenSkyOAuthTokenProvider;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.test.web.client.MockRestServiceServer;
 import org.springframework.test.web.client.ResponseCreator;
 import org.springframework.test.web.client.response.DefaultResponseCreator;
+import org.springframework.web.client.HttpClientErrorException;
 import org.springframework.web.client.RestClient;
 
 import java.time.Clock;
+import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.Optional;
@@ -84,6 +87,32 @@ class OpenSkyAgentRateLimitTest {
 
     private static DefaultResponseCreator throttled() {
         return withStatus(HttpStatus.TOO_MANY_REQUESTS).header("Retry-After", "30");
+    }
+
+    private static HttpClientErrorException.TooManyRequests tooManyRequests(String header, String value) {
+        HttpHeaders headers = new HttpHeaders();
+        headers.add(header, value);
+        return (HttpClientErrorException.TooManyRequests) HttpClientErrorException.create(
+                HttpStatus.TOO_MANY_REQUESTS, "Too Many Requests", headers, new byte[0], null);
+    }
+
+    @Test
+    void aHugeRetryAfter_isClampedToADay() {
+        assertThat(OpenSkyAgent.retryAfter(tooManyRequests(OpenSkyRateLimit.RETRY_AFTER_HEADER, "100000000000")))
+                .contains(Duration.ofSeconds(OpenSkyRateLimit.MAX_RESET_SECONDS));
+        assertThat(OpenSkyAgent.retryAfter(tooManyRequests("Retry-After", "100000000000")))
+                .contains(Duration.ofSeconds(OpenSkyRateLimit.MAX_RESET_SECONDS));
+    }
+
+    @Test
+    void aNegativeRetryAfter_isNoWait() {
+        assertThat(OpenSkyAgent.retryAfter(tooManyRequests(OpenSkyRateLimit.RETRY_AFTER_HEADER, "-5")))
+                .contains(Duration.ZERO);
+    }
+
+    @Test
+    void anOrdinaryRetryAfter_isKept() {
+        assertThat(OpenSkyAgent.retryAfter(tooManyRequests("Retry-After", "30"))).contains(Duration.ofSeconds(30));
     }
 
     @Test
