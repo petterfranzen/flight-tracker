@@ -97,6 +97,19 @@ test("on a phone the new watch entry is visible without scrolling the panel, and
 
   const result = page.locator(".flight-search-hit");
   await expect(result).toContainText("SK2112 LHR → ARN");
+  // #552: a hit is one row, text left and Watch right, not three stacked rows.
+  const hit = await result.evaluate((el) => {
+    const r = el.getBoundingClientRect();
+    const panel = el.closest(".flight-search-panel")!.getBoundingClientRect();
+    const watch = el.querySelector(".flight-search-watch")!.getBoundingClientRect();
+    const name = el.querySelector(".flight-search-name")!.getBoundingClientRect();
+    return { height: r.height, right: r.right, panelRight: panel.right, watch: { w: watch.width, h: watch.height, left: watch.left }, nameRight: name.right };
+  });
+  expect(hit.height).toBeLessThanOrEqual(64);
+  expect(hit.right).toBeLessThanOrEqual(hit.panelRight);
+  expect(hit.watch.w).toBeGreaterThanOrEqual(44);
+  expect(hit.watch.h).toBeGreaterThanOrEqual(44);
+  expect(hit.watch.left).toBeGreaterThanOrEqual(hit.nameRight); // beside the text, not under it
   await result.getByRole("button", { name: "Watch", exact: true }).click();
 
   const content = page.locator(".flight-search-panel");
@@ -141,6 +154,70 @@ test("on a phone the new watch entry is visible without scrolling the panel, and
   expect(remove).not.toBeNull();
   expect(remove!.width).toBeGreaterThanOrEqual(44);
   expect(remove!.height).toBeGreaterThanOrEqual(44);
+});
+
+test("on desktop the search card is compact: two watched flights fit, and fields, Search and remove share sane sizes (#551, #553)", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await mockFlightApi(page);
+  await page.route("**/api/schedule/search*", (route) => route.fulfill({ json: [] }));
+  await seedWatched(page, [
+    { flightNumber: "SK145", date: "2026-12-08", airport: "ARN", label: "ARN → GOT" },
+    { flightNumber: "SK2112", date: "2026-11-02", airport: "ARN", label: "LHR → ARN" },
+  ]);
+  await page.goto("/");
+  await waitForMapReady(page);
+
+  const panel = page.locator(".flight-search-panel");
+  await expect(page.locator(".flight-search-item")).toHaveCount(2);
+  const g = await panel.evaluate((el) => {
+    const box = el.getBoundingClientRect();
+    const rect = (q: string) => [...el.querySelectorAll(q)].map((n) => n.getBoundingClientRect());
+    const input = el.querySelector(".flight-search-form .flight-search-input") as HTMLInputElement;
+    // The placeholder's own width against the field's text box.
+    const probe = document.createElement("span");
+    const cs = getComputedStyle(input);
+    probe.style.cssText = `position:absolute;visibility:hidden;white-space:pre;font:${cs.font};letter-spacing:${cs.letterSpacing}`;
+    probe.textContent = input.placeholder;
+    document.body.appendChild(probe);
+    const placeholderWidth = probe.getBoundingClientRect().width;
+    probe.remove();
+    const textBox = input.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight);
+    return {
+      top: box.top, bottom: box.bottom, scrollTop: el.scrollTop,
+      items: rect(".flight-search-item"),
+      fields: rect(".flight-search-form input, .flight-search-submit").map((r) => r.height),
+      submit: rect(".flight-search-submit")[0],
+      removes: rect(".flight-search-remove"),
+      names: [...el.querySelectorAll(".flight-search-item .flight-search-name")].map((n) => {
+        const r = n.getBoundingClientRect();
+        return el.getBoundingClientRect().right - r.right;
+      }),
+      placeholderWidth, textBox,
+    };
+  });
+  expect(g.scrollTop).toBe(0);
+  for (const item of g.items) {
+    expect(item.top).toBeGreaterThanOrEqual(g.top);
+    expect(item.bottom).toBeLessThanOrEqual(g.bottom); // both watched rows visible without scrolling
+  }
+  const first = g.fields[0];
+  expect(first).toBeGreaterThanOrEqual(32);
+  for (const height of g.fields) expect(Math.abs(height - first)).toBeLessThanOrEqual(1);
+  expect(g.submit.width).toBeGreaterThanOrEqual(32);
+  expect(g.submit.height).toBeGreaterThanOrEqual(32);
+  for (const r of g.removes) {
+    expect(r.width).toBeGreaterThanOrEqual(32);
+    expect(r.height).toBeGreaterThanOrEqual(32);
+  }
+  for (const gap of g.names) expect(gap).toBeGreaterThanOrEqual(4);
+  expect(g.placeholderWidth).toBeLessThanOrEqual(g.textBox);
+
+  // Favourites and the legend are still on screen below the card.
+  for (const q of [".favorites-panel-toggle", ".map-legend-toggle"]) {
+    const b = await page.locator(q).first().boundingBox();
+    expect(b, q).not.toBeNull();
+    expect(b!.y + b!.height).toBeLessThanOrEqual(800);
+  }
 });
 
 // --- section9-hq#535: what a not-airborne watch says, and when an old one leaves ---

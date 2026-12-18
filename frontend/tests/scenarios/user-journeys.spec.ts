@@ -132,8 +132,8 @@ test.describe("user journeys @scenario", () => {
     await h.step("boot", () => boot(page));
 
     await h.step("search a flight number", async () => {
-      await page.getByPlaceholder("Search by flight number…").fill("BRX10");
-      await page.getByPlaceholder("Search by flight number…").press("Enter");
+      await page.getByPlaceholder("Flight no., e.g. SK143").fill("BRX10");
+      await page.getByPlaceholder("Flight no., e.g. SK143").press("Enter");
     });
     // The simulated world has no schedule boards: the hits are the live callsign matches.
     const hits = page.locator(".flight-search-hit--live");
