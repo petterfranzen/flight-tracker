@@ -231,6 +231,14 @@ test.describe("mobile layout", () => {
     const fontSize = await attribution.evaluate((el) => parseFloat(getComputedStyle(el).fontSize));
     expect(fontSize).toBeLessThanOrEqual(11); // 11px since #421: 9px was too small to read
     expect((await attribution.boundingBox())!.width).toBeLessThanOrEqual(MOBILE_VIEWPORT.width * 0.6 + 1);
+    // #549: each credit once, at most two lines, and clear of the screen edge.
+    const text = (await attribution.innerText()).replace(/\s+/g, " ");
+    for (const credit of ["OpenFreeMap", "OpenMapTiles", "OpenStreetMap"]) {
+      expect(text.split(credit).length - 1, `${credit} in "${text}"`).toBe(1);
+    }
+    const box = await attribution.evaluate((el) => el.getBoundingClientRect().toJSON());
+    expect(box.height).toBeLessThanOrEqual(30);
+    expect(MOBILE_VIEWPORT.height - box.bottom).toBeGreaterThanOrEqual(8);
   });
 
   test("selecting an aircraft opens the dossier as a bottom sheet, not a side panel", async ({ page }) => {
@@ -336,6 +344,25 @@ test.describe("mobile layout", () => {
     const verticalCenter = box.y + box.height / 2;
     expect(Math.abs(verticalCenter - DESKTOP_VIEWPORT.height / 2)).toBeLessThan(5);
     expect(box.height).toBeLessThan(DESKTOP_VIEWPORT.height - 150);
+    // #550: the dossier starts clear of the Active/Seen chip, at this height and a shorter one.
+    for (const height of [DESKTOP_VIEWPORT.height, 720]) {
+      await page.setViewportSize({ width: DESKTOP_VIEWPORT.width, height });
+      const gap = await page.evaluate(() => {
+        const chip = document.querySelector(".tracked-chip")!.getBoundingClientRect();
+        const dossier = document.querySelector(".details-panel")!.getBoundingClientRect();
+        return dossier.top - chip.bottom;
+      });
+      expect(gap, `dossier top vs chip bottom at ${height}px`).toBeGreaterThanOrEqual(8);
+      // Scrolled to the end, Close keeps clear space above the panel's bottom border.
+      const clear = await page.evaluate(() => {
+        const inner = document.querySelector(".details-panel-inner") as HTMLElement;
+        inner.scrollTop = inner.scrollHeight;
+        const close = document.querySelector(".details-panel-close")!.getBoundingClientRect();
+        return document.querySelector(".details-panel")!.getBoundingClientRect().bottom - close.bottom;
+      });
+      expect(clear, `Close's clear space at ${height}px`).toBeGreaterThanOrEqual(16);
+    }
+    await page.setViewportSize(DESKTOP_VIEWPORT);
 
     await page.screenshot({ path: "/tmp/desktop-layout-dossier-panel.png" });
   });

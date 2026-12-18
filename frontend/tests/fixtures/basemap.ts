@@ -32,5 +32,8 @@ export const OPENFREEMAP_TILEJSON = {
   tiles: ["https://tiles.openfreemap.org/t/{z}/{x}/{y}.pbf"],
   minzoom: 0,
   maxzoom: 14,
+  // As OpenFreeMap's own TileJSON credits the data; phones show only this (#549).
+  attribution:
+    '<a href="https://openfreemap.org" target="_blank">OpenFreeMap</a> <a href="https://www.openmaptiles.org/" target="_blank">&copy; OpenMapTiles</a> Data from <a href="https://www.openstreetmap.org/copyright" target="_blank">OpenStreetMap</a>',
   vector_layers: OPENFREEMAP_VECTOR_LAYERS.map((id) => ({ id, fields: {}, minzoom: 0, maxzoom: 14 })),
 };

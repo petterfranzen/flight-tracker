@@ -743,8 +743,12 @@ html.standalone .app-shell {
      clip-path (faceted corner) on the same element as overflow-y:auto
      forces a repaint-on-scroll. Matches the mockup's own .detail-card
      max-height value; .details-panel above has no height of its own, so
-     this is what actually caps the panel's height on desktop. */
-  max-height: calc(100vh - 200px);
+     this is what actually caps the panel's height on desktop.
+     The panel is centred, so its top sits at (100vh - height) / 2; capped so
+     that top stays at least 8px below .tracked-chip (var(--safe-top) plus its
+     ~66px) at any window height (#550): 2 x (safe-top + 74px) for the two
+     ends, less the inner's own 56px padding and the 2px border, plus a few px spare. */
+  max-height: calc(100vh - 2 * var(--safe-top) - 214px);
   overflow-y: auto;
 }
 
@@ -1240,5 +1244,9 @@ html.standalone .app-shell {
     line-height: 1.3;
     padding: 0 4px;
     max-width: 60vw;
+  }
+  /* Off the screen edge (#549): at least 8px clear, or the home-indicator inset where that is larger. */
+  .app-shell .maplibregl-ctrl-bottom-right {
+    margin-bottom: max(8px, env(safe-area-inset-bottom, 0px));
   }
 }

@@ -62,10 +62,12 @@ export function basemapOptions(): Partial<MapOptions> {
     fadeDuration: 0,
     refreshExpiredTiles: false,
     pixelRatio: Math.min(window.devicePixelRatio || 1, 2),
-    // Expanded, not MapLibre's collapsible "i" button. Phones drop the
-    // library credit (the data credits stay), which otherwise wraps the
-    // strip onto a second line.
-    attributionControl: { compact: false, customAttribution: isSmallScreen() ? ATTRIBUTION : `${MAPLIBRE_CREDIT} | ${ATTRIBUTION}` },
+    // Expanded, not MapLibre's collapsible "i" button. Phones show only the
+    // tile source's own credit (OpenFreeMap's TileJSON: OpenFreeMap,
+    // OpenMapTiles, OpenStreetMap, each linked), which already names every
+    // party; adding ATTRIBUTION on top credited OpenFreeMap and OpenStreetMap
+    // twice and wrapped the strip to four lines (#549). Desktop is unchanged.
+    attributionControl: { compact: false, customAttribution: isSmallScreen() ? undefined : `${MAPLIBRE_CREDIT} | ${ATTRIBUTION}` },
   };
 }
 
