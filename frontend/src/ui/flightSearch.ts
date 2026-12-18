@@ -151,8 +151,8 @@ export function mount(root: HTMLElement, store: AppStore): () => void {
     placeholder: "Flight no., e.g. SK143",
     "aria-label": "Flight number",
   });
-  const fromInput = h("input", { type: "text", className: "flight-search-from", placeholder: "From, e.g. LHR,LGW", "aria-label": "From airports" });
-  const toInput = h("input", { type: "text", className: "flight-search-to", placeholder: "To, e.g. ARN", "aria-label": "To airports" });
+  const fromInput = h("input", { type: "text", className: "flight-search-from", placeholder: "From: LHR", "aria-label": "From airports" });
+  const toInput = h("input", { type: "text", className: "flight-search-to", placeholder: "To: ARN", "aria-label": "To airports" });
   const dateInput = h("input", { type: "date", className: "flight-search-date", value: today, "aria-label": "Date" });
 
   // --- actions ---
@@ -214,7 +214,7 @@ export function mount(root: HTMLElement, store: AppStore): () => void {
   const hits = h("div"); // rebuilt after a search or a watch change (the form keeps focus)
   const airportBox = airportSearchBox((list) => airportEl.appendChild(list), chooseLive, onEscape);
   const airportEl = h("div", { className: "flight-search-airport" }, airportBox.input);
-  const watchedEl = h("div");
+  const watchedEl = h("div", { className: "flight-search-watched" });
   const eyebrow = h("span", { className: "flight-search-eyebrow" }, "Query // Flight No.");
   const fab = h(
     "button",
@@ -274,7 +274,7 @@ export function mount(root: HTMLElement, store: AppStore): () => void {
       if (pendingScrollKey && watchKey(w) === pendingScrollKey) scrollTarget = item;
       list.appendChild(item);
     }
-    watchedEl.append(h("div", { className: "flight-search-heading" }, "Watched flights"), list);
+    watchedEl.append(h("div", { className: "flight-search-heading" }, `Watched flights (${watched.length})`), list);
     if (scrollTarget) scrollToNew(scrollTarget);
   }
 
