@@ -25,10 +25,13 @@ import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.client.ExpectedCount.once;
+import static org.springframework.test.web.client.ExpectedCount.twice;
 import static org.springframework.test.web.client.match.MockRestRequestMatchers.requestTo;
+import static org.springframework.test.web.client.response.MockRestResponseCreators.withServerError;
 import static org.springframework.test.web.client.response.MockRestResponseCreators.withStatus;
 import static org.springframework.test.web.client.response.MockRestResponseCreators.withSuccess;
 
@@ -149,6 +152,33 @@ class FlightDetailsServiceTest {
 
         assertThat(service.details("FR4693", DATE)).isPresent();
         server.verify(); // the cached answer, and no second call
+    }
+
+    @Test
+    void aFailedCallIsNotRepeatedForTenMinutes() {
+        server.expect(twice(), requestTo(URL)).andRespond(withServerError());
+        FlightDetailsService service = service();
+
+        assertThat(service.details("FR4693", DATE)).isEmpty();
+        clock.set(T0.plus(Duration.ofMinutes(9)));
+        assertThat(service.details("FR4693", DATE)).isEmpty();   // inside 10 min: no second call
+        verify(budgets, times(1)).tryCharge(FlightDetailsService.BUDGET_ID, FlightDetailsService.CALL_COST);
+
+        clock.set(T0.plus(FlightDetailsService.FAILURE_TTL).plusSeconds(1));
+        assertThat(service.details("FR4693", DATE)).isEmpty();   // after 10 min: asked again
+        verify(budgets, times(2)).tryCharge(FlightDetailsService.BUDGET_ID, FlightDetailsService.CALL_COST);
+        server.verify();
+    }
+
+    @Test
+    void aSpentBudgetIsNotCachedAsAFailure() throws IOException {
+        when(budgets.tryCharge(FlightDetailsService.BUDGET_ID, FlightDetailsService.CALL_COST)).thenReturn(false, true);
+        answer("details-normal.json");
+        FlightDetailsService service = service();
+
+        assertThat(service.details("FR4693", DATE)).isEmpty();      // out of budget, no call
+        assertThat(service.details("FR4693", DATE)).isPresent();    // budget back: asked at once
+        server.verify();
     }
 
     @Test
