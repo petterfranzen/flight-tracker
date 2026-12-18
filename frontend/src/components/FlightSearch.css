@@ -218,14 +218,22 @@
   /* The bell is a pointer target here too: 32px keeps a watched row's
      status, bell and remove on one line instead of wrapping to two. */
   .flight-search-panel .flight-search-bell { min-width: 32px; min-height: 32px; }
-  /* The watched list sits above the form here, so it stops at about two rows
-     and scrolls on its own: on a short window, or with many watched flights,
-     the flight number field stays on screen without scrolling the card. */
-  .flight-search-panel .flight-search-watched {
-    max-height: 104px;
+  /* The watched list sits above the form here, so its rows (not the heading)
+     stop at a height and scroll on their own: on a short window, or with many
+     watched flights, the flight number field stays on screen without scrolling
+     the card. One row (at most ~110px, title wrapped) always fits whole; the
+     next peeks in below it, and the heading carries the count, so it's clear
+     there are more. Taller windows show two whole rows (#342's guarantee). */
+  .flight-search-panel .flight-search-watchlist {
+    max-height: 128px;
     overflow-y: auto;
     overscroll-behavior: contain;
   }
+}
+@media (min-width: 769px) and (min-height: 760px) {
+  .flight-search-panel .flight-search-watchlist { max-height: 236px; }
+}
+@media (min-width: 769px) and (min-height: 501px) {
   /* A long watched title wraps inside the card, with a little room before the edge (#553). */
   .flight-search-panel .flight-search-name { padding-right: 4px; overflow-wrap: anywhere; }
 }

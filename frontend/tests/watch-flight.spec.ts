@@ -173,7 +173,7 @@ test("on a short desktop window the flight number field stays on screen with man
   const g = await page.locator(".flight-search-panel").evaluate((el) => {
     const box = el.getBoundingClientRect();
     const input = el.querySelector(".flight-search-form .flight-search-input")!.getBoundingClientRect();
-    const watched = el.querySelector(".flight-search-watched") as HTMLElement;
+    const watched = el.querySelector(".flight-search-watchlist") as HTMLElement;
     const fits = [".flight-search-from", ".flight-search-to"].map((q) => {
       const f = el.querySelector(q) as HTMLInputElement;
       const cs = getComputedStyle(f);
@@ -196,6 +196,24 @@ test("on a short desktop window the flight number field stays on screen with man
   expect(g.inputBottom).toBeLessThanOrEqual(g.bottom); // the field is visible without scrolling the card
   expect(g.watchedScrolls).toBe(true); // the list scrolls on its own instead
   for (const room of g.fits) expect(room).toBeGreaterThanOrEqual(0); // "From: LHR" / "To: ARN" are not clipped
+  await expect(page.locator(".flight-search-heading")).toHaveText("Watched flights (4)");
+});
+
+test("on a short desktop window one watched flight is never clipped, wrapped title included", async ({ page }) => {
+  await page.setViewportSize({ width: 1024, height: 700 });
+  await mockFlightApi(page);
+  await page.route("**/api/schedule/search*", (route) => route.fulfill({ json: [] }));
+  await seedWatched(page, [{ flightNumber: "SK145", date: "2026-12-08", airport: "ARN", label: "ARN → GOT" }]);
+  await page.goto("/");
+  await waitForMapReady(page);
+  await expect(page.locator(".flight-search-item")).toHaveCount(1);
+  const g = await page.locator(".flight-search-watchlist").evaluate((el) => {
+    const box = el.getBoundingClientRect();
+    const buttons = [...el.querySelectorAll(".flight-search-bell, .flight-search-remove")].map((b) => b.getBoundingClientRect());
+    return { scrolls: el.scrollHeight > el.clientHeight, bottom: box.bottom, buttons: buttons.map((b) => b.bottom) };
+  });
+  expect(g.scrolls).toBe(false);
+  for (const bottom of g.buttons) expect(bottom).toBeLessThanOrEqual(g.bottom);
 });
 
 test("on desktop the search card is compact: two watched flights fit, and fields, Search and remove share sane sizes (#551, #553)", async ({ page }) => {

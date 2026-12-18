@@ -274,7 +274,7 @@ export function mount(root: HTMLElement, store: AppStore): () => void {
       if (pendingScrollKey && watchKey(w) === pendingScrollKey) scrollTarget = item;
       list.appendChild(item);
     }
-    watchedEl.append(h("div", { className: "flight-search-heading" }, "Watched flights"), list);
+    watchedEl.append(h("div", { className: "flight-search-heading" }, `Watched flights (${watched.length})`), list);
     if (scrollTarget) scrollToNew(scrollTarget);
   }
 
