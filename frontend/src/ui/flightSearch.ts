@@ -6,7 +6,7 @@ import { isFinished } from "../watchStatus";
 import { notificationPermission, requestNotificationPermission } from "../notify/notifier";
 import { setFlightEnabled } from "../notify/state";
 import { h, clear } from "./h";
-import { activateModal, isPhone, type ModalHandle } from "./a11y";
+import { activateModal, COMPACT_QUERY, isPhone, type ModalHandle } from "./a11y";
 import { closeControlPanel, registerControlPanel, toggleControlPanel } from "./controlStack";
 import { SearchBox } from "./searchBox";
 import { hitsList, notifyBlock, rescrollWhenSettled, routeOf, searchQuery, watchedRow } from "./flightSearchRows";
@@ -148,7 +148,7 @@ export function mount(root: HTMLElement, store: AppStore): () => void {
     type: "text",
     inputMode: "search",
     className: "flight-search-input",
-    placeholder: "Search by flight number…",
+    placeholder: "Flight no., e.g. SK143",
     "aria-label": "Flight number",
   });
   const fromInput = h("input", { type: "text", className: "flight-search-from", placeholder: "From, e.g. LHR,LGW", "aria-label": "From airports" });
@@ -215,6 +215,7 @@ export function mount(root: HTMLElement, store: AppStore): () => void {
   const airportBox = airportSearchBox((list) => airportEl.appendChild(list), chooseLive, onEscape);
   const airportEl = h("div", { className: "flight-search-airport" }, airportBox.input);
   const watchedEl = h("div");
+  const eyebrow = h("span", { className: "flight-search-eyebrow" }, "Query // Flight No.");
   const fab = h(
     "button",
     { type: "button", className: "flight-search-fab control-stack-button", "aria-controls": "flight-search-panel", onClick: () => toggleControlPanel("search") },
@@ -226,7 +227,7 @@ export function mount(root: HTMLElement, store: AppStore): () => void {
     h("button", { type: "button", className: "flight-search-panel-close control-panel-close", onClick: () => closeControlPanel("search") }, "Close search ✕"),
     // pointPick.ts appends its "Point at a plane" button here, at the top of the panel.
     h("div", { className: "flight-search-pick" }),
-    h("span", { className: "flight-search-eyebrow" }, "Query // Flight No."),
+    eyebrow,
     form,
     messageEl,
     hits,
@@ -325,7 +326,19 @@ export function mount(root: HTMLElement, store: AppStore): () => void {
     }
   }
 
+  /**
+   * Where the watched flights sit (#551): on the desktop card above the search
+   * form, so the flights you follow are always in view and the form scrolls
+   * instead; on a phone below the hits, as before. A real DOM move, not CSS
+   * order, so the focus order matches what is on screen.
+   */
+  function placeWatched(): void {
+    const before = isPhone() ? airportEl : eyebrow;
+    if (watchedEl.nextSibling !== before) panel.insertBefore(watchedEl, before);
+  }
+
   function renderShell(): void {
+    placeWatched();
     panel.classList.toggle("control-panel--open", open);
     panel.classList.toggle("flight-search-panel--open", open);
     renderFab(fab, watched.length, open);
@@ -365,6 +378,10 @@ export function mount(root: HTMLElement, store: AppStore): () => void {
     renderWatched();
   });
 
+  // Crossing between the phone and desktop layouts moves the watched list too.
+  const compact = window.matchMedia(COMPACT_QUERY);
+  compact.addEventListener("change", placeWatched);
+
   renderShell();
   renderHits();
   renderWatched();
@@ -375,6 +392,7 @@ export function mount(root: HTMLElement, store: AppStore): () => void {
     unsubscribeWatched();
     unsubscribeStatus();
     unsubscribeDetails();
+    compact.removeEventListener("change", placeWatched);
     removePointerDown();
     airportBox.dispose();
     trap?.release();

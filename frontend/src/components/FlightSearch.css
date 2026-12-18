@@ -187,6 +187,39 @@
   }
   /* Flex items would otherwise shrink to fit instead of the card scrolling. */
   .flight-search-panel > * { flex-shrink: 0; }
+
+  /* A compact form (#551): flight number and "or route" on full rows, From and
+     To side by side, then Date beside Search, so the form is ~4 rows rather
+     than 6. (On desktop the watched flights also sit above the form, see
+     placeWatched in flightSearch.ts.) */
+  .flight-search-panel .flight-search-form {
+    display: grid;
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+    gap: 4px;
+  }
+  .flight-search-panel .flight-search-form > .flight-search-input,
+  .flight-search-panel .flight-search-form > .flight-search-or { grid-column: 1 / -1; }
+  .flight-search-panel .flight-search-from,
+  .flight-search-panel .flight-search-to { grid-column: span 3; }
+  .flight-search-panel .flight-search-date { grid-column: span 4; }
+  .flight-search-panel .flight-search-submit { grid-column: span 2; }
+
+  /* One height for every field and for Search (#553), and a 32px hit area
+     for Search and the remove buttons (a pointer target, not the phone's 44px). */
+  .flight-search-panel .flight-search-input,
+  .flight-search-panel .flight-search-form input:not(.flight-search-input),
+  .flight-search-panel .flight-search-submit {
+    box-sizing: border-box;
+    height: 32px;
+  }
+  .flight-search-panel .flight-search-input { padding: 6px 8px; font-size: 12px; }
+  .flight-search-panel .flight-search-submit { align-self: stretch; min-width: 32px; }
+  .flight-search-panel .flight-search-remove { min-width: 32px; min-height: 32px; }
+  /* The bell is a pointer target here too: 32px keeps a watched row's
+     status, bell and remove on one line instead of wrapping to two. */
+  .flight-search-panel .flight-search-bell { min-width: 32px; min-height: 32px; }
+  /* A long watched title wraps inside the card, with a little room before the edge (#553). */
+  .flight-search-panel .flight-search-name { padding-right: 4px; overflow-wrap: anywhere; }
 }
 
 /* --- The schedule search (flight number or route) and the watch list --- */
@@ -267,6 +300,19 @@
      and then leaves it panned sideways; the form otherwise inherits
      .flight-search-panel's 12px above. */
   .flight-search-form input:not(.flight-search-input) { min-height: 44px; font-size: 16px; }
+
+  /* A hit on one row (#552): name and detail on the left, Watch / Go to on
+     the right, rather than three stacked rows (~93px). Long text wraps in its
+     own column and never under the buttons. */
+  .flight-search-hit {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    column-gap: 8px;
+    align-items: center;
+  }
+  .flight-search-hit > .flight-search-name,
+  .flight-search-hit > .flight-search-detail { grid-column: 1; overflow-wrap: anywhere; }
+  .flight-search-hit > .flight-search-actions { grid-column: 2; grid-row: 1 / span 2; flex-wrap: nowrap; }
 }
 .flight-search-watch:disabled { opacity: 0.6; cursor: default; }
 .flight-search-ground { color: var(--color-text-muted); }
