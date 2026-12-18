@@ -336,11 +336,14 @@ public class OpenSkyAgent implements FlightDataAgent {
      * {@code Retry-After} — the one it actually sends. An unparseable value
      * (or an HTTP-date Retry-After) just falls back to our own backoff.
      */
-    private static Optional<Duration> retryAfter(HttpClientErrorException.TooManyRequests e) {
+    static Optional<Duration> retryAfter(HttpClientErrorException.TooManyRequests e) {
         HttpHeaders headers = e.getResponseHeaders();
         Long seconds = OpenSkyRateLimit.longHeader(headers, OpenSkyRateLimit.RETRY_AFTER_HEADER);
         if (seconds == null) seconds = OpenSkyRateLimit.longHeader(headers, OpenSkyRateLimit.RETRY_AFTER_HTTP_HEADER);
-        return seconds == null ? Optional.empty() : Optional.of(Duration.ofSeconds(seconds));
+        // Clamped like OpenSkyRateLimit's reset: a bogus huge value would park the main
+        // position source until restart, and a negative one would be a negative wait.
+        return seconds == null ? Optional.empty()
+                : Optional.of(Duration.ofSeconds(Math.max(0L, Math.min(seconds, OpenSkyRateLimit.MAX_RESET_SECONDS))));
     }
 
     /**

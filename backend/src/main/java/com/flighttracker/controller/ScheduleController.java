@@ -3,10 +3,12 @@ package com.flighttracker.controller;
 import com.flighttracker.model.FlightPosition;
 import com.flighttracker.service.LiveVisibilityWindows;
 import com.flighttracker.service.live.LiveStateStore;
+import com.flighttracker.service.schedule.DetailsRateLimiter;
 import com.flighttracker.service.schedule.FlightDetails;
 import com.flighttracker.service.schedule.FlightDetailsService;
 import com.flighttracker.service.schedule.FlightScheduleService;
 import com.flighttracker.service.schedule.ScheduledFlight;
+import jakarta.servlet.http.HttpServletRequest;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -21,6 +23,7 @@ import java.time.LocalDate;
 import java.time.format.DateTimeParseException;
 import java.util.List;
 import java.util.Locale;
+import java.util.Optional;
 import java.util.regex.Pattern;
 
 /**
@@ -48,11 +51,14 @@ public class ScheduleController {
     private final FlightScheduleService schedule;
     private final FlightDetailsService details;
     private final LiveStateStore liveStateStore;
+    private final DetailsRateLimiter detailsLimiter;
 
-    public ScheduleController(FlightScheduleService schedule, FlightDetailsService details, LiveStateStore liveStateStore) {
+    public ScheduleController(FlightScheduleService schedule, FlightDetailsService details, LiveStateStore liveStateStore,
+                              DetailsRateLimiter detailsLimiter) {
         this.schedule = schedule;
         this.details = details;
         this.liveStateStore = liveStateStore;
+        this.detailsLimiter = detailsLimiter;
     }
 
     @GetMapping("/search")
@@ -81,11 +87,22 @@ public class ScheduleController {
      * end a Swedavia board already knows, plus the departure's airport, terminal, gate and times. The
      * controllers answers the JSON, or {@code 204} when nothing is known; a flight number or date that
      * is malformed or out of range is a {@code 400}. Covered by the same (open) security as /search.
+     * Each call can spend paid AeroDataBox units, so a client gets at most
+     * {@value DetailsRateLimiter#MAX_PER_HOUR} an hour; over that it is a {@code 429} with
+     * {@code Retry-After}, before any lookup (#547).
      */
     @GetMapping("/details")
     public ResponseEntity<FlightDetails> details(@RequestParam(required = false) String flight,
-                                                 @RequestParam(required = false) String date) {
-        return details.details(flightNumber(flight), detailsDay(date))
+                                                 @RequestParam(required = false) String date,
+                                                 HttpServletRequest request) {
+        String number = flightNumber(flight);
+        LocalDate day = detailsDay(date);
+        Optional<Duration> retryAfter = detailsLimiter.tryAcquire(request);
+        if (retryAfter.isPresent()) {
+            long seconds = Math.max(1, retryAfter.get().toSeconds());
+            return ResponseEntity.status(HttpStatus.TOO_MANY_REQUESTS).header("Retry-After", String.valueOf(seconds)).build();
+        }
+        return details.details(number, day)
                 .map(ResponseEntity::ok)
                 .orElseGet(() -> ResponseEntity.noContent().build());
     }

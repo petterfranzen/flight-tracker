@@ -64,6 +64,8 @@ public class FlightDetailsService {
     static final Duration TTL = Duration.ofHours(6);
     /** A hard ceiling: the Basic plan's terms allow caching for 7 days at most. */
     static final Duration MAX_AGE = Duration.ofDays(7);
+    /** After a charged call fails, the flight is not asked again for this long (#547). */
+    static final Duration FAILURE_TTL = Duration.ofMinutes(10);
 
     private static final String KEY_HEADER = "X-RapidAPI-Key";
     private static final String HOST_HEADER = "X-RapidAPI-Host";
@@ -86,6 +88,8 @@ public class FlightDetailsService {
     private final String searchBy;
 
     private final Map<String, Cached> cache = new ConcurrentHashMap<>();
+    /** When a charged call for a key last failed; a repeat inside FAILURE_TTL is not charged again. */
+    private final Map<String, Instant> failedAt = new ConcurrentHashMap<>();
 
     @Autowired
     public FlightDetailsService(AeroDataBoxSettings settings, ConfirmationBudgets budgets, Clock clock, PhaseLogger phases) {
@@ -134,9 +138,11 @@ public class FlightDetailsService {
         Instant now = clock.instant();
         Cached cached = cache.get(key);
         if (cached != null && !stale(cached, now)) return cached.details;
+        if (recentlyFailed(key, now)) return cached != null ? cached.details() : Optional.empty();
 
-        Cached fresh = fetch(flightNumber, date, watchedAirports, now);
+        Cached fresh = fetch(key, flightNumber, date, watchedAirports, now);
         if (fresh != null) {
+            failedAt.remove(key);
             cache.put(key, fresh);
             return fresh.details();
         }
@@ -144,8 +150,29 @@ public class FlightDetailsService {
         return cached != null ? cached.details() : Optional.empty();
     }
 
-    /** One lookup, or null when none could be made (disabled, budget spent, or a failed call). */
-    private Cached fetch(String flightNumber, LocalDate date, Collection<String> watchedAirports, Instant now) {
+    /** True while a failed call for this key is younger than {@link #FAILURE_TTL}; forgets older failures. */
+    private boolean recentlyFailed(String key, Instant now) {
+        Instant failed = failedAt.get(key);
+        if (failed == null) return false;
+        if (Duration.between(failed, now).compareTo(FAILURE_TTL) < 0) return true;
+        failedAt.remove(key, failed);
+        return false;
+    }
+
+    /** Records a failed, charged call, and drops expired failures so the map stays small. */
+    private void recordFailure(String key, Instant now) {
+        failedAt.put(key, now);
+        if (failedAt.size() > 256) {
+            failedAt.values().removeIf(at -> Duration.between(at, now).compareTo(FAILURE_TTL) >= 0);
+        }
+    }
+
+    /**
+     * One lookup, or null when none could be made (disabled, budget spent, or a failed call). A failed
+     * call has been charged, so it is recorded and not repeated for {@link #FAILURE_TTL}; a spent
+     * budget is not recorded, so the lookup is tried again once the budget allows.
+     */
+    private Cached fetch(String key, String flightNumber, LocalDate date, Collection<String> watchedAirports, Instant now) {
         if (!available()) return null;
         if (!budgets.tryCharge(BUDGET_ID, CALL_COST)) {
             log.debug("AeroDataBox details for {} are out of budget", flightNumber);
@@ -157,9 +184,12 @@ public class FlightDetailsService {
         } catch (RuntimeException e) {
             log.debug("AeroDataBox details for {} failed: {}", flightNumber, e.toString());
             phases.degraded("AeroDataBox details unreachable: " + e.getClass().getSimpleName());
+            recordFailure(key, now);
             return null;
         }
-        return interpret(http, flightNumber, watchedAirports, now);
+        Cached answer = interpret(http, flightNumber, watchedAirports, now);
+        if (answer == null) recordFailure(key, now);
+        return answer;
     }
 
     private Cached interpret(Http http, String flightNumber, Collection<String> watchedAirports, Instant now) {
