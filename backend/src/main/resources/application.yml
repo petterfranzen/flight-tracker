@@ -109,7 +109,7 @@ flighttracker:
     # allowed. Behind Cloudflare the app sees http, so the public https host is
     # listed; browsers send Origin for localhost pages too, so the dev origins
     # (the app itself and the Vite dev server) are listed as well.
-    allowed-origins: ${FLIGHTTRACKER_WS_ALLOWED_ORIGINS:https://flight.sectionnine.dev,https://flight.pastabake.cloud,http://localhost:8080,http://127.0.0.1:8080,http://localhost:5173,http://127.0.0.1:5173}
+    allowed-origins: ${FLIGHTTRACKER_WS_ALLOWED_ORIGINS:https://flight.marblehouse.tech,https://flight.pastabake.cloud,http://localhost:8080,http://127.0.0.1:8080,http://localhost:5173,http://127.0.0.1:5173}
     # Concurrent /ws/live sockets per client IP; the next one is closed with
     # 1013. The frontend opens one per tab. 0 disables the cap.
     max-connections-per-ip: ${FLIGHTTRACKER_WS_MAX_CONNECTIONS_PER_IP:8}

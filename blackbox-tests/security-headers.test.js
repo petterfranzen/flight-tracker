@@ -16,7 +16,7 @@ import { openSocket, firstFrame } from "./support/ws-upgrade.js";
 // allow-list (application.yml's flighttracker.ws.allowed-origins) and is never
 // same-origin with a local test target, so a 101 here proves the allow-list is
 // being applied — not Spring's same-origin bypass.
-const PUBLIC_ORIGIN = process.env.WS_ALLOWED_ORIGIN?.trim() || "https://flight.sectionnine.dev";
+const PUBLIC_ORIGIN = process.env.WS_ALLOWED_ORIGIN?.trim() || "https://flight.marblehouse.tech";
 const FOREIGN_ORIGIN = process.env.WS_FOREIGN_ORIGIN?.trim() || "https://evil.example";
 // Set when the jar under test was started with FLIGHTTRACKER_CSP_REPORT_ONLY=true.
 const CSP_REPORT_ONLY = process.env.CSP_REPORT_ONLY === "true";
