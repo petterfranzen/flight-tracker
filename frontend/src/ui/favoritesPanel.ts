@@ -5,6 +5,7 @@ import type { FlightPosition } from "../types/flight";
 import { fetchFlightLive, searchFlightsByAirport } from "../api/flightApi";
 import { h, clear } from "./h";
 import { activateModal, isPhone, type ModalHandle } from "./a11y";
+import { isTouchDevice } from "./touchDevice";
 import { closeControlPanel, registerControlPanel, toggleControlPanel } from "./controlStack";
 import "../components/FavoritesPanel.css";
 import "../components/ControlPanel.css";
@@ -39,7 +40,7 @@ function writeSummary(el: HTMLElement, items: FavoriteItem[]): void {
   const text = empty
     ? "No favorites yet — use “Favorite aircraft” or “Favorite route” in a flight’s details panel."
     : items.some((item) => item.live)
-      ? "Tap a live favorite to jump to it."
+      ? `${isTouchDevice() ? "Tap" : "Click"} a live favorite to jump to it.`
       : "None live right now — they light up when a matching flight is in the air.";
   el.className = empty ? "favorites-panel-empty" : "favorites-panel-hint";
   if (el.textContent !== text) el.textContent = text;
