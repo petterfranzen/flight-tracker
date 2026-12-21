@@ -80,95 +80,99 @@ test.describe("PWA installability", () => {
     expect(await page.evaluate(() => caches.keys())).toEqual([]);
   });
 
-  test("the install control appears only when the browser offers a prompt, and a dismissal is remembered", async ({ page }) => {
-    await mockFlightApi(page);
-    await page.goto("/");
+  test.describe("install control, on a touch device", () => {
+    test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
 
-    const banner = page.locator(".install-banner");
-    // No beforeinstallprompt yet: nothing to click.
-    await expect(banner).toHaveCount(0);
+    test("the install control appears only when the browser offers a prompt, and a dismissal is remembered", async ({ page }) => {
+      await mockFlightApi(page);
+      await page.goto("/");
 
-    // Dispatch the event Chrome fires when the app is installable. A real
-    // BeforeInstallPromptEvent cannot be constructed; the module only reads
-    // preventDefault(), prompt() and userChoice, so an Event with those is
-    // enough to drive the same code path.
-    await page.evaluate(() => {
-      const event = new Event("beforeinstallprompt") as Event & {
-        prompt: () => Promise<void>;
-        userChoice: Promise<{ outcome: "accepted" | "dismissed"; platform: string }>;
-      };
-      event.prompt = async () => {};
-      event.userChoice = Promise.resolve({ outcome: "dismissed", platform: "web" });
-      window.dispatchEvent(event);
-    });
+      const banner = page.locator(".install-banner");
+      // No beforeinstallprompt yet: nothing to click.
+      await expect(banner).toHaveCount(0);
 
-    await expect(banner).toBeVisible();
-    await expect(banner.getByRole("button", { name: "Install app" })).toBeVisible();
-
-    await banner.getByRole("button", { name: "Not now" }).click();
-    await expect(banner).toHaveCount(0);
-    expect(await page.evaluate(() => localStorage.getItem("flighttracker:pwaInstallDismissed"))).toBe("1");
-
-    // Remembered across a reload.
-    await page.reload();
-    await expect(page.locator(".install-banner")).toHaveCount(0);
-  });
-
-  test("iOS Safari gets the one-line Add to Home Screen hint, dismissable and remembered", async ({ page }) => {
-    await page.addInitScript(() => {
-      // iOS Safari's UA. The module offers the Share > Add to Home Screen hint
-      // on iOS only because there is no beforeinstallprompt to hook there.
-      Object.defineProperty(navigator, "userAgent", {
-        get: () => "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1",
+      // Dispatch the event Chrome fires when the app is installable. A real
+      // BeforeInstallPromptEvent cannot be constructed; the module only reads
+      // preventDefault(), prompt() and userChoice, so an Event with those is
+      // enough to drive the same code path.
+      await page.evaluate(() => {
+        const event = new Event("beforeinstallprompt") as Event & {
+          prompt: () => Promise<void>;
+          userChoice: Promise<{ outcome: "accepted" | "dismissed"; platform: string }>;
+        };
+        event.prompt = async () => {};
+        event.userChoice = Promise.resolve({ outcome: "dismissed", platform: "web" });
+        window.dispatchEvent(event);
       });
-      Object.defineProperty(navigator, "maxTouchPoints", { get: () => 5 });
-    });
-    await mockFlightApi(page);
-    await page.goto("/");
 
-    const banner = page.locator(".install-banner");
-    await expect(banner).toBeVisible();
-    await expect(banner).toContainText("Add to Home Screen");
-    // No install button: iOS cannot be installed programmatically.
-    await expect(banner.getByRole("button", { name: "Install app" })).toHaveCount(0);
+      await expect(banner).toBeVisible();
+      await expect(banner.getByRole("button", { name: "Install app" })).toBeVisible();
 
-    await banner.getByRole("button", { name: "Not now" }).click();
-    await expect(banner).toHaveCount(0);
-    expect(await page.evaluate(() => localStorage.getItem("flighttracker:pwaIosHintDismissed"))).toBe("1");
+      await banner.getByRole("button", { name: "Not now" }).click();
+      await expect(banner).toHaveCount(0);
+      expect(await page.evaluate(() => localStorage.getItem("flighttracker:pwaInstallDismissed"))).toBe("1");
 
-    await page.reload();
-    await expect(page.locator(".install-banner")).toHaveCount(0);
-  });
-
-  test("the install control stays hidden when already running standalone", async ({ page }) => {
-    await page.addInitScript(() => {
-      const original = window.matchMedia.bind(window);
-      window.matchMedia = ((query: string) => {
-        if (query === "(display-mode: standalone)") {
-          return {
-            matches: true,
-            media: query,
-            onchange: null,
-            addListener: () => {},
-            removeListener: () => {},
-            addEventListener: () => {},
-            removeEventListener: () => {},
-            dispatchEvent: () => false,
-          } as MediaQueryList;
-        }
-        return original(query);
-      }) as typeof window.matchMedia;
-    });
-    await mockFlightApi(page);
-    await page.goto("/");
-
-    await page.evaluate(() => {
-      const event = new Event("beforeinstallprompt") as Event & { prompt: () => Promise<void>; userChoice: Promise<{ outcome: "accepted" }> };
-      event.prompt = async () => {};
-      event.userChoice = Promise.resolve({ outcome: "accepted" as const });
-      window.dispatchEvent(event);
+      // Remembered across a reload.
+      await page.reload();
+      await expect(page.locator(".install-banner")).toHaveCount(0);
     });
 
-    await expect(page.locator(".install-banner")).toHaveCount(0);
+    test("iOS Safari gets the one-line Add to Home Screen hint, dismissable and remembered", async ({ page }) => {
+      await page.addInitScript(() => {
+        // iOS Safari's UA. The module offers the Share > Add to Home Screen hint
+        // on iOS only because there is no beforeinstallprompt to hook there.
+        Object.defineProperty(navigator, "userAgent", {
+          get: () => "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1",
+        });
+        Object.defineProperty(navigator, "maxTouchPoints", { get: () => 5 });
+      });
+      await mockFlightApi(page);
+      await page.goto("/");
+
+      const banner = page.locator(".install-banner");
+      await expect(banner).toBeVisible();
+      await expect(banner).toContainText("Add to Home Screen");
+      // No install button: iOS cannot be installed programmatically.
+      await expect(banner.getByRole("button", { name: "Install app" })).toHaveCount(0);
+
+      await banner.getByRole("button", { name: "Not now" }).click();
+      await expect(banner).toHaveCount(0);
+      expect(await page.evaluate(() => localStorage.getItem("flighttracker:pwaIosHintDismissed"))).toBe("1");
+
+      await page.reload();
+      await expect(page.locator(".install-banner")).toHaveCount(0);
+    });
+
+    test("the install control stays hidden when already running standalone", async ({ page }) => {
+      await page.addInitScript(() => {
+        const original = window.matchMedia.bind(window);
+        window.matchMedia = ((query: string) => {
+          if (query === "(display-mode: standalone)") {
+            return {
+              matches: true,
+              media: query,
+              onchange: null,
+              addListener: () => {},
+              removeListener: () => {},
+              addEventListener: () => {},
+              removeEventListener: () => {},
+              dispatchEvent: () => false,
+            } as MediaQueryList;
+          }
+          return original(query);
+        }) as typeof window.matchMedia;
+      });
+      await mockFlightApi(page);
+      await page.goto("/");
+
+      await page.evaluate(() => {
+        const event = new Event("beforeinstallprompt") as Event & { prompt: () => Promise<void>; userChoice: Promise<{ outcome: "accepted" }> };
+        event.prompt = async () => {};
+        event.userChoice = Promise.resolve({ outcome: "accepted" as const });
+        window.dispatchEvent(event);
+      });
+
+      await expect(page.locator(".install-banner")).toHaveCount(0);
+    });
   });
 });

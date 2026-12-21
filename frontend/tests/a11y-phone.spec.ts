@@ -146,6 +146,9 @@ async function expectFieldsAtLeast16(page: Page, label: string): Promise<void> {
 }
 
 test.describe("phone accessibility", () => {
+  // The install pill only exists on a touch device (ui/touchDevice.ts).
+  test.use({ hasTouch: true, isMobile: true });
+
   test("every control reached by keyboard is named and shows the token focus ring", async ({ page }) => {
     await page.setViewportSize(PHONE);
     await mockFlightApi(page);
