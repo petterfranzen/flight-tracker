@@ -181,8 +181,8 @@ function buildShell(): Shell {
   appShell.append(bootScreenRoot, leftOverlayStack, dockRoot, trackedChipRoot, resumeDialogRoot, watchToastRoot, mapRoot, dossierRoot);
   rootEl.appendChild(appShell);
 
-  // PWA install control (#85): shown only when the browser offers an
-  // install prompt (Chrome/Edge/Android), or as a one-line Share > Add to
+  // PWA install control (#85), phones and tablets only: shown when the browser offers an
+  // install prompt (Android), or as a one-line Share > Add to
   // Home Screen hint on iOS. It hides itself when already standalone and
   // remembers a dismissal. See ui/installPrompt.ts.
   installPrompt.mount(appShell);
@@ -444,7 +444,7 @@ function mountUi(shell: Shell, store: AppStore, map: FlightMap, traffic: Traffic
   import("./ui/watchedAirports").then((mod) => mod.mount(map, store));
 
   flightSearch.mount(leftOverlayStack, store);
-  // "Point at a plane" (section9-hq#462): its button goes in the search panel (so after it); ranks these planes by compass bearing.
+  // "Point at a plane" (section9-hq#462), phones and tablets only: its button goes in the search panel (so after it); ranks these planes by compass bearing.
   pointPick.mount(leftOverlayStack, store, () => [...traffic.positions.values(), ...traffic.overviewPlanes]);
   favoritesPanel.mount(leftOverlayStack, store);
   legend.mount(leftOverlayStack); // no store slots — its open/closed state is purely local (see ui/legend.ts)

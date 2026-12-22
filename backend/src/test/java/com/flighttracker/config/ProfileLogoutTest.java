@@ -4,6 +4,8 @@ import com.flighttracker.controller.AuthController;
 import com.flighttracker.controller.SessionSignOut;
 import com.flighttracker.controller.ProfileController;
 import com.flighttracker.profile.ProfileProperties;
+import com.flighttracker.profile.ProfileResolver;
+import com.flighttracker.profile.ProfileSessions;
 import jakarta.servlet.http.Cookie;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -14,7 +16,6 @@ import org.springframework.boot.jdbc.autoconfigure.DataSourceAutoConfiguration;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.context.annotation.Import;
-import org.springframework.mock.web.MockHttpSession;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -27,7 +28,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 /**
  * Design section9-hq #84, step 3b-1: {@code POST /api/auth/logout}. Local sign-out
- * only — the session is invalidated and the {@code FT_SESSION} cookie cleared, so
+ * only — the stored session is deleted and the {@code FT_SESSION} cookie cleared, so
  * the next request is anonymous. It sits under the same scoped CSRF rule as the
  * profile writes (a token is required), and it must not widen that rule: no other
  * anonymous POST changes behaviour (pinned in {@link ProfileSecurityChainTest}).
@@ -49,7 +50,8 @@ class ProfileLogoutTest {
     @SpringBootConfiguration
     @EnableAutoConfiguration(exclude = DataSourceAutoConfiguration.class)
     @EnableConfigurationProperties(ProfileProperties.class)
-    @Import({ProfileSecurityConfig.class, ProfileController.class, AuthController.class, SessionSignOut.class})
+    @Import({ProfileSecurityConfig.class, ProfileController.class, AuthController.class, SessionSignOut.class,
+            ProfileStoreTestConfig.class})
     static class MinimalApp {
 
         @RestController
@@ -64,6 +66,17 @@ class ProfileLogoutTest {
     @Autowired
     private MockMvc mvc;
 
+    @Autowired
+    private ProfileResolver profiles;
+
+    @Autowired
+    private ProfileSessions sessions;
+
+    /** The cookie of a browser that has signed in. */
+    private Cookie signedIn() {
+        return new Cookie("FT_SESSION", sessions.start(profiles.resolve("google", "logout-test-subject")));
+    }
+
     /** The CSRF cookie the SPA reads off any response and echoes as a header. */
     private static Cookie csrfToken(MockMvc mvc) throws Exception {
         Cookie token = mvc.perform(get("/api/flights/live")).andReturn()
@@ -75,11 +88,11 @@ class ProfileLogoutTest {
     @Test
     void logoutWithAValidTokenIsNoContentAndClearsTheSessionCookie() throws Exception {
         Cookie token = csrfToken(mvc);
-        MockHttpSession session = new MockHttpSession();
+        Cookie session = signedIn();
+        mvc.perform(get("/api/profile").cookie(session)).andExpect(status().isOk());
 
         MvcResult result = mvc.perform(post("/api/auth/logout")
-                        .session(session)
-                        .cookie(token)
+                        .cookie(session, token)
                         .header("X-XSRF-TOKEN", token.getValue()))
                 .andExpect(status().isNoContent())
                 .andReturn();
@@ -90,16 +103,18 @@ class ProfileLogoutTest {
                     assertThat(cookie).startsWith("FT_SESSION=");
                     assertThat(cookie).contains("Max-Age=0");
                 });
-        assertThat(session.isInvalid()).as("the server-side session must be invalidated").isTrue();
+        // A copy of the cookie is as dead as the browser's own.
+        mvc.perform(get("/api/profile").cookie(session)).andExpect(status().isUnauthorized());
     }
 
     @Test
     void logoutWithoutATokenIsForbidden() throws Exception {
-        MockHttpSession session = new MockHttpSession();
+        Cookie session = signedIn();
 
-        mvc.perform(post("/api/auth/logout").session(session))
+        mvc.perform(post("/api/auth/logout").cookie(session))
                 .andExpect(status().isForbidden());
 
-        assertThat(session.isInvalid()).as("a rejected logout must not touch the session").isFalse();
+        // A rejected logout must not touch the session.
+        mvc.perform(get("/api/profile").cookie(session)).andExpect(status().isOk());
     }
 }

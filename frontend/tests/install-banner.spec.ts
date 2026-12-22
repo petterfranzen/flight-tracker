@@ -14,6 +14,8 @@ const ACTION = ".install-banner-action";
 const DISMISS = ".install-banner-dismiss";
 
 test.describe.configure({ timeout: 180_000 });
+// The pill only exists on a touch device (ui/touchDevice.ts), so the wide case is a tablet.
+test.use({ hasTouch: true, isMobile: true });
 
 async function showInstallPill(page: Page): Promise<void> {
   await mockFlightApi(page);
@@ -110,7 +112,7 @@ test.describe("install pill polish (#123)", () => {
       { width: 390, height: 844, inset: 0, name: "390 portrait" },
       { width: 390, height: 844, inset: 34, name: "390 portrait, standalone home indicator" },
       { width: 844, height: 390, inset: 21, name: "390-class landscape, standalone" },
-      { width: 1280, height: 800, inset: 0, name: "1280 desktop" },
+      { width: 1280, height: 800, inset: 0, name: "1280 tablet" },
     ] as const;
 
     for (const c of cases) {

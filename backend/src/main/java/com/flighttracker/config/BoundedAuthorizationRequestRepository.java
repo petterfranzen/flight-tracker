@@ -25,9 +25,8 @@ import java.util.Map;
  *
  * <p>Spring's default {@code HttpSessionOAuth2AuthorizationRequestRepository}
  * writes the authorization request into the session, so a bare
- * {@code GET /oauth2/authorization/*} creates one. Sessions here idle for 24h
- * and there is no cap, so a client that only ever starts the flow grows the
- * heap by one session per call. This repository holds the request in a small,
+ * {@code GET /oauth2/authorization/*} creates one, with no cap, so
+ * a client that only ever starts the flow grows the heap by one session per call. This repository holds the request in a small,
  * TTL-bounded, in-memory map keyed by its {@code state} instead, so starting a
  * login creates no session at all — a session appears only once a login
  * actually succeeds.
