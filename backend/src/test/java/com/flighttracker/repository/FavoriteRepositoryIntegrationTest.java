@@ -41,6 +41,9 @@ class FavoriteRepositoryIntegrationTest {
             ScriptUtils.executeSqlScript(c, new ClassPathResource("schema.sql"));
         }
         repository = new FavoriteRepository(jdbc, Clock.fixed(NOW, ZoneOffset.UTC));
+        ProfileRepository profiles = new ProfileRepository(jdbc, Clock.fixed(NOW, ZoneOffset.UTC));
+        profiles.insertIfAbsent("p1", "google", "hash-p1");
+        profiles.insertIfAbsent("p2", "google", "hash-p2");
     }
 
     @AfterEach

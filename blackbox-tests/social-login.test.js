@@ -1,6 +1,6 @@
 // Optional social login, black box (social login step 4, tasks 2 and 3). A
 // *second* jar, with the profile flag on and its Google registration pointed at
-// the suite's hermetic fake OIDC provider, is driven over HTTP alone. Four
+// the suite's hermetic fake OIDC provider, is driven over HTTP alone. Five
 // things are proved here:
 //
 //  * the happy path -- an anonymous profile read is a 401, the app's own
@@ -19,7 +19,8 @@
 //  * the profile API (step 5, task 11) -- a favourite and a watched flight
 //    written with the CSRF token and read back, the first-sign-in merge, the
 //    export as an attachment with no server-side key in it, and the account
-//    delete, after which the profile read is a 401.
+//    delete, after which the profile read is a 401;
+//  * a restart of the jar, as a deploy does, leaves the browser signed in.
 //
 // It deliberately does not use `BASE_URL` or `support/config.js`: those point at
 // the shared jar on 8080, which does not have this feature configured, and
@@ -235,6 +236,19 @@ test("logout with the CSRF cookie echoed back is a 204 that ends the session", {
 
   const afterLogout = await hop(`${app.baseUrl}/api/profile`, jar);
   assert.equal(afterLogout.res.status, 401, "the session must be gone once logged out");
+});
+
+test("a signed-in browser stays signed in when the jar restarts", { skip }, async () => {
+  const jar = createJar();
+  const { login: done } = await login(jar);
+  const cookie = done.rawCookies.find((raw) => raw.startsWith(`${SESSION_COOKIE}=`));
+  assert.match(cookie, /Max-Age=2592000/i, "the cookie must outlive the browser too (30 days)");
+
+  await app.restart();
+
+  assert.equal((await hop(`${app.baseUrl}/api/profile`, jar)).res.status, 200, "still signed in after the restart");
+  const out = await write(jar, "POST", "/api/auth/logout");
+  assert.equal(out.res.status, 204, "and the CSRF token still works for the sign-out");
 });
 
 // Every way the provider can be wrong, plus the one app-side mutation (a state

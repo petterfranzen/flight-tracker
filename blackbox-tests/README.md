@@ -101,7 +101,8 @@ API, WebSocket and SPA on the same port either way.
 - `social-login.test.js` — optional social login (`flighttracker.profile.enabled=true`)
   over HTTP alone: the happy-path round trip through the fake provider, sign-out
   (`POST /api/auth/logout` is a 403 without the CSRF token the SPA echoes back and
-  a 204 that clears the session with it), and every rejected login its own case
+  a 204 that clears the session with it), a restart of the jar that leaves the
+  browser signed in, and every rejected login its own case
   (tampered `state`, wrong nonce, issuer, audience, expired token, unknown signing
   key) landing on the same relative `/?error` redirect with nobody signed in. It
   also pins `POST /api/health` at 405 on the flag-on chain, so the scoped CSRF rule

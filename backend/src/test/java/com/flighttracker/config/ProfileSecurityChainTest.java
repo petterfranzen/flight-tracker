@@ -67,7 +67,8 @@ class ProfileSecurityChainTest {
     @SpringBootConfiguration
     @EnableAutoConfiguration(exclude = DataSourceAutoConfiguration.class)
     @EnableConfigurationProperties(ProfileProperties.class)
-    @Import({ProfileSecurityConfig.class, ProfileController.class, SecurityHeadersFilter.class})
+    @Import({ProfileSecurityConfig.class, ProfileController.class, SecurityHeadersFilter.class,
+            ProfileStoreTestConfig.class})
     static class MinimalApp {
 
         /**
@@ -188,7 +189,7 @@ class ProfileSecurityChainTest {
 
     @Test
     void anAnonymousVisitSetsNoSessionCookie() throws Exception {
-        // IF_REQUIRED: nothing asks for a session on a map-only visit, so no cookie.
+        // Nothing asks for a session on a map-only visit, so no cookie.
         assertThat(send("GET", "/api/flights/live").headers().allValues("Set-Cookie"))
                 .as("an anonymous read must not create a session or a sign-in binding")
                 .noneMatch(cookie -> cookie.startsWith("FT_SESSION="))
@@ -198,8 +199,7 @@ class ProfileSecurityChainTest {
     @Test
     void anAnonymousProfileReadSetsNoSessionCookie() throws Exception {
         // section9-hq #404: the request cache is off, so the 401 the entry point writes is
-        // not answered by saving the request into a fresh session, and each such call would
-        // otherwise leak one session that idles for 24h.
+        // not answered by saving the request into a fresh session.
         HttpResponse<String> response = send("GET", "/api/profile");
         assertThat(response.statusCode()).isEqualTo(401);
         assertThat(response.headers().allValues("Set-Cookie"))

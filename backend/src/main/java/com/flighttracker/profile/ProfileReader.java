@@ -6,6 +6,7 @@ import com.flighttracker.model.WatchedFlight;
 import com.flighttracker.repository.FavoriteRepository;
 import com.flighttracker.repository.WatchedFlightRepository;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.security.core.Authentication;
 import org.springframework.stereotype.Service;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
@@ -14,7 +15,7 @@ import java.util.List;
 
 /**
  * The read half of the profile API (design section9-hq #84, step 5a-2): turns a
- * signed-in {@code (provider, subject)} into the body {@code GET /api/profile}
+ * signed-in caller into the body {@code GET /api/profile}
  * answers with.
  *
  * <p>The profile row is resolved through {@link ProfileResolver} — the same
@@ -51,9 +52,9 @@ public class ProfileReader {
     }
 
     /** The signed-in user's profile: who they are and the rows it holds. */
-    public ProfileSnapshot read(String provider, String subject) {
-        Profile profile = resolver.resolve(provider, subject);
-        return new ProfileSnapshot(provider, favoriteItems(profile.id()), watchedItems(profile.id()));
+    public ProfileSnapshot read(Authentication authentication) {
+        Profile profile = resolver.resolve(authentication);
+        return new ProfileSnapshot(profile.provider(), favoriteItems(profile.id()), watchedItems(profile.id()));
     }
 
     /**
@@ -61,9 +62,9 @@ public class ProfileReader {
      * was created. Like the read, a profile the server has never seen is created
      * first, so the export is never a 404.
      */
-    public ProfileExport export(String provider, String subject) {
-        Profile profile = resolver.resolve(provider, subject);
-        return new ProfileExport(provider, profile.createdAt(),
+    public ProfileExport export(Authentication authentication) {
+        Profile profile = resolver.resolve(authentication);
+        return new ProfileExport(profile.provider(), profile.createdAt(),
                 favoriteItems(profile.id()), watchedItems(profile.id()));
     }
 
