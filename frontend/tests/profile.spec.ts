@@ -376,6 +376,36 @@ test("a 429 keeps the write queued and sends nothing for a minute, then everythi
   await expect.poll(() => stored(page, QUEUE_KEY)).toBeNull();
 });
 
+test("a write answered 401 because the account is being deleted leaves nothing of it behind", async ({ page }) => {
+  let answer = 503;
+  const { writes } = await signedIn(page, () => answer);
+  await toggleAircraft(page, LOCAL_AIRCRAFT);
+  await expect.poll(() => writes).toHaveLength(1);
+  await expect.poll(() => queued(page)).toEqual([FAVORITE_PUT]);
+  let release = () => {};
+  const held = new Promise<void>((resolve) => (release = resolve));
+  let deletes = 0;
+  await page.route("**/api/profile", async (route) => {
+    if (route.request().method() !== "DELETE") return route.fallback();
+    deletes++;
+    await held;
+    return route.fulfill({ status: 204 });
+  });
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const done = page.evaluate(() => (window as any).__t.profile.deleteAccount());
+  await expect.poll(() => deletes).toBe(1);
+  // The account is gone, its answer still on the way: the unsent add is tried again and refused.
+  answer = 401;
+  const refused = page.waitForResponse("**/api/profile/favorite");
+  await page.evaluate(() => window.dispatchEvent(new Event("online")));
+  await refused;
+  await page.waitForTimeout(200); // long enough for a wrong reaction to the 401
+  release();
+  expect(await done).toBe(true);
+  for (const key of [LEFT_KEY, QUEUE_KEY, MERGED_KEY]) expect(await stored(page, key)).toBeNull();
+  expect(await stored(page, AIRCRAFT_KEY)).toEqual([]);
+});
+
 test("a change made while the sign-out is on its way is set aside, not lost", async ({ page }) => {
   await signedIn(page, () => 503);
   let release = () => {};

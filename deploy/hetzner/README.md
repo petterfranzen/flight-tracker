@@ -53,7 +53,8 @@ so the callback URLs are final. `<host>` is the production domain.
 7. `sudo systemctl restart flight-tracker`, then check
    `curl -fsS https://<host>/api/health` reports the expected `version` and
    `curl -fsS https://<host>/api/auth/providers` lists the providers you set up.
-   A restart signs everyone out.
+   A restart keeps everyone signed in; only a login under way has to be
+   started again.
 8. Rollback: set the flag to `false` (or remove it) and restart. Stored
    profiles stay in the database, but favorites and watched flights are hidden
    for everyone until it is on again.

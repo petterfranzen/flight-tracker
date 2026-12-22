@@ -28,7 +28,8 @@
  *   or a 429 (sent again a minute later) drops that one op.
  * - The session ends: the account's lists leave localStorage and the cookies.
  *   What the account never got is set aside, unseen (LEFT_KEY): the unsent
- *   adds after a 401 (the session expired, or a deploy ended it), and lists
+ *   adds after a 401 (the session expired, or the account was deleted in
+ *   another browser), and lists
  *   that never merged. The next person to sign in here may be someone else, so
  *   it joins an account only when they say so (takeLeftovers). A sign-out sends
  *   what is queued first, and drops it only when told to.
@@ -99,6 +100,8 @@ let signedIn = false;
 let provider: string | null = null;
 /** GET /api/profile and the merge have both answered for this session. */
 let confirmed = false;
+/** A sign-out or an account deletion is waiting for its answer. */
+let ending = false;
 /** The running initProfile(). No write is sent during it: one accepted after its GET would be missing from the lists it adopts. */
 let syncing: Promise<boolean> | null = null;
 let onChange: () => void = () => {};
@@ -188,7 +191,10 @@ async function endSession(method: "POST" | "DELETE", url: string): Promise<boole
   const dropped = new Set(loadQueue().map((w) => w.id));
   // A merge that was never answered may still have been done: ask what the account has.
   if (!hasMerged()) noteAccountItems(await snapshotOf(await send("GET", "/api/profile", undefined, false)));
+  // The session may be gone before this is answered: a write's 401 is then this one's to handle.
+  ending = true;
   const res = await send(method, url, undefined, false);
+  ending = false;
   // Signed out already will do for a sign-out, but nothing was deleted.
   if (res?.status === 401 && method === "DELETE") signOut();
   if (!res || (!res.ok && (res.status !== 401 || method === "DELETE"))) return false;
@@ -320,9 +326,9 @@ function setSignedOut(): void {
  */
 function signOut(): void {
   const merged = hasMerged();
-  const ending = signedIn || hasSession() || merged;
+  const hadSession = signedIn || hasSession() || merged;
   setSignedOut();
-  if (ending) {
+  if (hadSession) {
     const unsaved = withQueued(merged ? NOTHING : withoutAccountItems(localSnapshot()), loadQueue());
     const left = union(leftovers(), unsaved);
     write(LEFT_KEY, left.favorites.length + left.watched.length > 0 ? JSON.stringify(left) : null);
@@ -584,7 +590,7 @@ async function send(method: string, url: string, body?: unknown, endOn401 = true
       signal: timeout(),
       body: body === undefined ? undefined : JSON.stringify(body),
     });
-    if (res.status === 401 && endOn401) signOut();
+    if (res.status === 401 && endOn401 && !ending) signOut();
     return res;
   } catch {
     return null;
