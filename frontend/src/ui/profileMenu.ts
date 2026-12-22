@@ -8,11 +8,13 @@ import {
   hasSession,
   initProfile,
   isSignedIn,
+  leftoverCount,
   onProfileChange,
   resumeSession,
   signedInProvider,
   signOutRemote,
   suspendSession,
+  takeLeftovers,
 } from "../profile";
 import "../components/ProfileMenu.css";
 
@@ -75,6 +77,8 @@ export function mount(stack: HTMLElement, header: HTMLElement, onState: (state: 
   let confirming = false;
   // Signing out was stopped by unsent changes: the next try drops them.
   let discardUnsent = false;
+  // Whether this visit has asked about what an ended session left (it stays in the menu).
+  let askedLeftovers = false;
   // One live region, kept across renders so a change of its text is announced.
   const status = h("p", { className: "profile-menu-status", role: "status" });
   let trap: ModalHandle | null = null;
@@ -123,6 +127,10 @@ export function mount(stack: HTMLElement, header: HTMLElement, onState: (state: 
       render();
     }
     onState(state);
+    if (state === "signedIn" && !askedLeftovers && leftoverCount() > 0) {
+      askedLeftovers = true;
+      if (!open) openMenu();
+    }
   }
 
   async function connect(): Promise<void> {
@@ -134,7 +142,11 @@ export function mount(stack: HTMLElement, header: HTMLElement, onState: (state: 
   }
 
   function requestSignIn(): void {
-    if (profileState() !== "signedOut") return;
+    if (profileState() === "signedOut") openMenu();
+  }
+
+  /** Opens the menu for something other than its own button. */
+  function openMenu(): void {
     // The phone's panels are modal: only one at a time. Closing hands focus to the panel's button.
     const panel = activeControlPanel();
     if (panel && isPhone()) closeControlPanel(panel);
@@ -217,10 +229,22 @@ export function mount(stack: HTMLElement, header: HTMLElement, onState: (state: 
     const result = await signOutRemote(discardUnsent);
     if (result === "unsaved") {
       discardUnsent = true;
-      status.textContent = "Some changes are not saved to your account yet. Try again later, or sign out again to lose them.";
+      render();
+      menu.querySelector<HTMLElement>(".profile-menu-sign-out")?.focus();
+      status.textContent = isSignedIn()
+        ? "Some changes are not saved to your account yet. Try again later, or sign out again to lose them."
+        : "Your session had ended before some changes were saved. Sign in to add what is kept here, or sign out again to lose it.";
       return;
     }
     await run(async () => result === "done", "Could not sign out. Try again.");
+  }
+
+  function signOutButton(): HTMLElement {
+    return h("button", { type: "button", className: "profile-menu-item profile-menu-sign-out", onClick: () => void signOut() }, "Sign out");
+  }
+
+  function answerLeftovers(add: boolean): Promise<void> {
+    return run(async () => (await takeLeftovers(add), true), "");
   }
 
   function signedInItems(provider: string | null): HTMLElement[] {
@@ -244,14 +268,23 @@ export function mount(stack: HTMLElement, header: HTMLElement, onState: (state: 
         h("button", { type: "button", className: "profile-menu-item", onClick: () => { confirming = false; render(); } }, "Cancel"),
       ];
     }
+    const left = leftoverCount();
+    if (left > 0) {
+      return [
+        h(
+          "p",
+          { className: "profile-menu-confirm" },
+          `${left} ${left === 1 ? "favourite or watched flight was" : "favourites or watched flights were"} never saved when an earlier session in this browser ended. Add ${left === 1 ? "it" : "them"} to this account?`,
+        ),
+        h("button", { type: "button", className: "profile-menu-item", onClick: () => void answerLeftovers(true) }, "Add to this account"),
+        h("button", { type: "button", className: "profile-menu-item", onClick: () => void answerLeftovers(false) }, "No, remove from this browser"),
+        signOutButton(),
+      ];
+    }
     return [
       h("p", { className: "profile-menu-sub" }, `Synced to your ${providerName(provider)} account.`),
       h("a", { className: "profile-menu-item", href: "/api/profile/export", download: "flight-tracker-profile.json" }, "Export my data"),
-      h(
-        "button",
-        { type: "button", className: "profile-menu-item", onClick: () => void signOut() },
-        "Sign out",
-      ),
+      signOutButton(),
       h(
         "button",
         {
@@ -272,6 +305,8 @@ export function mount(stack: HTMLElement, header: HTMLElement, onState: (state: 
     return [
       h("p", { className: "profile-menu-sub" }, "Sign in to save favourites and watch flights, on all your devices. The map works without it."),
       ...PROVIDERS.filter((p) => configured?.includes(p.id)).map((p) => h("a", { className: "profile-menu-item", href: `/oauth2/authorization/${p.id}` }, `Continue with ${p.name}`)),
+      // The session had ended before "Sign out" could send everything.
+      ...(discardUnsent ? [signOutButton()] : []),
     ];
   }
 

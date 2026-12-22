@@ -10,6 +10,7 @@ const AIRCRAFT_KEY = "flighttracker:favoriteAircraft";
 const WATCHED_KEY = "flighttracker:watchedFlights";
 const MERGED_KEY = "flighttracker:profileMerged";
 const QUEUE_KEY = "flighttracker:profileQueue";
+const LEFT_KEY = "flighttracker:profileLeft";
 
 const LOCAL_AIRCRAFT = { icao24: "4aad15", registration: "SE-ABC", callsign: "SAS123" };
 const SERVER_AIRCRAFT = { icao24: "4ca7b5", registration: "EI-DEF", callsign: "RYR1" };
@@ -319,7 +320,7 @@ test("a 5xx keeps the write queued; the next initProfile replays it", async ({ p
   await expect.poll(() => stored(page, QUEUE_KEY)).toBeNull();
 });
 
-test("a 4xx other than 401 drops that op and sends the next", async ({ page }) => {
+test("a 4xx other than 401 or 429 drops that op and sends the next", async ({ page }) => {
   const warnings: string[] = [];
   page.on("console", (m) => {
     if (m.type() === "warning") warnings.push(m.text());
@@ -349,8 +350,53 @@ test("a 401 while replaying signs out and clears the queue", async ({ page }) =>
   expect(await stored(page, QUEUE_KEY)).toBeNull();
   expect(await stored(page, MERGED_KEY)).toBeNull();
   expect(writes).toEqual([FAVORITE_PUT]); // the 401 ends the replay
-  expect(await stored(page, ROUTES_KEY)).toEqual([ROUTE]);
+  // The unsent adds are set aside, not left among the lists the next sign-in merges.
+  expect(await stored(page, ROUTES_KEY)).toEqual([]);
+  expect(await stored(page, AIRCRAFT_KEY)).toEqual([]);
+  expect(await stored(page, LEFT_KEY)).toMatchObject({ favorites: [{ itemKey: "4aad15" }, { itemKey: "ESNQ|ESSA" }] });
 });
+
+test("a 429 keeps the write queued and sends nothing for a minute, then everything", async ({ page }) => {
+  await page.clock.install();
+  let status = 429;
+  const { writes } = await signedIn(page, () => status);
+  await toggleAircraft(page, LOCAL_AIRCRAFT);
+  await expect.poll(() => writes).toEqual([FAVORITE_PUT]);
+  status = 200;
+
+  // Neither another change nor coming back online sends anything meanwhile.
+  await toggleRoute(page);
+  await page.evaluate(() => window.dispatchEvent(new Event("online")));
+  await page.waitForTimeout(300);
+  expect(writes).toHaveLength(1);
+  expect(await queued(page)).toEqual([FAVORITE_PUT, FAVORITE_PUT]);
+
+  await page.clock.fastForward(60_000);
+  await expect.poll(() => writes).toHaveLength(3);
+  await expect.poll(() => stored(page, QUEUE_KEY)).toBeNull();
+});
+
+for (const [name, call] of [["signing out", "signOutRemote"], ["deleting the account", "deleteAccount"]]) {
+  test(`${name} before the first merge went through leaves nothing the account has`, async ({ page }) => {
+    await page.route("**/api/profile", (route) =>
+      route.fulfill({ json: { provider: "google", favorites: [{ kind: "aircraft", itemKey: SERVER_AIRCRAFT.icao24, data: SERVER_AIRCRAFT }], watched: [] } }),
+    );
+    await page.route("**/api/profile/merge", (route) => route.fulfill({ status: 409 }));
+    await page.route(/\/api\/(profile\/favorite|auth\/logout)/, (route) => route.fulfill({ status: 200 }));
+    // This browser's own list also holds an aircraft the account has.
+    await openModules(page, { [AIRCRAFT_KEY]: [LOCAL_AIRCRAFT, SERVER_AIRCRAFT] });
+    expect(await initProfile(page)).toBe(true);
+    await toggleRoute(page); // saved to the account
+    await expect.poll(() => stored(page, QUEUE_KEY)).toBeNull();
+
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    await page.evaluate((fn) => (window as any).__t.profile[fn](), call);
+    expect(await stored(page, ROUTES_KEY)).toEqual([]);
+    expect(await stored(page, AIRCRAFT_KEY)).toEqual([]);
+    // What no account ever got is not lost.
+    expect(await stored(page, LEFT_KEY)).toEqual({ favorites: [{ kind: "aircraft", itemKey: "4aad15", data: LOCAL_AIRCRAFT }], watched: [] });
+  });
+}
 
 test("GET /api/profile 401 clears a queue left from an earlier session", async ({ page }) => {
   await page.route("**/api/profile", (route) => route.fulfill({ status: 401 }));

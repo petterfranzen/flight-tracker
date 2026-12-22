@@ -14,6 +14,7 @@ const PHONE = { width: 390, height: 844 };
 
 const LIST_KEYS = ["flighttracker:favoriteAircraft", "flighttracker:favoriteRoutes", "flighttracker:watchedFlights"];
 const QUEUE_KEY = "flighttracker:profileQueue";
+const LEFT_KEY = "flighttracker:profileLeft";
 const NOTIFY_KEY = "flighttracker:watchNotify";
 
 const target = LIVE_FIXTURE.find((p) => p.icao24 === "4aad15")!;
@@ -86,7 +87,7 @@ function storedLists(page: Page): Promise<Record<string, string>> {
       }
       return out;
     },
-    { keys: [...LIST_KEYS, QUEUE_KEY], cookies: LIST_KEYS.map(cookieNameFor) },
+    { keys: [...LIST_KEYS, QUEUE_KEY, LEFT_KEY], cookies: LIST_KEYS.map(cookieNameFor) },
   );
 }
 
@@ -276,25 +277,80 @@ test("signing out with an unsent change warns first; the second try drops it", a
   expect(await storedLists(page)).toEqual({});
 });
 
-test("a session that expires mid-visit empties the panels; the unsent change merges at the next sign-in", async ({ page }) => {
+test("signing out when the session is already dead warns too; the second try drops the change", async ({ page }) => {
   const profile = await mockSignIn(page, LISTS);
   await boot(page, DESKTOP);
+  await expect(accountButton(page)).toHaveAccessibleName("Account: signed in with Google");
+  let writes = 0;
+  await page.route("**/api/profile/favorite*", (route) => {
+    writes++;
+    return route.fulfill({ status: profile.signedIn ? 503 : 401 });
+  });
   await openDossier(page);
-  profile.signedIn = false; // a deploy ends every session
   await favoriteToggle(page).click();
+  await expect.poll(() => writes).toBe(1);
+  profile.signedIn = false;
 
-  await expect(accountButton(page)).toHaveAccessibleName("Sign in");
-  await expect(favoriteToggle(page)).toHaveAttribute("aria-pressed", "false");
-  await expect(page.locator(".flight-search-item")).toHaveCount(0);
-  const left = await storedLists(page);
-  expect(left[LIST_KEYS[0]]).toContain(target.icao24);
-  expect(JSON.stringify(left)).not.toContain(AIRCRAFT.icao24);
-  expect(JSON.stringify(left)).not.toContain(WATCHED.flightNumber);
+  await signOut(page);
+  const menu = signInMenu(page);
+  await expect(menu).toContainText("Your session had ended before some changes were saved.");
+  expect((await storedLists(page))[LEFT_KEY]).toContain(target.icao24);
+  await expect(menu.getByRole("button", { name: "Sign out" })).toBeFocused();
+  await menu.getByRole("button", { name: "Sign out" }).click();
+  await expect(menu).toBeHidden();
+  expect(await storedLists(page)).toEqual({});
+});
 
+for (const viewport of [DESKTOP, PHONE]) {
+  for (const answer of ["Add to this account", "No, remove from this browser"]) {
+    test(`an unsent change from an expired session is asked about at ${viewport.width}px: ${answer}`, async ({ page }) => {
+      const profile = await mockSignIn(page, LISTS);
+      await boot(page, viewport);
+      await openDossier(page);
+      profile.signedIn = false;
+      await favoriteToggle(page).click();
+
+      await expect(accountButton(page)).toHaveAccessibleName("Sign in");
+      await expect(favoriteToggle(page)).toHaveAttribute("aria-pressed", "false");
+      const left = await storedLists(page);
+      expect(Object.keys(left)).toEqual([LEFT_KEY]);
+      expect(left[LEFT_KEY]).toContain(target.icao24);
+      expect(left[LEFT_KEY]).not.toContain(AIRCRAFT.icao24);
+      expect(left[LEFT_KEY]).not.toContain(WATCHED.flightNumber);
+
+      // Someone else signs in on this browser.
+      profile.signedIn = true;
+      profile.favorites.clear();
+      profile.watched.clear();
+      await page.reload();
+      await ready(page);
+      const menu = page.getByRole("dialog", { name: "Signed in with Google" });
+      await expect(menu).toContainText("1 favourite or watched flight was never saved");
+      await page.screenshot({ path: test.info().outputPath(`leftovers-${viewport.width}px.png`) });
+      expect(profile.favorites.size).toBe(0);
+
+      await menu.getByRole("button", { name: answer }).click();
+      await expect(menu).toBeHidden();
+      expect(await page.evaluate((key) => localStorage.getItem(key), LEFT_KEY)).toBeNull();
+      expect([...profile.favorites.keys()]).toEqual(answer.startsWith("Add") ? [`aircraft|${target.icao24}`] : []);
+      await favoritesButton(page).click();
+      await expect(page.locator(".favorites-panel-item")).toHaveCount(profile.favorites.size);
+    });
+  }
+}
+
+test("a first merge that is never answered is given up on, and the controls show", async ({ page }) => {
+  await page.clock.install();
+  const profile = await mockSignIn(page, LISTS, false);
   profile.signedIn = true;
-  await page.reload();
-  await ready(page);
-  await expect(favoritesButton(page)).toHaveText("★ Favorites (2) ▼");
+  let merges = 0;
+  await page.route("**/api/profile/merge", () => void merges++); // never answered
+  await boot(page, DESKTOP);
+  await expect.poll(() => merges).toBe(1);
+  await page.clock.fastForward(10_000);
+  await expect(accountButton(page)).toHaveAccessibleName("Account: signed in with Google");
+  await expect(favoritesButton(page)).toHaveText("★ Favorites (1) ▼");
+  await expect(page.locator(".flight-search-item")).toHaveCount(1);
 });
 
 test("signing out in one tab signs out the other", async ({ page, context }) => {
