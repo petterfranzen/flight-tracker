@@ -76,6 +76,20 @@ public class ProfileRepository {
                 .optional();
     }
 
+    /**
+     * For the tables keyed by a profile, whose inserts write nothing once the profile is
+     * gone: tells that case apart from a full profile.
+     */
+    static void requireExists(JdbcClient jdbcClient, String id) {
+        boolean exists = jdbcClient.sql("SELECT EXISTS (SELECT 1 FROM profile WHERE id = :id)")
+                .param("id", id)
+                .query(Boolean.class)
+                .single();
+        if (!exists) {
+            throw new ProfileGoneException();
+        }
+    }
+
     /** Bumps last_seen_at on each successful sign-in. */
     public void touch(String id) {
         jdbcClient.sql("UPDATE profile SET last_seen_at = :now WHERE id = :id")

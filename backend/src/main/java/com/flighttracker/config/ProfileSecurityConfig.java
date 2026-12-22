@@ -363,15 +363,14 @@ public class ProfileSecurityConfig {
         return failure;
     }
 
-    /** The session cookie, from the attributes the container's own would have. */
+    /** The session cookie, from the container's own cookie settings. */
     @Bean
     @ConditionalOnProperty(prefix = "flighttracker.profile", name = "enabled", havingValue = "true")
     SessionCookie sessionCookie(
             @Value("${server.servlet.session.cookie.name:FT_SESSION}") String name,
-            @Value("${server.servlet.session.cookie.path:/}") String path,
             @Value("${server.servlet.session.cookie.secure:true}") boolean secure,
             @Value("${server.servlet.session.cookie.same-site:lax}") SameSite sameSite) {
-        return new SessionCookie(name, path, secure, sameSite);
+        return SessionCookie.named(name, secure, sameSite);
     }
 
     /**

@@ -9,6 +9,7 @@ import com.flighttracker.profile.ProfileService;
 import com.flighttracker.profile.ProfileSnapshot;
 import com.flighttracker.profile.ProfileWriteRateLimiter;
 import com.flighttracker.repository.FavoriteRepository;
+import com.flighttracker.repository.ProfileGoneException;
 import com.flighttracker.repository.WatchedFlightRepository;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
@@ -332,6 +333,13 @@ public class ProfileDataController {
     @ExceptionHandler(WriteRateLimitedException.class)
     public ResponseEntity<Map<String, String>> onWriteRateLimited() {
         HttpStatus status = HttpStatus.TOO_MANY_REQUESTS;
+        return ResponseEntity.status(status).body(Map.of("error", status.getReasonPhrase()));
+    }
+
+    /** The account was deleted while this write was on its way: the caller is signed out. */
+    @ExceptionHandler(ProfileGoneException.class)
+    public ResponseEntity<Map<String, String>> onProfileGone() {
+        HttpStatus status = HttpStatus.UNAUTHORIZED;
         return ResponseEntity.status(status).body(Map.of("error", status.getReasonPhrase()));
     }
 

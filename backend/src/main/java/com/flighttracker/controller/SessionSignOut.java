@@ -9,7 +9,7 @@ import org.springframework.stereotype.Component;
 
 /**
  * Ends the caller's sign-in: deletes the stored session, which is its only copy,
- * and clears the session cookie ({@code FT_SESSION}), so the very next request is
+ * and clears the session cookie ({@link SessionCookie}), so the very next request is
  * anonymous.
  *
  * <p>Shared by the two ways a session ends: {@code POST /api/auth/logout}

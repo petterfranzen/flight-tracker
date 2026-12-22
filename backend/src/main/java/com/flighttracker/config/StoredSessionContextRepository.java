@@ -20,6 +20,9 @@ import org.springframework.security.web.util.matcher.RequestMatcher;
  */
 final class StoredSessionContextRepository implements SecurityContextRepository {
 
+    /** Holds the request's looked-up context: Spring Security asks more than once. */
+    private static final String LOADED = StoredSessionContextRepository.class.getName() + ".LOADED";
+
     private final ProfileSessions sessions;
     private final SessionCookie cookie;
     private final RequestMatcher signedInPaths;
@@ -30,16 +33,21 @@ final class StoredSessionContextRepository implements SecurityContextRepository 
         this.signedInPaths = signedInPaths;
     }
 
-    /** Called lazily and at most once per request, through the interface's deferred default. */
+    /** Called lazily, through the interface's deferred default; looks the session up once per request. */
     @Override
     @SuppressWarnings("deprecation") // the interface still requires it
     public SecurityContext loadContext(HttpRequestResponseHolder holder) {
-        SecurityContext context = SecurityContextHolder.createEmptyContext();
         HttpServletRequest request = holder.getRequest();
-        if (signedInPaths.matches(request)) {
-            sessions.find(cookie.read(request))
-                    .ifPresent(profile -> context.setAuthentication(new ProfileAuthentication(profile)));
+        if (!signedInPaths.matches(request)) {
+            return SecurityContextHolder.createEmptyContext();
         }
+        if (request.getAttribute(LOADED) instanceof SecurityContext loaded) {
+            return loaded;
+        }
+        SecurityContext context = SecurityContextHolder.createEmptyContext();
+        sessions.find(cookie.read(request))
+                .ifPresent(profile -> context.setAuthentication(new ProfileAuthentication(profile)));
+        request.setAttribute(LOADED, context);
         return context;
     }
 

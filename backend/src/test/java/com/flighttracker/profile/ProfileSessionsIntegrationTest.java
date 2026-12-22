@@ -180,6 +180,27 @@ class ProfileSessionsIntegrationTest {
     }
 
     @Test
+    void aFullProfileKeepsTheSessionJustStartedAfterTheClockStepsBack() {
+        for (int i = 0; i < ProfileSessions.MAX_PER_PROFILE; i++) {
+            sessions.start(profile);
+        }
+        now = SIGN_IN.minus(Duration.ofHours(1));
+
+        String newest = sessions.start(profile);
+
+        assertThat(sessions.find(newest)).isPresent();
+        assertThat(rows()).isEqualTo(ProfileSessions.MAX_PER_PROFILE);
+    }
+
+    @Test
+    void aSignInOvertakenByAnAccountDeleteLeavesNoRow() {
+        profiles.deleteById(profile.id());
+
+        assertThat(sessions.find(sessions.start(profile))).isEmpty();
+        assertThat(rows()).isZero();
+    }
+
+    @Test
     void aProfileKeepsItsMostRecentlyUsedSessionsUpToTheCap() {
         Profile other = profiles.insertIfAbsent("p2", "google", "hash-p2").orElseThrow();
         String others = sessions.start(other);

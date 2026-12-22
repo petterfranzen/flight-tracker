@@ -4,6 +4,7 @@ import com.flighttracker.controller.ProfileController;
 import com.flighttracker.controller.ProfileDataController;
 import com.flighttracker.controller.SessionSignOut;
 import com.flighttracker.model.Profile;
+import com.flighttracker.profile.ProfileAuthentication;
 import com.flighttracker.profile.ProfileProperties;
 import com.flighttracker.profile.ProfileReader;
 import com.flighttracker.profile.ProfileResolver;
@@ -27,11 +28,13 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Import;
+import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.security.oauth2.client.registration.ClientRegistration;
 import org.springframework.security.oauth2.client.registration.ClientRegistrationRepository;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
+import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 import org.springframework.test.web.servlet.request.RequestPostProcessor;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RestController;
@@ -43,13 +46,17 @@ import java.nio.file.Path;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneOffset;
+import java.util.List;
 import java.util.Optional;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.authentication;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.oidcLogin;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 /**
@@ -258,6 +265,32 @@ class ProfileDeleteMockMvcTest {
         assertThat(storedProfile(subject)).as("a rejected delete leaves the profile").isPresent();
         // A rejected delete leaves the session.
         mvc.perform(get("/api/profile").cookie(session)).andExpect(status().isOk());
+    }
+
+    @Test
+    void aWriteOvertakenByTheDeleteLeavesNothingBehind() throws Exception {
+        // What such a request looks like: signed in before the delete, written after it.
+        Profile profile = profileWithRows(subject);
+        RequestPostProcessor signedInBefore = authentication(new ProfileAuthentication(profile));
+        mvc.perform(delete("/api/profile").cookie(signedInCookie(), csrfToken)
+                        .header("X-XSRF-TOKEN", csrfToken.getValue()))
+                .andExpect(status().isNoContent());
+
+        String favorite = "{\"kind\":\"route\",\"itemKey\":\"A-B\",\"data\":{}}";
+        String watched = "{\"flightNumber\":\"SK1\",\"flightDate\":\"2026-10-01\",\"airport\":\"ESSA\"}";
+        for (MockHttpServletRequestBuilder write : List.of(
+                put("/api/profile/favorite").content(favorite),
+                put("/api/profile/watched").content(watched),
+                post("/api/profile/merge").content("{\"favorites\":[" + favorite + "],\"watched\":[]}"),
+                post("/api/profile/merge").content("{\"favorites\":[],\"watched\":[" + watched + "]}"))) {
+            mvc.perform(write.contentType(MediaType.APPLICATION_JSON).with(signedInBefore)
+                            .cookie(csrfToken).header("X-XSRF-TOKEN", csrfToken.getValue()))
+                    .andExpect(status().isUnauthorized());
+        }
+
+        assertThat(favorites.findByProfileId(profile.id())).isEmpty();
+        assertThat(watchedFlights.findByProfileId(profile.id())).isEmpty();
+        assertThat(storedProfile(subject)).as("the profile is not recreated").isEmpty();
     }
 
     @Test

@@ -28,10 +28,11 @@ public class ProfileSessionRepository {
     public record StoredSession(Profile profile, Instant createdAt, Instant lastUsedAt) {
     }
 
+    /** Writes nothing when the profile is gone. */
     public void insert(String idHash, String profileId, Instant now) {
         jdbcClient.sql("""
                 INSERT INTO profile_session (id_hash, profile_id, created_at, last_used_at)
-                VALUES (:idHash, :profileId, :now, :now)
+                SELECT :idHash, id, :now, :now FROM profile WHERE id = :profileId
                 """)
                 .param("idHash", idHash)
                 .param("profileId", profileId)
@@ -75,17 +76,21 @@ public class ProfileSessionRepository {
                 .update();
     }
 
-    /** Keeps the profile's {@code keep} most recently used sessions; the newest insert wins a tie. */
-    public void deleteAllButNewest(String profileId, int keep) {
+    /**
+     * Keeps {@code keep} of the profile's sessions: {@code current} whatever its time (the
+     * clock may have stepped back since the others were used), then the most recently used.
+     */
+    public void deleteAllBut(String current, String profileId, int keep) {
         jdbcClient.sql("""
                 DELETE FROM profile_session
                 WHERE profile_id = :profileId AND id_hash NOT IN (
                     SELECT id_hash FROM profile_session
                     WHERE profile_id = :profileId
-                    ORDER BY last_used_at DESC, rowid DESC
+                    ORDER BY id_hash = :current DESC, last_used_at DESC, rowid DESC
                     LIMIT :keep)
                 """)
                 .param("profileId", profileId)
+                .param("current", current)
                 .param("keep", keep)
                 .update();
     }

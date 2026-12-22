@@ -74,16 +74,18 @@ public class FavoriteRepository {
      * malformed input with {@link ProfileLimitException} before writing. The
      * per-profile row cap is checked inside the same INSERT statement, so it
      * is atomic: a new key past the cap writes nothing, while replacing an
-     * existing key at the cap still works.
+     * existing key at the cap still works. So is the profile's existence: a write
+     * that an account delete overtook leaves no row ({@link ProfileGoneException}).
      */
     public void upsert(Key key, String data) {
         ProfileLimits.checkFavorite(key.kind(), key.itemKey(), data);
         int written = key.bind(jdbcClient.sql("""
                 INSERT INTO favorite (profile_id, kind, item_key, data, updated_at)
                 SELECT :profileId, :kind, :itemKey, :data, :now
-                WHERE (SELECT COUNT(*) FROM favorite WHERE profile_id = :profileId) < :max
+                WHERE EXISTS (SELECT 1 FROM profile WHERE id = :profileId)
+                  AND ((SELECT COUNT(*) FROM favorite WHERE profile_id = :profileId) < :max
                    OR EXISTS (SELECT 1 FROM favorite
-                              WHERE profile_id = :profileId AND kind = :kind AND item_key = :itemKey)
+                              WHERE profile_id = :profileId AND kind = :kind AND item_key = :itemKey))
                 ON CONFLICT (profile_id, kind, item_key) DO UPDATE SET
                     data = excluded.data,
                     updated_at = excluded.updated_at
@@ -93,6 +95,7 @@ public class FavoriteRepository {
                 .param("max", ProfileLimits.MAX_FAVORITES_PER_PROFILE)
                 .update();
         if (written == 0) {
+            ProfileRepository.requireExists(jdbcClient, key.profileId());
             throw new ProfileLimitException(ProfileLimitException.Reason.TOO_MANY_ROWS, "favorites",
                     "a profile may hold at most " + ProfileLimits.MAX_FAVORITES_PER_PROFILE + " favorites");
         }
@@ -111,7 +114,8 @@ public class FavoriteRepository {
         int written = key.bind(jdbcClient.sql("""
                 INSERT INTO favorite (profile_id, kind, item_key, data, updated_at)
                 SELECT :profileId, :kind, :itemKey, :data, :now
-                WHERE (SELECT COUNT(*) FROM favorite WHERE profile_id = :profileId) < :max
+                WHERE EXISTS (SELECT 1 FROM profile WHERE id = :profileId)
+                  AND (SELECT COUNT(*) FROM favorite WHERE profile_id = :profileId) < :max
                 ON CONFLICT (profile_id, kind, item_key) DO NOTHING
                 """))
                 .param("data", data)
@@ -119,6 +123,7 @@ public class FavoriteRepository {
                 .param("max", ProfileLimits.MAX_FAVORITES_PER_PROFILE)
                 .update();
         if (written == 0 && find(key).isEmpty()) {
+            ProfileRepository.requireExists(jdbcClient, key.profileId());
             throw new ProfileLimitException(ProfileLimitException.Reason.TOO_MANY_ROWS, "favorites",
                     "a profile may hold at most " + ProfileLimits.MAX_FAVORITES_PER_PROFILE + " favorites");
         }

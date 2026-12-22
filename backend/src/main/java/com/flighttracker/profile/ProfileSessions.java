@@ -75,10 +75,11 @@ public class ProfileSessions {
     /** Starts a session for the profile and returns its token, which is not kept here. */
     public String start(Profile profile) {
         String token = newToken();
+        String idHash = hash(token);
         // Writes only, never a read first (see ProfileService.merge).
         transactionTemplate.executeWithoutResult(status -> {
-            sessions.insert(hash(token), profile.id(), clock.instant());
-            sessions.deleteAllButNewest(profile.id(), MAX_PER_PROFILE);
+            sessions.insert(idHash, profile.id(), clock.instant());
+            sessions.deleteAllBut(idHash, profile.id(), MAX_PER_PROFILE);
         });
         return token;
     }
