@@ -330,3 +330,17 @@ CREATE TABLE IF NOT EXISTS watched_flight (
     updated_at    INTEGER NOT NULL,
     PRIMARY KEY (profile_id, flight_number, flight_date, airport)
 );
+
+-- Signed-in browsers (section9-hq #577), so a deploy does not sign everyone out.
+-- Written only with sign-in on. `id_hash` is the SHA-256 of the cookie's random
+-- 256-bit value, never the value, so a leaked row is no use as a cookie; whose
+-- session it is, is the profile id alone. Limits, the per-profile cap and the
+-- prune are in ProfileSessions; an account delete removes the rows. Deleting
+-- every row signs everyone out.
+CREATE TABLE IF NOT EXISTS profile_session (
+    id_hash      TEXT PRIMARY KEY,
+    profile_id   TEXT NOT NULL,
+    created_at   INTEGER NOT NULL,   -- sign-in: the absolute limit counts from here
+    last_used_at INTEGER NOT NULL    -- the idle limit counts from here; written at most hourly
+);
+CREATE INDEX IF NOT EXISTS idx_profile_session_profile ON profile_session (profile_id);

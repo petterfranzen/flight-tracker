@@ -29,7 +29,7 @@ public class ProfileRepository {
         this.clock = clock;
     }
 
-    private static Profile mapRow(ResultSet rs, int rowNum) throws SQLException {
+    static Profile mapRow(ResultSet rs, int rowNum) throws SQLException {
         return new Profile(
                 rs.getString("id"),
                 rs.getString("provider"),

@@ -18,7 +18,6 @@ import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.Authentication;
-import org.springframework.security.oauth2.client.authentication.OAuth2AuthenticationToken;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -216,7 +215,7 @@ public class ProfileDataController {
         }
         profileService.merge(favoriteRows, watchedRows);
 
-        ProfileSnapshot merged = reader.read(provider(authentication), authentication.getName());
+        ProfileSnapshot merged = reader.read(authentication);
         return ResponseEntity.ok(new MergeResponse(merged.favorites(), merged.watched()));
     }
 
@@ -233,14 +232,14 @@ public class ProfileDataController {
                 .build();
         return ResponseEntity.ok()
                 .header(HttpHeaders.CONTENT_DISPOSITION, attachment.toString())
-                .body(reader.export(provider(authentication), authentication.getName()));
+                .body(reader.export(authentication));
     }
 
     /**
      * The account delete (5c-2, design §2.1): erases the profile and its
-     * favourites and watched flights in one transaction ({@link
-     * ProfileService#deleteProfile}), then signs out — the session is
-     * invalidated and {@code FT_SESSION} cleared. Answers {@code 204} whether a
+     * favourites, watched flights and sessions (every browser's) in one transaction
+     * ({@link ProfileService#deleteProfile}), then signs out — {@code FT_SESSION}
+     * is cleared. Answers {@code 204} whether a
      * profile existed or not; the lookup never creates one. Only profile rows are
      * touched: {@code flight_position} has no link to a profile.
      */
@@ -248,7 +247,7 @@ public class ProfileDataController {
     public ResponseEntity<Void> deleteProfile(Authentication authentication,
                                               HttpServletRequest request,
                                               HttpServletResponse response) {
-        resolver.find(provider(authentication), authentication.getName())
+        resolver.find(authentication)
                 .ifPresent(profile -> profileService.deleteProfile(profile.id()));
         signOut.signOut(request, response);
         return ResponseEntity.noContent().build();
@@ -288,7 +287,7 @@ public class ProfileDataController {
      * exposed; the write counts against the per-profile rate limit.
      */
     private String profileId(Authentication authentication) {
-        String id = resolver.resolve(provider(authentication), authentication.getName()).id();
+        String id = resolver.resolve(authentication).id();
         checkWriteRate(id);
         return id;
     }
@@ -297,13 +296,6 @@ public class ProfileDataController {
         if (!writeLimiter.tryWrite(profileId)) {
             throw new WriteRateLimitedException();
         }
-    }
-
-    /** The registration id for an OAuth2 login (google or github); the name otherwise, as the read does. */
-    private static String provider(Authentication authentication) {
-        return authentication instanceof OAuth2AuthenticationToken token
-                ? token.getAuthorizedClientRegistrationId()
-                : authentication.getName();
     }
 
     /** The request's data as the JSON text a row stores; {@code null} stays null for the limits check. */

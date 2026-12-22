@@ -7,7 +7,6 @@ import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.Authentication;
-import org.springframework.security.oauth2.client.authentication.OAuth2AuthenticationToken;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
@@ -51,13 +50,6 @@ public class ProfileController {
             // Belt and braces: the chain already answers 401 for this path.
             return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
         }
-        return ResponseEntity.ok(readers.getObject().read(provider(authentication), authentication.getName()));
-    }
-
-    /** The registration id for an OAuth2 login ("google"/"github"); the name otherwise, as before. */
-    private static String provider(Authentication authentication) {
-        return authentication instanceof OAuth2AuthenticationToken token
-                ? token.getAuthorizedClientRegistrationId()
-                : authentication.getName();
+        return ResponseEntity.ok(readers.getObject().read(authentication));
     }
 }

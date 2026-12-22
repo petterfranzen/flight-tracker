@@ -6,7 +6,9 @@
 // running instance and without colliding on the default port.
 //
 // Contract: `startLoginApp({ fake })` resolves once `/api/health` answers, with
-//   { baseUrl, port, logPath, stop }
+//   { baseUrl, port, logPath, stop, restart }
+// (`restart()` is what a deploy does: SIGTERM, wait for the exit, then a new jar on
+// the same port and database.)
 // `fake` is the object `startFakeOidc()` returns; its `issuer` is what every
 // GOOGLE_*_URI env var below is built from. `stop()` (SIGTERM) is safe to call
 // twice and is also registered on `process.on("exit")`, so a runner that dies
@@ -17,6 +19,7 @@
 // rejected. The fake does not hand its client id back, so it is exported here
 // and both sides read the same constant: `startFakeOidc({ clientId: LOGIN_CLIENT_ID })`.
 import { spawn } from "node:child_process";
+import { once } from "node:events";
 import { closeSync, existsSync, mkdtempSync, openSync, readFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
@@ -216,13 +219,27 @@ export async function startLoginApp({ fake } = {}) {
   const logPath = join(workDir, "app.log");
   const port = await freePort();
   const baseUrl = `http://127.0.0.1:${port}`;
-  const { child, stop, spawnError } = spawnJar({ jar, workDir, logPath, env: appEnv({ port, workDir, fake }) });
+  const env = appEnv({ port, workDir, fake });
 
-  try {
-    await waitForHealth({ baseUrl, child, logPath, spawnError });
-  } catch (err) {
+  let running;
+  const start = async () => {
+    running = spawnJar({ jar, workDir, logPath, env });
+    try {
+      await waitForHealth({ baseUrl, child: running.child, logPath, spawnError: running.spawnError });
+    } catch (err) {
+      running.stop();
+      throw err;
+    }
+  };
+  const stop = () => running.stop();
+  const restart = async () => {
+    const { child } = running;
+    const exited = hasExited(child) ? Promise.resolve() : once(child, "exit");
     stop();
-    throw err;
-  }
-  return { baseUrl, port, logPath, stop };
+    await exited;
+    await start();
+  };
+
+  await start();
+  return { baseUrl, port, logPath, stop, restart };
 }

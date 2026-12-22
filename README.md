@@ -115,9 +115,17 @@ flights across devices. Anonymous use is unchanged.
 **What is stored:** the provider, a keyed hash (HMAC-SHA256 with
 `FLIGHTTRACKER_SUBJECT_PEPPER`) of the provider's subject id, and the two
 lists. Only the `openid` scope is requested, so no email, name or avatar ever
-reaches the server. Sessions live in memory (cookie `FT_SESSION`: HttpOnly,
-SameSite=Lax, idle for 24 h, at most 30 days in all), so a deploy signs
-everyone out. Only a completed login sets that cookie.
+reaches the server.
+
+**Sessions** survive a deploy and a browser restart. A completed login, and
+nothing else, sets the cookie `FT_SESSION` (HttpOnly, SameSite=Lax, 30 days) to a
+random value and stores that value's SHA-256 with the profile id and two
+timestamps in `profile_session`; the value itself is never stored. A session
+ends after 14 days without use, 30 days after sign-in at the latest, and at once
+on sign-out or account deletion (which ends it in every browser). A profile has
+at most 10; one more signs out the least recently used. A login under way during
+a restart has to be started again. To sign everyone out, delete every row of
+`profile_session`; a restart no longer does it.
 
 | Endpoint | Does |
 |---|---|
