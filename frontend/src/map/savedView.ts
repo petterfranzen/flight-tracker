@@ -19,7 +19,7 @@ import type { FlightMap } from "./map";
  * try/catch; a browser that refuses storage just never remembers a view.
  */
 
-/** The storage key; browser-local, like favorites and the watch list. */
+/** The storage key; browser-local. */
 export const SAVED_VIEW_KEY = "flighttracker:lastView";
 
 /** Older than this the view is forgotten: a trip to another city shouldn't pin the map there forever. */

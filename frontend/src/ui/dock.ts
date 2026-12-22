@@ -6,9 +6,9 @@ import "../components/Dock.css";
  * UI that's already built via a direct .click()/.focus() on the existing
  * FAB/toggle, rather than threading new open-state props through those
  * already-independent modules. Details/Layers have no real target yet and
- * stay disabled.
+ * stay disabled. `showFavorites` is false when sign-in is not available.
  */
-export function mount(root: HTMLElement): () => void {
+export function mount(root: HTMLElement, showFavorites: boolean): () => void {
   function openSearch(): void {
     const fab = document.querySelector<HTMLButtonElement>(".flight-search-fab");
     if (fab && getComputedStyle(fab).display !== "none") fab.click();
@@ -29,11 +29,13 @@ export function mount(root: HTMLElement): () => void {
         { type: "button", className: "dock-tile", title: "Search", "aria-label": "Search", onClick: openSearch },
         svg('<circle cx="10.5" cy="10.5" r="6.5" /><line x1="15.5" y1="15.5" x2="21" y2="21" />'),
       ),
-      h(
-        "button",
-        { type: "button", className: "dock-tile", title: "Favorites", "aria-label": "Favorites", onClick: openFavorites },
-        svg('<path d="M12 3 L14.6 9 L21 9.7 L16.2 14 L17.6 20.3 L12 17 L6.4 20.3 L7.8 14 L3 9.7 L9.4 9 Z" />'),
-      ),
+      showFavorites
+        ? h(
+            "button",
+            { type: "button", className: "dock-tile", title: "Favorites", "aria-label": "Favorites", onClick: openFavorites },
+            svg('<path d="M12 3 L14.6 9 L21 9.7 L16.2 14 L17.6 20.3 L12 17 L6.4 20.3 L7.8 14 L3 9.7 L9.4 9 Z" />'),
+          )
+        : null,
       h(
         "button",
         { type: "button", className: "dock-tile", title: "Details (not wired yet)", "aria-label": "Details", disabled: true },

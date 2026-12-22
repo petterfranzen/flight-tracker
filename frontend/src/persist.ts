@@ -1,7 +1,8 @@
 /**
  * Shared client-side storage for favorites (routes and aircraft, see
- * favorites.ts) and watched flights (watchlist.ts). Still accountless and
- * browser-private — nothing here reaches the server.
+ * favorites.ts) and watched flights (watchlist.ts): the cache of the signed-in
+ * profile's lists. Nothing here reaches the server by itself; profile.ts does
+ * that, through setSaveListener.
  *
  * localStorage is the primary copy; a first-party cookie is a second one,
  * written through the same calls. localStorage is the better store (larger,
@@ -162,9 +163,7 @@ export function loadList<T>(key: string): T[] {
 
 /**
  * Told about every saveList with the list's previous and next value. Only
- * profile.ts sets one, and only while signed in (its write-through); with no
- * listener, as for every signed-out visit, saveList does exactly what it did
- * before.
+ * profile.ts sets one, and only while signed in (its write-through).
  */
 export type SaveListener = (key: string, prev: unknown[], next: unknown[]) => void;
 let saveListener: SaveListener | null = null;

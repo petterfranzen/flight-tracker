@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { findMarkerNear, LIVE_FIXTURE, mockFlightApi, searchFlight, setMapView, waitForMapReady, waitForPlanes } from "./helpers";
+import { findMarkerNear, LIVE_FIXTURE, mockFlightApi, mockSignIn, searchFlight, setMapView, waitForMapReady, waitForPlanes } from "./helpers";
 
 /**
  * Keyboard and screen-reader follow-ups from the phone UX audit (section9-hq#421):
@@ -57,6 +57,7 @@ async function searchAndChoose(page: Page): Promise<void> {
 test.describe("dossier focus and announcements (desktop)", () => {
   test.beforeEach(async ({ page }) => {
     await mockFlightApi(page);
+    await mockSignIn(page);
     await mockDossier(page);
     await page.goto("/");
     await waitForMapReady(page);
@@ -95,7 +96,9 @@ test.describe("dossier focus and announcements (desktop)", () => {
     await expect(announcer(page)).toHaveCount(0); // cleared, so the next selection is announced afresh
   });
 
-  test("Tab starts in the search panel (at the search field), not the bottom dock", async ({ page }) => {
+  test("Tab goes from the account button to the search panel (at the search field), not the bottom dock", async ({ page }) => {
+    await page.keyboard.press("Tab");
+    await expect.poll(() => focused(page)).toContain("profile-header-button");
     await page.keyboard.press("Tab");
     await expect.poll(() => flightBoxFocused(page)).toBe(true);
   });

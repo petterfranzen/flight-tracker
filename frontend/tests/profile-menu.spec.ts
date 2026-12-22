@@ -159,7 +159,7 @@ test("signed in: delete account asks to confirm, then sends DELETE /api/profile 
   const sheet = page.getByRole("dialog", { name: "Signed in with Google" });
 
   await sheet.getByRole("button", { name: "Delete account" }).click();
-  await expect(sheet).toContainText("This cannot be undone. Your favourites saved in this browser stay.");
+  await expect(sheet).toContainText("Delete your account and the favourites and watched flights saved in it? This cannot be undone.");
   const confirm = sheet.getByRole("button", { name: "Yes, delete my account" });
   await expect(confirm).toBeFocused();
   await sheet.getByRole("button", { name: "Cancel" }).click();

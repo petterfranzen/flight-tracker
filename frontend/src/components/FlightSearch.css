@@ -287,6 +287,7 @@
 }
 .flight-search-message { margin: 6px 0 0; }
 .flight-search-message:empty { margin: 0; } /* the stable live region, between messages */
+.flight-search-signin { margin: 0; color: var(--color-text-muted); }
 .flight-search-heading { margin: 10px 0 4px; font-weight: 600; }
 
 .flight-search-hits, .flight-search-watchlist { list-style: none; margin: 6px 0 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }

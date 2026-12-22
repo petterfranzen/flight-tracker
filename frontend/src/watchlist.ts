@@ -1,6 +1,6 @@
 /**
- * Watched flights (flight number + day), kept in localStorage with a
- * same-origin cookie as a second copy, like favorites.ts — see persist.ts.
+ * Watched flights (flight number + day). Like favorites.ts: part of the
+ * signed-in profile, cached in this browser (persist.ts).
  */
 import { loadList, saveList } from "./persist";
 

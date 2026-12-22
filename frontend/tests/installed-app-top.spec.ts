@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { mockFlightApi, waitForMapReady } from "./helpers";
+import { mockFlightApi, mockSignIn, waitForMapReady } from "./helpers";
 
 // section9-hq#287: the installed (Home Screen) app runs the map edge to edge
 // again, under the translucent iOS status bar, with iOS 26.1+'s dark scrim over
@@ -42,6 +42,7 @@ async function installedApp(page: Page): Promise<void> {
     insets: { top: TOP_INSET, bottom: BOTTOM_INSET, left: 0, right: 0 },
   } as never);
   await mockFlightApi(page);
+  await mockSignIn(page);
   await page.goto("/");
   await waitForMapReady(page, 30_000);
   // The boot screen covers the whole viewport until the first load and the

@@ -75,14 +75,15 @@ test("flag off: the app asks GET /api/auth/providers and nothing else", async ({
 });
 
 for (const status of [401, 404, 503]) {
-  test(`GET /api/profile ${status}: signed out, local lists untouched, toggles stay local`, async ({ page }) => {
+  test(`GET /api/profile ${status}: signed out${status === 401 ? ", the account's lists gone" : ", lists untouched"}`, async ({ page }) => {
     const seen = profileRequests(page);
     await page.route("**/api/profile**", (route) => route.fulfill({ status }));
     await openModules(page, { [AIRCRAFT_KEY]: [LOCAL_AIRCRAFT], [MERGED_KEY]: "1" });
 
     expect(await initProfile(page)).toBe(false);
     expect(seen.map((r) => `${r.method()} ${new URL(r.url()).pathname}`)).toEqual(["GET /api/profile"]);
-    expect(await stored(page, AIRCRAFT_KEY)).toEqual([LOCAL_AIRCRAFT]);
+    // Merged before, so the lists here are the account's: they go with its session.
+    expect(await stored(page, AIRCRAFT_KEY)).toEqual(status === 401 ? [] : [LOCAL_AIRCRAFT]);
     // A 401 means "no session": the next sign-in merges again.
     expect(await stored(page, MERGED_KEY)).toBe(status === 401 ? null : 1);
 
@@ -96,6 +97,27 @@ for (const status of [401, 404, 503]) {
     expect(await stored(page, ROUTES_KEY)).toEqual([ROUTE]);
   });
 }
+
+test("GET /api/profile 401 before any merge: this browser's own lists stay for the first sign-in", async ({ page }) => {
+  await page.route("**/api/profile", (route) => route.fulfill({ status: 401 }));
+  await openModules(page, { [AIRCRAFT_KEY]: [LOCAL_AIRCRAFT] });
+  expect(await initProfile(page)).toBe(false);
+  expect(await stored(page, AIRCRAFT_KEY)).toEqual([LOCAL_AIRCRAFT]);
+});
+
+test("the merge failing (503) keeps the session and the lists, and merges again next time", async ({ page }) => {
+  let status = 503;
+  await page.route("**/api/profile", (route) => route.fulfill({ json: { provider: "google", favorites: [], watched: [] } }));
+  await page.route("**/api/profile/merge", (route) => route.fulfill({ status, json: { favorites: route.request().postDataJSON().favorites, watched: [] } }));
+  await openModules(page, { [AIRCRAFT_KEY]: [LOCAL_AIRCRAFT] });
+  expect(await initProfile(page)).toBe(true);
+  expect(await stored(page, AIRCRAFT_KEY)).toEqual([LOCAL_AIRCRAFT]);
+  expect(await stored(page, MERGED_KEY)).toBeNull();
+  status = 200;
+  expect(await initProfile(page)).toBe(true);
+  expect(await stored(page, AIRCRAFT_KEY)).toEqual([LOCAL_AIRCRAFT]);
+  expect(await stored(page, MERGED_KEY)).toBe(1);
+});
 
 test("first sign-in: the local lists are union-merged with the profile", async ({ page, baseURL }) => {
   const seen = profileRequests(page);

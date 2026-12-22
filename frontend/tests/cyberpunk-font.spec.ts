@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { findMarkerNear, LIVE_FIXTURE, mockFlightApi, setMapView, waitForMapReady, waitForPlanes } from "./helpers";
+import { findMarkerNear, LIVE_FIXTURE, mockFlightApi, mockSignIn, setMapView, waitForMapReady, waitForPlanes } from "./helpers";
 
 // The cyberpunk theme uses one face (JetBrains Mono, self-hosted via
 // @fontsource) for every piece of DOM text, form controls and map
@@ -68,6 +68,7 @@ async function showSelectedPlaneAndPanels(page: Page): Promise<void> {
 
 test("cyberpunk theme renders all DOM text in JetBrains Mono, self-hosted", async ({ page }) => {
   await mockFlightApi(page);
+  await mockSignIn(page);
   await page.goto("/");
   await waitForMapReady(page, 20_000);
 

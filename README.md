@@ -70,8 +70,26 @@ away (`coarseFix` in `map/openingView.ts`). It stays in the browser.
 
 ## Favorites and watched flights
 
-Favorites (routes and aircraft) and the Watch list are stored in the browser
-only — nothing about them reaches the server. Each list is written to
+Favorites (routes and aircraft) and the Watch list belong to a signed-in
+profile on the server (see "Optional sign-in"); there are no browser-only
+lists:
+
+- **Signed in:** they work, and each change is sent to the server. A change
+  that cannot be sent waits in the browser and goes later; a failing server
+  never hides a list.
+- **Signed out:** the favorite and Watch buttons stay, but open the sign-in
+  menu and save nothing.
+- **Sign-in off, or unreachable with no known session:** the buttons and panels
+  are hidden.
+
+Lists a browser saved before sign-in was needed stay in it, unseen, and are
+merged into the profile at its first sign-in. Signing out (or deleting the
+account) removes the account's lists from the browser, after sending what was
+still waiting, or asking before dropping it. When a session ends by itself (it
+expired, or a deploy ended it) only additions the server never got stay
+behind, unseen, for the next sign-in.
+
+While signed in, the browser keeps a cache. Each list is written to
 `localStorage` *and* to a same-origin cookie (`ft_…`), from JavaScript, never
 by the backend. `localStorage` is the primary copy; the cookie is the second
 one, and it is what brings the list back when `localStorage` is cleared —
@@ -85,9 +103,8 @@ list longer than that is trimmed oldest-first in the cookie only (the
 The cookie carries only this JSON and is ignored by the server — no filter
 reads, logs or strips it (see `frontend/src/persist.ts`).
 
-The optional login API (see the comment above the `profile` table in
-`schema.sql`) keeps the same lists server-side once it ships, and caps what a
-signed-in profile may store. These are the caps in
+The login API (see the comment above the `profile` table in `schema.sql`) caps
+what a profile may store. These are the caps in
 `backend/.../profile/ProfileLimits.java`, checked in the repositories before
 anything is written (nothing is truncated):
 
@@ -100,17 +117,15 @@ anything is written (nothing is truncated):
   count **UTF-16 chars** (`String.length()`, so one emoji counts as two),
   unlike `data`'s byte count.
 
-To clear them: remove the site's cookies and site data in the browser
-(a "clear browsing data" for the origin, or DevTools > Application > Storage
-> Clear site data). Favorites have their own ✕ controls in the Favorites
-panel; watched flights, in the search panel's "Watched flights" list.
+Favorites have their own ✕ controls in the Favorites panel; watched flights, in
+the search panel's "Watched flights" list.
 
 ## Optional sign-in
 
 Off by default. With `FLIGHTTRACKER_PROFILE_ENABLED` unset or `false` no
-profile endpoint is wired and the app behaves exactly as before. Turned on, a
-visitor can sign in with Google or GitHub to keep favorites and watched
-flights across devices. Anonymous use is unchanged.
+profile endpoint is wired, and favorites and watched flights are hidden. Turned
+on, a visitor can sign in with Google or GitHub to use them, on every device.
+Everything else works without signing in.
 
 **What is stored:** the provider, a keyed hash (HMAC-SHA256 with
 `FLIGHTTRACKER_SUBJECT_PEPPER`) of the provider's subject id, and the two

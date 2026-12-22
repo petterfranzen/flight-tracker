@@ -1,5 +1,7 @@
 import { expect, type Locator, type Page, type Route } from "@playwright/test";
 import { OPENFREEMAP_TILEJSON } from "./fixtures/basemap";
+import type { FavoriteAircraft, FavoriteRoute } from "../src/favorites";
+import type { WatchedFlight } from "../src/watchlist";
 import type { FlightMap, RenderedAirport, RenderedPlane, RenderedUserLocation, RenderedWatchedAirport } from "../src/map/map";
 import liveFixture from "./fixtures/live.json" with { type: "json" };
 import history4aad15 from "./fixtures/history-4aad15.json" with { type: "json" };
@@ -119,9 +121,9 @@ export async function mockFlightApi(
   // The window is closed (above), so page load reopens it. Unmocked, this went
   // to the dev server's proxy and logged a connection error on every test.
   await page.route("**/api/agents/restart", (route: Route) => route.fulfill({ json: { active: true, secondsRemaining: 300 } }));
-  // Sign-in as production has it today: the profile flag is off, so no sign-in
-  // UI renders. profile-menu.spec.ts routes it again to turn it on.
-  await page.route("**/api/auth/providers", (route: Route) => route.fulfill({ json: { enabled: false } }));
+  // Sign-in is off, so nothing about it, favourites or watched flights shows,
+  // unless the test calls mockSignIn (before or after this).
+  await routeProviders(page);
 
   // Accept the WebSocket connection so subscribeLiveFeed doesn't error, but
   // never send anything — these tests exercise the REST paths (initial
@@ -385,15 +387,106 @@ export async function renderedWatchedAirports(page: Page): Promise<RenderedWatch
   );
 }
 
-/** Puts a watched list in localStorage before the app loads (tests/…: the watch list is browser-local, like favorites). */
-export async function seedWatched(page: Page, list: unknown[]): Promise<void> {
-  await page.addInitScript((l: unknown[]) => {
+/** What the mocked server knows about a page's profile (mockSignIn), keyed like the app's own item keys. */
+export interface MockProfile {
+  signedIn: boolean;
+  /** The server is failing: providers and profile answer 503. */
+  down: boolean;
+  favorites: Map<string, { kind: string; itemKey: string; data: unknown }>;
+  watched: Map<string, { flightNumber: string; flightDate: string; airport: string; label: string | null }>;
+}
+
+const profiles = new WeakMap<Page, MockProfile>();
+
+/** GET /api/auth/providers: off, unless mockSignIn has switched sign-in on for this page. */
+async function routeProviders(page: Page): Promise<void> {
+  await page.route("**/api/auth/providers", (route: Route) => {
+    const profile = profiles.get(page);
+    if (profile?.down) return route.fulfill({ status: 503 });
+    return route.fulfill({ json: profile ? { enabled: true, providers: ["google", "github"] } : { enabled: false } });
+  });
+}
+
+/** Lists in the shape the app stores them (src/favorites.ts, src/watchlist.ts). */
+export interface ProfileLists {
+  aircraft?: FavoriteAircraft[];
+  routes?: FavoriteRoute[];
+  watched?: WatchedFlight[];
+}
+
+const watchedItem = (w: WatchedFlight) => ({ flightNumber: w.flightNumber, flightDate: w.date, airport: w.airport, label: w.label });
+
+/**
+ * Sign-in switched on, with the profile API mocked over lists it really keeps,
+ * so they survive a reload as they do on the server. By default the visitor is
+ * signed in and has been here before: the session is known and `lists` are
+ * cached in the browser. Signed out (`signedIn: false`), `lists` are what the
+ * browser saved before sign-in was needed. Call before page.goto; calling it
+ * again adds lists.
+ */
+export async function mockSignIn(page: Page, lists: ProfileLists = {}, signedIn = true): Promise<MockProfile> {
+  const known = profiles.get(page);
+  const profile: MockProfile = known ?? { signedIn, down: false, favorites: new Map(), watched: new Map() };
+  const addFavorite = (f: { kind: string; itemKey: string; data: unknown }) => profile.favorites.set(`${f.kind}|${f.itemKey}`, f);
+  const addWatched = (w: ReturnType<typeof watchedItem>) => profile.watched.set(`${w.flightNumber}|${w.flightDate}|${w.airport}`, w);
+  if (signedIn) {
+    for (const a of lists.aircraft ?? []) addFavorite({ kind: "aircraft", itemKey: a.icao24, data: a });
+    for (const r of lists.routes ?? []) addFavorite({ kind: "route", itemKey: [r.origin, r.destination].sort().join("|"), data: r });
+    for (const w of lists.watched ?? []) addWatched(watchedItem(w));
+  }
+  const stored: Record<string, string> = {};
+  if (signedIn) Object.assign(stored, { "flighttracker:profileSession": "google", "flighttracker:profileMerged": "1" });
+  if (lists.aircraft) stored["flighttracker:favoriteAircraft"] = JSON.stringify(lists.aircraft);
+  if (lists.routes) stored["flighttracker:favoriteRoutes"] = JSON.stringify(lists.routes);
+  if (lists.watched) stored["flighttracker:watchedFlights"] = JSON.stringify(lists.watched);
+  await page.addInitScript((entries: Record<string, string>) => {
     try {
-      localStorage.setItem("flighttracker:watchedFlights", JSON.stringify(l));
+      for (const [key, value] of Object.entries(entries)) {
+        // The first load only: after it the app owns them.
+        if (sessionStorage.getItem(`seeded:${key}`)) continue;
+        sessionStorage.setItem(`seeded:${key}`, "1");
+        localStorage.setItem(key, value);
+      }
     } catch {
       // best-effort, like the app
     }
-  }, list);
+  }, stored);
+  if (known) return profile;
+
+  profiles.set(page, profile);
+  await routeProviders(page);
+  const snapshot = () => ({ provider: "google", favorites: [...profile.favorites.values()], watched: [...profile.watched.values()] });
+  await page.route(/\/api\/(profile|auth\/logout)/, (route: Route) => {
+    if (profile.down) return route.fulfill({ status: 503 });
+    if (!profile.signedIn) return route.fulfill({ status: 401 });
+    const request = route.request();
+    const method = request.method();
+    const { pathname, searchParams: q } = new URL(request.url());
+    if (pathname === "/api/auth/logout" || (pathname === "/api/profile" && method === "DELETE")) {
+      profile.signedIn = false;
+      return route.fulfill({ status: 204 });
+    }
+    if (pathname === "/api/profile/merge") {
+      const body = request.postDataJSON();
+      body.favorites.forEach(addFavorite);
+      body.watched.forEach(addWatched);
+    } else if (pathname === "/api/profile/favorite") {
+      if (method === "PUT") addFavorite(request.postDataJSON());
+      else profile.favorites.delete(`${q.get("kind")}|${q.get("itemKey")}`);
+      return route.fulfill({ status: method === "PUT" ? 200 : 204 });
+    } else if (pathname === "/api/profile/watched") {
+      if (method === "PUT") addWatched(request.postDataJSON());
+      else profile.watched.delete(`${q.get("flightNumber")}|${q.get("flightDate")}|${q.get("airport")}`);
+      return route.fulfill({ status: method === "PUT" ? 200 : 204 });
+    }
+    return route.fulfill({ json: snapshot() });
+  });
+  return profile;
+}
+
+/** Signed in, with these flights watched. Call before page.goto. */
+export async function seedWatched(page: Page, watched: WatchedFlight[]): Promise<void> {
+  await mockSignIn(page, { watched });
 }
 
 /**

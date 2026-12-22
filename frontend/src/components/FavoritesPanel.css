@@ -6,6 +6,10 @@
   width: 100%;
 }
 
+.favorites-panel[hidden] {
+  display: none;
+}
+
 .favorites-panel-toggle {
   display: block;
   width: 100%;

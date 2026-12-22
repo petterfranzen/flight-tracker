@@ -5,6 +5,14 @@ import type { ScheduledFlight } from "../api/flightApi";
 import type { Store } from "./store";
 
 /**
+ * Favourites and watched flights belong to a signed-in profile
+ * (section9-hq #575). "signedIn": they work. "signedOut": their controls show
+ * but ask to sign in. "unavailable" (sign-in is off, or could not be reached
+ * with no session known): their controls are hidden.
+ */
+export type ProfileState = "unavailable" | "signedOut" | "signedIn";
+
+/**
  * The whole app's shared, observable slots — one flat shape every UI module
  * reads from and writes to via the same Store instance. Action fields
  * (selectAircraft, …) are set once in main.ts and never
@@ -48,10 +56,12 @@ export interface AppState extends Record<string, unknown> {
   airportDossier: AirportSelection | null;
   airportInfo: AirportInfo | null;
 
+  /** Unless "signedIn", the favourite and watched lists below are empty. */
+  profileState: ProfileState;
   favoriteRoutes: FavoriteRoute[];
   favoriteAircraft: FavoriteAircraft[];
 
-  /** Watched flights (localStorage, like favorites) and the last schedule row seen for each, keyed by watchKey. */
+  /** Watched flights (part of the profile, like favorites) and the last schedule row seen for each, keyed by watchKey. */
   watchedFlights: WatchedFlight[];
   watchedStatus: Record<string, ScheduledFlight | null>;
   /** FlightDetails for each watched flight, keyed by watchKey.  Null means the fetch returned 204 or failed. */
@@ -71,6 +81,8 @@ export interface AppState extends Record<string, unknown> {
   toggleRouteFavorite: () => void;
   removeFavoriteAircraft: (entry: FavoriteAircraft) => void;
   removeFavoriteRoute: (route: FavoriteRoute) => void;
+  /** Opens the sign-in menu, for a control that needs a profile. */
+  requestSignIn: () => void;
   resumeTracking: () => void;
   /** Hide the resume dialog without resuming (Escape / dismiss). */
   dismissResumeDialog: () => void;

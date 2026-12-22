@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { LIVE_FIXTURE, mockFlightApi, searchFlight, waitForMapReady } from "./helpers";
+import { LIVE_FIXTURE, mockFlightApi, mockSignIn, searchFlight, waitForMapReady } from "./helpers";
 import {
   cookieNameFor,
   encodedLength,
@@ -11,8 +11,8 @@ import {
 } from "../src/persist";
 import type { FavoriteAircraft } from "../src/favorites";
 
-// Favorites and watched flights live in localStorage *and* a same-origin
-// cookie (see src/persist.ts): the cookie is the copy that survives what
+// The browser's cache of the signed-in profile's favorites and watched flights
+// lives in localStorage *and* a same-origin cookie (see src/persist.ts): the cookie is the copy that survives what
 // localStorage doesn't. The pure/stubbed checks below run without a page and
 // cover the store-selection logic directly; the browser tests drive it the
 // way a user does.
@@ -190,6 +190,7 @@ test.describe("favorites storage (browser)", () => {
 
   test("favoriting an aircraft writes both stores", async ({ page }) => {
     await mockFlightApi(page);
+    await mockSignIn(page);
     await page.goto("/");
     await waitForMapReady(page);
 
@@ -206,11 +207,14 @@ test.describe("favorites storage (browser)", () => {
 
   test("a favourite survives localStorage being cleared, restored from the cookie", async ({ page }) => {
     await mockFlightApi(page);
+    const profile = await mockSignIn(page);
     await page.goto("/");
     await waitForMapReady(page);
     await addFavoriteThroughUi(page);
+    await expect.poll(() => profile.favorites.size).toBe(1);
 
-    // localStorage gone (private browsing, quota, Safari's 7-day sweep): the cookie still has it.
+    // The list gone from localStorage and the server not answering: the cookie still has it.
+    profile.down = true;
     await page.evaluate((k) => localStorage.removeItem(k), KEY);
     await page.reload();
     await waitForMapReady(page);
@@ -222,11 +226,9 @@ test.describe("favorites storage (browser)", () => {
 
   test("a cleared cookie is re-seeded from localStorage on load", async ({ page }) => {
     await mockFlightApi(page);
+    // The server does not answer, so the cache is all there is.
+    (await mockSignIn(page, { aircraft: oneFav })).down = true;
     await page.goto("/");
-    await waitForMapReady(page);
-
-    await page.evaluate(([k, v]) => localStorage.setItem(k, JSON.stringify(v)), [KEY, oneFav] as const);
-    await page.reload();
     await waitForMapReady(page);
     expect(parseList<FavoriteAircraft>(await cookieValue(page, COOKIE))).toHaveLength(1);
 
@@ -246,6 +248,7 @@ test.describe("favorites storage (browser)", () => {
     page.on("pageerror", (e) => errors.push(String(e)));
 
     await mockFlightApi(page);
+    await mockSignIn(page);
     await page.goto("/");
     await waitForMapReady(page);
 
@@ -268,13 +271,10 @@ test.describe("favorites storage (browser)", () => {
     }));
     const expected = fitToBudget(big);
 
-    await mockFlightApi(page);
-    await page.goto("/");
-    await waitForMapReady(page);
-
     // Seeded past the cookie budget; the boot write must trim it.
-    await page.evaluate(([k, v]) => localStorage.setItem(k, JSON.stringify(v)), [KEY, big] as const);
-    await page.reload();
+    await mockFlightApi(page);
+    (await mockSignIn(page, { aircraft: big })).down = true;
+    await page.goto("/");
     await waitForMapReady(page);
 
     const raw = await cookieValue(page, COOKIE);
@@ -292,14 +292,8 @@ test.describe("favorites storage (browser)", () => {
   test("watched flights are stored in the cookie too", async ({ page }) => {
     const watchedCookie = cookieNameFor(WATCHED_KEY);
     await mockFlightApi(page);
+    await mockSignIn(page, { watched: [{ flightNumber: "BA778", date: "2026-11-05", airport: "ARN", label: "LHR → ARN" }] });
     await page.goto("/");
-    await waitForMapReady(page);
-
-    await page.evaluate(
-      ([k, v]) => localStorage.setItem(k, JSON.stringify(v)),
-      [WATCHED_KEY, [{ flightNumber: "BA778", date: "2026-11-05", airport: "ARN", label: "LHR → ARN" }]] as const,
-    );
-    await page.reload();
     await waitForMapReady(page);
 
     expect(parseList(await cookieValue(page, watchedCookie))).toHaveLength(1);

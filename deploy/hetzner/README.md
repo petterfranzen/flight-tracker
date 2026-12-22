@@ -31,7 +31,7 @@ sudo SSH_ORIGINAL_COMMAND=rollback /opt/flight-tracker/bin/deploy.sh
 
 ## Turning on social login (one time)
 
-Optional sign-in is off until you do this. Design: section9-hq #84; the user
+Optional sign-in, and with it favorites and watched flights, is off until you do this. Design: section9-hq #84; the user
 side is "Optional sign-in" in the main README. Do it after the domain move,
 so the callback URLs are final. `<host>` is the production domain.
 
@@ -55,7 +55,8 @@ so the callback URLs are final. `<host>` is the production domain.
    `curl -fsS https://<host>/api/auth/providers` lists the providers you set up.
    A restart signs everyone out.
 8. Rollback: set the flag to `false` (or remove it) and restart. Stored
-   profiles stay in the database.
+   profiles stay in the database, but favorites and watched flights are hidden
+   for everyone until it is on again.
 
 ## Logs
 

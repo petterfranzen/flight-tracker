@@ -2,29 +2,38 @@
  * Optional sign-in, the sync core (section9-hq #261 steps 6a and 6b, design
  * #84 §3). The UI is ui/profileMenu.ts (step 7).
  *
- * - Signed out (no session, the profile flag off, the endpoints absent): the
- *   app works exactly as before, from localStorage and its cookie copy
- *   (persist.ts). The one request on load is fetchProviders()'s
- *   GET /api/auth/providers, a 200 {"enabled":false} with the flag off; the UI
- *   (ui/profileMenu.ts) calls initProfile() only when it lists a provider.
+ * - Signed out (no session, the profile flag off, the endpoints absent): no
+ *   favourites and no watched flights (section9-hq #575). The one request on
+ *   load is then fetchProviders()'s GET /api/auth/providers, a 200
+ *   {"enabled":false} with the flag off; the UI (ui/profileMenu.ts) calls
+ *   initProfile() only when it lists a provider. Lists this browser saved
+ *   before sign-in was needed stay stored, unseen, until they are merged.
  * - Signed in: GET /api/profile answers 200. On the first sign-in in this
  *   browser the local lists are union-merged with the profile through
  *   POST /api/profile/merge, and the merged lists replace the local ones.
  *   After that the server is the source of truth: each load adopts its lists.
- *   A merge the server refuses (400, 409 at a cap, 413) keeps the session
- *   and the local lists, sets no marker, and is tried again on the next load.
+ *   A merge the server refuses (400, 409 at a cap, 413, 429) or never answers
+ *   keeps the session and the local lists, sets no marker, and is tried again
+ *   on the next load.
+ * - This browser remembers that it has a session (SESSION_KEY), so a load whose
+ *   requests fail still shows the cached lists and queues writes. Only a 401,
+ *   a sign-out or a deleted account ends it.
  * - Write-through: while signed in, every favourite or watched add/remove is
  *   also sent as PUT/DELETE /api/profile/favorite|watched with the
  *   X-XSRF-TOKEN header. localStorage stays the cache the UI renders from.
  * - Offline queue: every write goes through a queue in localStorage, sent one
  *   at a time in order. Ops on the same item (kind + itemKey) coalesce to the
  *   last one. A network error or 5xx leaves the queue as it is, to replay on
- *   the `online` event or the next initProfile(). A 401 (session gone)
- *   switches back to signed out and clears the queue; any other 4xx drops
+ *   the `online` event or the next initProfile(). Any 4xx but a 401 drops
  *   that one op.
+ * - The session ends: the account's lists leave localStorage and the cookies.
+ *   After a 401 (it expired, or a deploy ended it) the adds the server never
+ *   got stay behind, unseen, and merge at the next sign-in. A sign-out sends
+ *   what is queued first, and drops it only when told to.
  */
 import { AIRCRAFT_KEY, ROUTES_KEY, routeKey, type FavoriteAircraft, type FavoriteRoute } from "./favorites";
 import { loadList, saveList, setSaveListener } from "./persist";
+import { saveNotifyState } from "./notify/state";
 import { WATCHED_KEY, watchKey, type WatchedFlight } from "./watchlist";
 
 /** One favourite as the profile API speaks it (D4). */
@@ -51,11 +60,13 @@ export interface ProfileSnapshot {
 
 /** Set once this browser's lists have been merged into the signed-in profile; cleared on sign-out. */
 const MERGED_KEY = "flighttracker:profileMerged";
+/** The provider of the session this browser has, as far as it knows; cleared when the session ends. */
+const SESSION_KEY = "flighttracker:profileSession";
 /** Writes not yet accepted by the server, oldest first. */
 const QUEUE_KEY = "flighttracker:profileQueue";
 
 /** A merge answered with one of these keeps the session; the merge is retried on the next load. */
-const MERGE_REFUSED = [400, 409, 413];
+const MERGE_REFUSED = [400, 409, 413, 429];
 
 /** One queued write. `item` is "favorite|<kind>|<itemKey>" or "watched|<watchKey>": the coalescing key. */
 interface QueuedWrite {
@@ -69,7 +80,12 @@ interface QueuedWrite {
 
 let signedIn = false;
 let provider: string | null = null;
-let flushing = false;
+/** GET /api/profile and the merge have both answered for this session. */
+let confirmed = false;
+/** The running initProfile(). No write is sent during it: one accepted after its GET would be missing from the lists it adopts. */
+let syncing: Promise<boolean> | null = null;
+let onChange: () => void = () => {};
+let flushing: Promise<void> | null = null;
 /** A flush was asked for while one was running: run again when it ends. */
 let flushAgain = false;
 let listening = false;
@@ -78,19 +94,41 @@ export function isSignedIn(): boolean {
   return signedIn;
 }
 
+/** Called whenever the session starts or ends, or its lists were replaced by the server's. */
+export function onProfileChange(listener: () => void): void {
+  onChange = listener;
+}
+
+/** Whether this browser had a session last time it heard. */
+export function hasSession(): boolean {
+  return storedProvider() !== null;
+}
+
+/** Carries on with the session this browser knows of, from the cached lists, before the server has answered. */
+export function resumeSession(): boolean {
+  if (!signedIn && hasSession()) startSession(storedProvider());
+  return signedIn;
+}
+
+/** The server has sign-in switched off: signed out, but what is stored stays. */
+export function suspendSession(): void {
+  setSignedOut();
+}
+
 /**
  * GET /api/auth/providers: the sign-in providers the server has configured
- * ("google", "github"), or none when sign-in is off or the answer is unusable.
+ * ("google", "github"), none when sign-in is off, or null when there was no
+ * usable answer.
  */
-export async function fetchProviders(): Promise<string[]> {
+export async function fetchProviders(): Promise<string[] | null> {
   try {
     const res = await fetch("/api/auth/providers", { credentials: "same-origin" });
-    if (!res.ok) return [];
+    if (!res.ok) return null;
     const body = (await res.json()) as { enabled?: unknown; providers?: unknown };
     if (body?.enabled !== true || !Array.isArray(body.providers)) return [];
     return body.providers.filter((p): p is string => typeof p === "string");
   } catch {
-    return [];
+    return null;
   }
 }
 
@@ -99,60 +137,118 @@ export function signedInProvider(): string | null {
   return signedIn ? provider : null;
 }
 
-/** POST /api/auth/logout. True once the session is gone here (a 401 counts); the local lists stay. */
-export function signOutRemote(): Promise<boolean> {
-  return endSession("POST", "/api/auth/logout");
+/**
+ * Sends the queued writes, then POST /api/auth/logout. "done" once the session
+ * is gone here (a 401 counts); "unsaved", still signed in, when some writes
+ * could not be sent and `discard` does not say to drop them.
+ */
+export async function signOutRemote(discard = false): Promise<"done" | "unsaved" | "failed"> {
+  await syncing;
+  const merged = hasMerged();
+  if (!discard) {
+    await flush();
+    if (loadQueue().length > 0) return "unsaved";
+  }
+  return (await endSession("POST", "/api/auth/logout", merged)) ? "done" : "failed";
 }
 
-/** DELETE /api/profile: the server rows go; the lists saved in this browser stay. */
-export function deleteAccount(): Promise<boolean> {
-  return endSession("DELETE", "/api/profile");
+/** DELETE /api/profile: the server rows go, and the account's lists here with them. */
+export async function deleteAccount(): Promise<boolean> {
+  await syncing;
+  return endSession("DELETE", "/api/profile", hasMerged());
 }
 
-async function endSession(method: string, url: string): Promise<boolean> {
+/** `merged`: the lists stored here are the account's, so nothing of them stays, not even unsent adds. */
+async function endSession(method: string, url: string, merged: boolean): Promise<boolean> {
   const res = await send(method, url);
   if (!res || (!res.ok && res.status !== 401)) return false;
+  setSignedOut();
+  saveQueue([]);
+  if (merged) {
+    adopt({ favorites: [], watched: [] });
+    saveNotifyState({});
+  }
   signOut();
   return true;
 }
 
 /**
  * Detects the session and syncs the lists. Resolves true when signed in.
- * Any answer but a 2xx with lists (401, 404, the flag-off 503, a network
- * error) leaves the app signed out with the local lists untouched.
+ * A 401 is signed out. Any other answer but a 2xx with lists (404, the
+ * flag-off 503, a network error) changes nothing: signed in with the cached
+ * lists if this browser knows of a session, else signed out.
  */
-export async function initProfile(): Promise<boolean> {
-  setSignedOut();
-  const res = await send("GET", "/api/profile");
-  const profile = await snapshotOf(res);
-  if (!profile) return false;
-  provider = profile.provider ?? null;
+export function initProfile(): Promise<boolean> {
+  syncing ??= sync().finally(() => {
+    syncing = null;
+    void flush();
+    onChange();
+  });
+  return syncing;
+}
+
+async function sync(): Promise<boolean> {
+  resumeSession();
+  confirmed = false;
+  // A write already on its way may be accepted, and leave the queue, after the GET is answered.
+  const queuedBefore = loadQueue();
+  const profile = await snapshotOf(await send("GET", "/api/profile"));
+  if (!profile) return signedIn;
   let lists: ProfileSnapshot | null = profile;
   if (!hasMerged()) {
     const res = await send("POST", "/api/profile/merge", localSnapshot());
-    if (res && MERGE_REFUSED.includes(res.status)) {
-      // Signed in, but the server would not take the local lists (a 409 is a
+    if (!res || res.status >= 500 || MERGE_REFUSED.includes(res.status)) {
+      // Signed in, but the server did not take the local lists (a 409 is a
       // size cap): keep them as the cache and merge again next load.
       lists = null;
     } else {
       // Anything else that is not a snapshot, the endpoint missing (404)
       // included, is "not signed in".
       lists = await snapshotOf(res);
-      if (!lists) return false;
+      if (!lists) {
+        signOut();
+        return false;
+      }
       writeMarker(true);
     }
   }
   // Writes still queued (offline, or a 5xx, before this load) are newer than
   // the server's lists: apply them on top so the cache keeps them until replayed.
-  if (lists) adopt(withQueued(lists));
-  signedIn = true;
-  setSaveListener(writeThrough);
-  if (!listening) {
-    listening = true;
-    window.addEventListener("online", () => void flush());
+  if (lists) {
+    setSaveListener(null);
+    adopt(withQueued(lists, [...queuedBefore, ...loadQueue()]));
   }
-  void flush();
+  confirmed = lists !== null;
+  startSession(profile.provider ?? null);
   return true;
+}
+
+function startSession(id: string | null): void {
+  signedIn = true;
+  provider = id;
+  try {
+    localStorage.setItem(SESSION_KEY, id ?? "");
+  } catch {
+    // best-effort, like persist.ts
+  }
+  setSaveListener(writeThrough);
+  if (listening) return;
+  listening = true;
+  window.addEventListener("online", () => void (confirmed || !signedIn ? flush() : initProfile()));
+  // Another tab signed out (or the site's data was cleared): this one is signed out too.
+  window.addEventListener("storage", (e) => {
+    if (!signedIn || hasSession() || (e.key !== null && e.key !== SESSION_KEY)) return;
+    setSignedOut();
+    onChange();
+  });
+}
+
+function storedProvider(): string | null {
+  try {
+    return localStorage.getItem(SESSION_KEY);
+  } catch {
+    return null;
+  }
 }
 
 function setSignedOut(): void {
@@ -160,11 +256,22 @@ function setSignedOut(): void {
   setSaveListener(null);
 }
 
-/** The session is gone: back to the local lists only, and merge again on the next sign-in. */
+/**
+ * The session is gone. Once merged, the lists here are the account's: only the
+ * adds it never got are kept. Before that they are this browser's own, and
+ * stay. Either way what is left merges on the next sign-in.
+ */
 function signOut(): void {
   setSignedOut();
+  if (hasMerged()) adopt(withQueued({ favorites: [], watched: [] }, loadQueue()));
   writeMarker(false);
   saveQueue([]);
+  try {
+    localStorage.removeItem(SESSION_KEY);
+  } catch {
+    // best-effort, like persist.ts
+  }
+  onChange();
 }
 
 function loadQueue(): QueuedWrite[] {
@@ -195,10 +302,10 @@ function enqueue(item: string, method: "PUT" | "DELETE", url: string, body?: unk
 }
 
 /** The server's lists with the queued writes applied, in order. */
-function withQueued(snapshot: ProfileSnapshot): ProfileSnapshot {
+function withQueued(snapshot: ProfileSnapshot, queue: QueuedWrite[]): ProfileSnapshot {
   let favorites = snapshot.favorites ?? [];
   let watched = snapshot.watched ?? [];
-  for (const op of loadQueue()) {
+  for (const op of queue) {
     if (op.item.startsWith("favorite|")) {
       favorites = favorites.filter((f) => `favorite|${f.kind}|${f.itemKey}` !== op.item);
       if (op.method === "PUT") favorites = [...favorites, op.body as ProfileFavorite];
@@ -215,31 +322,33 @@ function withQueued(snapshot: ProfileSnapshot): ProfileSnapshot {
  * empty or the network fails. A 5xx or network error stops the replay at that
  * op; later writes stay queued behind it and go on the next `online` or load.
  */
-async function flush(): Promise<void> {
+function flush(): Promise<void> {
   if (flushing) {
     flushAgain = true;
-    return;
+    return flushing;
   }
-  flushing = true;
-  try {
-    while (signedIn) {
-      const op = loadQueue()[0];
-      if (!op) return;
-      const res = await send(op.method, op.url, op.body);
-      // Offline or a server error: keep it for the `online` event or the next load.
-      if (!res || res.status >= 500) return;
-      // send() handled a 401 (signed out, queue cleared).
-      if (res.status === 401) return;
-      if (!res.ok) console.warn(`profile: ${op.method} ${op.url} answered ${res.status}; dropped`);
-      // Remove the op just sent, unless a newer op on the same item replaced it meanwhile.
-      saveQueue(loadQueue().filter((w) => w.id !== op.id));
-    }
-  } finally {
-    flushing = false;
-    if (flushAgain) {
+  flushing = (async () => {
+    do {
       flushAgain = false;
-      void flush();
-    }
+      await sendQueued();
+    } while (flushAgain);
+    flushing = null;
+  })();
+  return flushing;
+}
+
+async function sendQueued(): Promise<void> {
+  while (signedIn && !syncing) {
+    const op = loadQueue()[0];
+    if (!op) return;
+    const res = await send(op.method, op.url, op.body);
+    // Offline or a server error: keep it for the `online` event or the next load.
+    if (!res || res.status >= 500) return;
+    // send() handled a 401 (signed out, queue cleared).
+    if (res.status === 401) return;
+    if (!res.ok) console.warn(`profile: ${op.method} ${op.url} answered ${res.status}; dropped`);
+    // Remove the op just sent, unless a newer op on the same item replaced it meanwhile.
+    saveQueue(loadQueue().filter((w) => w.id !== op.id));
   }
 }
 
@@ -266,7 +375,7 @@ function localSnapshot(): ProfileSnapshot {
   return { favorites: [...routes, ...aircraft], watched: loadList<WatchedFlight>(WATCHED_KEY).map(toProfileWatched) };
 }
 
-/** Replaces the local lists with the profile's. Runs before the write-through listener is set, so it sends nothing. */
+/** Replaces the local lists. Runs with no write-through listener set, so it sends nothing. */
 function adopt(snapshot: ProfileSnapshot): void {
   const favorites = snapshot.favorites ?? [];
   saveList(ROUTES_KEY, favorites.filter((f) => f.kind === "route").map((f) => f.data as FavoriteRoute));

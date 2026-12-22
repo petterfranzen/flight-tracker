@@ -250,6 +250,7 @@ export function mount(root: HTMLElement, store: AppStore): () => void {
     if (!rows.length && !live.length) return;
     hits.appendChild(
       hitsList({
+        canWatch: store.get("profileState") !== "unavailable",
         rows,
         live,
         watched,
@@ -266,6 +267,10 @@ export function mount(root: HTMLElement, store: AppStore): () => void {
 
   function renderWatched(): void {
     clear(watchedEl);
+    if (store.get("profileState") === "signedOut") {
+      watchedEl.append(h("p", { className: "flight-search-signin" }, "Sign in to watch flights."));
+      return;
+    }
     if (!watched.length) return;
     const list = h("ul", { className: "flight-search-watchlist" });
     let scrollTarget: HTMLElement | null = null;
@@ -368,6 +373,11 @@ export function mount(root: HTMLElement, store: AppStore): () => void {
     renderHits();
     renderWatched();
   });
+  // Signed in or out, or sign-in not available: the Watch buttons and the list's place.
+  const unsubscribeProfile = store.subscribe("profileState", () => {
+    renderHits();
+    renderWatched();
+  });
   // A status refresh from the background poll (watchFollow.ts): only the list shows it.
   const unsubscribeStatus = store.subscribe("watchedStatus", (next) => {
     status = next;
@@ -390,6 +400,7 @@ export function mount(root: HTMLElement, store: AppStore): () => void {
   return () => {
     unregister();
     unsubscribeWatched();
+    unsubscribeProfile();
     unsubscribeStatus();
     unsubscribeDetails();
     compact.removeEventListener("change", placeWatched);
