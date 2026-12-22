@@ -52,7 +52,8 @@ spring:
         # lookups), ArrivalConfirmationService.tick() and the two per-IP
         # rate-limit map sweeps (RestartRateLimiter, HotPollUserBudget) —
         # twelve — plus one spare so a single slow/stuck task never leaves
-        # the pool fully saturated. Bump this again if another @Scheduled method is
+        # the pool fully saturated. (With sign-in on, the hourly, one-statement
+        # ProfileSessions.prune() uses that spare.) Bump this again if another @Scheduled method is
         # ever added (grep -rn "@Scheduled(" backend/src/main). Retention and
         # the estimator refresh in particular must not have to wait on a
         # sweep for a thread: retention's first run after a long outage
@@ -86,11 +87,11 @@ server:
     session:
       # The profile session cookie (design §1.3): named so it is not the default
       # JSESSIONID, HttpOnly, SameSite=Lax, and Secure except for local http dev
-      # (${SESSION_COOKIE_SECURE:true} by default; set it false only for the sandbox/tests). Idle 24h;
-      # the absolute cap and the login/logout endpoints are a later step. Only a
-      # completed login creates a session (section9-hq #404): no anonymous path does,
-      # so this idle timeout bounds signed-in sessions alone.
-      timeout: 24h
+      # (${SESSION_COOKIE_SECURE:true} by default; set it false only for the sandbox/tests).
+      # Where it is Secure its name is __Host-FT_SESSION (config/SessionCookie).
+      # Only a completed login sets it (section9-hq #404). The session itself is a row in
+      # profile_session, not a container session, so it survives a restart and its limits
+      # are in profile/ProfileSessions; no code path creates a container session.
       cookie:
         name: FT_SESSION
         http-only: true
@@ -109,7 +110,7 @@ flighttracker:
     # allowed. Behind Cloudflare the app sees http, so the public https host is
     # listed; browsers send Origin for localhost pages too, so the dev origins
     # (the app itself and the Vite dev server) are listed as well.
-    allowed-origins: ${FLIGHTTRACKER_WS_ALLOWED_ORIGINS:https://flight.pastabake.cloud,http://localhost:8080,http://127.0.0.1:8080,http://localhost:5173,http://127.0.0.1:5173}
+    allowed-origins: ${FLIGHTTRACKER_WS_ALLOWED_ORIGINS:https://flight.marblehouse.tech,https://flight.pastabake.cloud,http://localhost:8080,http://127.0.0.1:8080,http://localhost:5173,http://127.0.0.1:5173}
     # Concurrent /ws/live sockets per client IP; the next one is closed with
     # 1013. The frontend opens one per tab. 0 disables the cap.
     max-connections-per-ip: ${FLIGHTTRACKER_WS_MAX_CONNECTIONS_PER_IP:8}

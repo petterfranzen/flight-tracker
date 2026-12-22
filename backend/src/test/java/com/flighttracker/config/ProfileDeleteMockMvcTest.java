@@ -4,14 +4,17 @@ import com.flighttracker.controller.ProfileController;
 import com.flighttracker.controller.ProfileDataController;
 import com.flighttracker.controller.SessionSignOut;
 import com.flighttracker.model.Profile;
+import com.flighttracker.profile.ProfileAuthentication;
 import com.flighttracker.profile.ProfileProperties;
 import com.flighttracker.profile.ProfileReader;
 import com.flighttracker.profile.ProfileResolver;
 import com.flighttracker.profile.ProfileService;
+import com.flighttracker.profile.ProfileSessions;
 import com.flighttracker.profile.ProfileWriteRateLimiter;
 import com.flighttracker.profile.SubjectHash;
 import com.flighttracker.repository.FavoriteRepository;
 import com.flighttracker.repository.ProfileRepository;
+import com.flighttracker.repository.ProfileSessionRepository;
 import com.flighttracker.repository.WatchedFlightRepository;
 import jakarta.servlet.http.Cookie;
 import org.junit.jupiter.api.BeforeEach;
@@ -25,19 +28,13 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Import;
+import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.simple.JdbcClient;
-import org.springframework.mock.web.MockHttpSession;
-import org.springframework.security.core.authority.AuthorityUtils;
-import org.springframework.security.core.context.SecurityContext;
-import org.springframework.security.core.context.SecurityContextHolder;
-import org.springframework.security.oauth2.client.authentication.OAuth2AuthenticationToken;
 import org.springframework.security.oauth2.client.registration.ClientRegistration;
 import org.springframework.security.oauth2.client.registration.ClientRegistrationRepository;
-import org.springframework.security.oauth2.core.oidc.OidcIdToken;
-import org.springframework.security.oauth2.core.oidc.user.DefaultOidcUser;
-import org.springframework.security.web.context.HttpSessionSecurityContextRepository;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
+import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 import org.springframework.test.web.servlet.request.RequestPostProcessor;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RestController;
@@ -49,19 +46,23 @@ import java.nio.file.Path;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneOffset;
+import java.util.List;
 import java.util.Optional;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.authentication;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.oidcLogin;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 /**
  * Design section9-hq #84, step 5c-2 (design §2.1): {@code DELETE /api/profile}
  * erases the signed-in profile with its favourites and watched flights, then
- * signs out — the session is invalidated and {@code FT_SESSION} cleared — and
+ * signs out — the account's sessions are deleted and {@code FT_SESSION} cleared — and
  * answers {@code 204} whether a profile existed or not. Real repositories against
  * a throwaway SQLite file.
  *
@@ -93,7 +94,8 @@ class ProfileDeleteMockMvcTest {
     @EnableConfigurationProperties({ProfileProperties.class, OAuthClientProperties.class})
     @Import({ProfileSecurityConfig.class, OAuthClientConfig.class, ProfileController.class,
             ProfileDataController.class, SessionSignOut.class, ProfileResolver.class, SubjectHash.class,
-            ProfileRepository.class, FavoriteRepository.class, WatchedFlightRepository.class,
+            ProfileRepository.class, ProfileSessionRepository.class, ProfileSessions.class,
+            FavoriteRepository.class, WatchedFlightRepository.class,
             ProfileService.class, ProfileReader.class,
             ProfileWriteRateLimiter.class})
     static class MinimalApp {
@@ -134,6 +136,9 @@ class ProfileDeleteMockMvcTest {
 
     @Autowired
     private ProfileResolver resolver;
+
+    @Autowired
+    private ProfileSessions sessions;
 
     @Autowired
     private ProfileRepository profiles;
@@ -177,24 +182,9 @@ class ProfileDeleteMockMvcTest {
         return profiles.findByProviderAndSubjectHash("google", subjectHash.of("google", forSubject));
     }
 
-    /**
-     * A real server-side session holding a Google sign-in, as the OAuth2 login
-     * leaves one: the chain loads the context from it on every request, so
-     * invalidating it is what signs the caller out.
-     */
-    private MockHttpSession signedInSession() {
-        OidcIdToken idToken = OidcIdToken.withTokenValue("id-token")
-                .subject(subject)
-                .issuedAt(NOW)
-                .expiresAt(NOW.plusSeconds(3600))
-                .build();
-        DefaultOidcUser user = new DefaultOidcUser(AuthorityUtils.createAuthorityList("OIDC_USER"), idToken);
-        SecurityContext context = SecurityContextHolder.createEmptyContext();
-        context.setAuthentication(new OAuth2AuthenticationToken(user, user.getAuthorities(),
-                OAuthClientConfig.GOOGLE_REGISTRATION_ID));
-        MockHttpSession session = new MockHttpSession();
-        session.setAttribute(HttpSessionSecurityContextRepository.SPRING_SECURITY_CONTEXT_KEY, context);
-        return session;
+    /** The cookie of a browser that has signed in as {@link #subject}. */
+    private Cookie signedInCookie() {
+        return new Cookie("FT_SESSION", sessions.start(resolver.resolve("google", subject)));
     }
 
     @Test
@@ -238,26 +228,28 @@ class ProfileDeleteMockMvcTest {
     }
 
     @Test
-    void aDeleteInvalidatesTheSessionAndClearsTheCookie() throws Exception {
+    void aDeleteEndsEverySessionOfTheAccountAndClearsTheCookie() throws Exception {
         profileWithRows(subject);
-        MockHttpSession session = signedInSession();
-        mvc.perform(get("/api/profile").session(session))
+        Cookie session = signedInCookie();
+        Cookie otherBrowser = signedInCookie();
+        mvc.perform(get("/api/profile").cookie(session))
                 .andExpect(status().isOk());
 
-        MvcResult result = mvc.perform(delete("/api/profile").session(session)
-                        .cookie(csrfToken).header("X-XSRF-TOKEN", csrfToken.getValue()))
+        MvcResult result = mvc.perform(delete("/api/profile").cookie(session, csrfToken)
+                        .header("X-XSRF-TOKEN", csrfToken.getValue()))
                 .andExpect(status().isNoContent())
                 .andReturn();
 
-        assertThat(session.isInvalid()).as("the server-side session is invalidated").isTrue();
         assertThat(result.getResponse().getHeaders("Set-Cookie"))
                 .as("the FT_SESSION cookie is cleared")
                 .anySatisfy(cookie -> {
                     assertThat(cookie).startsWith("FT_SESSION=;");
                     assertThat(cookie).contains("Max-Age=0");
                 });
-        // The same session again: it no longer signs anyone in.
-        mvc.perform(get("/api/profile").session(session))
+        // Neither this session nor the account's session in another browser signs anyone in.
+        mvc.perform(get("/api/profile").cookie(session))
+                .andExpect(status().isUnauthorized());
+        mvc.perform(get("/api/profile").cookie(otherBrowser))
                 .andExpect(status().isUnauthorized());
         assertThat(storedProfile(subject)).as("the follow-up read did not recreate the profile").isEmpty();
     }
@@ -265,13 +257,40 @@ class ProfileDeleteMockMvcTest {
     @Test
     void aDeleteWithoutACsrfTokenIsForbiddenAndDeletesNothing() throws Exception {
         profileWithRows(subject);
-        MockHttpSession session = signedInSession();
+        Cookie session = signedInCookie();
 
-        mvc.perform(delete("/api/profile").session(session))
+        mvc.perform(delete("/api/profile").cookie(session))
                 .andExpect(status().isForbidden());
 
         assertThat(storedProfile(subject)).as("a rejected delete leaves the profile").isPresent();
-        assertThat(session.isInvalid()).as("a rejected delete leaves the session").isFalse();
+        // A rejected delete leaves the session.
+        mvc.perform(get("/api/profile").cookie(session)).andExpect(status().isOk());
+    }
+
+    @Test
+    void aWriteOvertakenByTheDeleteLeavesNothingBehind() throws Exception {
+        // What such a request looks like: signed in before the delete, written after it.
+        Profile profile = profileWithRows(subject);
+        RequestPostProcessor signedInBefore = authentication(new ProfileAuthentication(profile));
+        mvc.perform(delete("/api/profile").cookie(signedInCookie(), csrfToken)
+                        .header("X-XSRF-TOKEN", csrfToken.getValue()))
+                .andExpect(status().isNoContent());
+
+        String favorite = "{\"kind\":\"route\",\"itemKey\":\"A-B\",\"data\":{}}";
+        String watched = "{\"flightNumber\":\"SK1\",\"flightDate\":\"2026-10-01\",\"airport\":\"ESSA\"}";
+        for (MockHttpServletRequestBuilder write : List.of(
+                put("/api/profile/favorite").content(favorite),
+                put("/api/profile/watched").content(watched),
+                post("/api/profile/merge").content("{\"favorites\":[" + favorite + "],\"watched\":[]}"),
+                post("/api/profile/merge").content("{\"favorites\":[],\"watched\":[" + watched + "]}"))) {
+            mvc.perform(write.contentType(MediaType.APPLICATION_JSON).with(signedInBefore)
+                            .cookie(csrfToken).header("X-XSRF-TOKEN", csrfToken.getValue()))
+                    .andExpect(status().isUnauthorized());
+        }
+
+        assertThat(favorites.findByProfileId(profile.id())).isEmpty();
+        assertThat(watchedFlights.findByProfileId(profile.id())).isEmpty();
+        assertThat(storedProfile(subject)).as("the profile is not recreated").isEmpty();
     }
 
     @Test

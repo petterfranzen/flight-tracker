@@ -1,17 +1,24 @@
 package com.flighttracker.config;
 
+import com.flighttracker.profile.ProfileResolver;
+import com.flighttracker.profile.ProfileSessions;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.boot.web.server.Cookie.SameSite;
 import org.springframework.boot.web.servlet.FilterRegistrationBean;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.dao.DataAccessException;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.config.annotation.web.configuration.WebSecurityCustomizer;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.annotation.web.configurers.AbstractHttpConfigurer;
 import org.springframework.security.config.http.SessionCreationPolicy;
 import org.springframework.security.web.SecurityFilterChain;
+import org.springframework.security.web.authentication.AuthenticationSuccessHandler;
 import org.springframework.security.web.authentication.HttpStatusEntryPoint;
 import org.springframework.security.oauth2.client.registration.ClientRegistrationRepository;
 import org.springframework.security.oauth2.client.userinfo.OAuth2UserRequest;
@@ -26,10 +33,10 @@ import org.springframework.security.web.servlet.util.matcher.PathPatternRequestM
 import org.springframework.security.web.util.matcher.AndRequestMatcher;
 import org.springframework.security.web.util.matcher.OrRequestMatcher;
 import org.springframework.security.web.util.matcher.RequestMatcher;
+import org.springframework.transaction.TransactionException;
 
 import jakarta.servlet.http.HttpServletRequest;
 
-import java.time.Clock;
 import java.util.List;
 import java.util.Set;
 
@@ -49,8 +56,8 @@ import java.util.Set;
  *
  * <ul>
  *   <li><b>Flag on</b> — the OAuth2-client chain below: permitAll everywhere,
- *       {@code /api/profile/**} authenticated, a session only when something
- *       asks for one ({@code IF_REQUIRED}), CSRF on but scoped so the existing
+ *       {@code /api/profile/**} authenticated from a stored session
+ *       ({@link StoredSessionContextRepository}), CSRF on but scoped so the existing
  *       anonymous {@code POST /api/agents/restart} is untouched, Google + GitHub
  *       from the env-supplied registrations in {@link OAuthClientConfig}.</li>
  *   <li><b>Flag off</b> (the production default) — a no-op chain that permits
@@ -120,6 +127,8 @@ import java.util.Set;
 @Configuration
 public class ProfileSecurityConfig {
 
+    private static final Logger log = LoggerFactory.getLogger(ProfileSecurityConfig.class);
+
     /** The only paths that require a session; everything else permits anonymous use. */
     static final String PROFILE_PATHS = "/api/profile/**";
 
@@ -168,12 +177,16 @@ public class ProfileSecurityConfig {
      */
     private static final RequestMatcher CSRF_PROTECTED_WRITE = csrfProtectedWriteMatcher();
 
+    /** {@link #AUTHENTICATED_PATHS} as a matcher: where a stored session is looked up. */
+    private static final RequestMatcher SIGNED_IN_PATHS = anyOf(AUTHENTICATED_PATHS);
+
     private static RequestMatcher csrfProtectedWriteMatcher() {
+        return new AndRequestMatcher(anyOf(CSRF_PROTECTED_PATHS), ProfileSecurityConfig::isUnsafeMethod);
+    }
+
+    private static RequestMatcher anyOf(List<String> patterns) {
         PathPatternRequestMatcher.Builder paths = PathPatternRequestMatcher.withDefaults();
-        List<PathPatternRequestMatcher> pathMatchers = CSRF_PROTECTED_PATHS.stream()
-                .map(paths::matcher)
-                .toList();
-        return new AndRequestMatcher(new OrRequestMatcher(pathMatchers), ProfileSecurityConfig::isUnsafeMethod);
+        return new OrRequestMatcher(patterns.stream().map(paths::matcher).toList());
     }
 
     private static boolean isUnsafeMethod(HttpServletRequest request) {
@@ -199,7 +212,9 @@ public class ProfileSecurityConfig {
             HttpSecurity http,
             ObjectProvider<ClientRegistrationRepository> registrations,
             ObjectProvider<OAuth2UserService<OAuth2UserRequest, OAuth2User>> oauth2UserService,
-            @Value("${server.servlet.session.cookie.secure:true}") boolean secureCookies)
+            ProfileSessions sessions,
+            ProfileResolver profiles,
+            SessionCookie sessionCookie)
             throws Exception {
         http
                 // One owner for the response headers: the app's own SecurityHeadersFilter.
@@ -219,7 +234,7 @@ public class ProfileSecurityConfig {
                 // must be set after it.
                 .csrf(csrf -> csrf
                         .spa()
-                        .csrfTokenRepository(csrfCookie(secureCookies))
+                        .csrfTokenRepository(csrfCookie(sessionCookie.secure()))
                         .requireCsrfProtectionMatcher(CSRF_PROTECTED_WRITE))
                 .authorizeHttpRequests(auth -> auth
                         .requestMatchers(AUTHENTICATED_PATHS.toArray(String[]::new)).authenticated()
@@ -227,10 +242,12 @@ public class ProfileSecurityConfig {
                 // No request cache (section9-hq #404): saving the 401's request would need a
                 // session, and a request that only reads /api/profile must not get one.
                 .requestCache(AbstractHttpConfigurer::disable)
-                // With the request cache off and the OAuth store below outside the session, a
-                // session is created only when a login succeeds, so neither a map-only visit
-                // nor a bare /oauth2/authorization/* start sets a cookie at all.
-                .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.IF_REQUIRED))
+                // Sign-ins are rows in profile_session (section9-hq #577), written only when a
+                // login succeeds; Spring Security never creates or reads a container session,
+                // so neither a map-only visit nor a bare /oauth2/authorization/* start sets one.
+                .securityContext(context -> context.securityContextRepository(
+                        new StoredSessionContextRepository(sessions, sessionCookie, SIGNED_IN_PATHS)))
+                .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
                 // No login page and no redirect for the API: an anonymous profile read is a
                 // plain 401 (design §5, account enumeration).
                 .exceptionHandling(entry -> entry.authenticationEntryPoint(new HttpStatusEntryPoint(HttpStatus.UNAUTHORIZED)))
@@ -247,13 +264,13 @@ public class ProfileSecurityConfig {
             // #404): the redirect and the callback that returns read the same instance. A
             // nonce cookie binds each pending request to the browser that started it.
             BoundedAuthorizationRequestRepository authorizationRequests =
-                    new BoundedAuthorizationRequestRepository(secureCookies);
+                    new BoundedAuthorizationRequestRepository(sessionCookie.secure());
             http.oauth2Login(oauth2 -> {
                 oauth2.loginPage(LOGIN_PAGE)
                         .authorizationEndpoint(endpoint ->
                                 endpoint.authorizationRequestRepository(authorizationRequests))
                         .authorizedClientRepository(new DiscardingAuthorizedClientRepository())
-                        .successHandler(loginSuccessRedirect())
+                        .successHandler(startSession(sessions, profiles, sessionCookie))
                         .failureHandler(loginFailureRedirect());
                 // GitHub is plain OAuth2 and its /user returns a login, a name, an avatar
                 // and an email even at no scope; keep only the account id (design §1.5).
@@ -291,6 +308,30 @@ public class ProfileSecurityConfig {
     }
 
     /**
+     * A completed login starts a stored session. Its id is always new, and whatever
+     * session the browser came with is ended, so a planted cookie is never adopted
+     * (session fixation). If the session cannot be stored nobody is signed in, and the
+     * browser goes back to the SPA's sign-in error like any other failed login.
+     */
+    private static AuthenticationSuccessHandler startSession(
+            ProfileSessions sessions, ProfileResolver profiles, SessionCookie cookie) {
+        AuthenticationSuccessHandler toTheMap = loginSuccessRedirect();
+        return (request, response, login) -> {
+            String token;
+            try {
+                sessions.end(cookie.read(request));
+                token = sessions.start(profiles.resolve(login));
+            } catch (DataAccessException | TransactionException e) {
+                log.warn("sign-in: could not store the session", e);
+                relativeRedirect().sendRedirect(request, response, LOGIN_PAGE + "?error");
+                return;
+            }
+            cookie.write(response, token, ProfileSessions.ABSOLUTE_LIMIT);
+            toTheMap.onAuthenticationSuccess(request, response, login);
+        };
+    }
+
+    /**
      * A completed login always lands on the SPA at a relative {@code /}: there is no saved
      * request to return to (the request cache is off) and no {@code continue} parameter is
      * honoured, so the only redirect target is the map itself.
@@ -322,24 +363,14 @@ public class ProfileSecurityConfig {
         return failure;
     }
 
-    /**
-     * The absolute session cap (step 3b-1): a session older than
-     * {@link AbsoluteSessionFilter#ABSOLUTE_SESSION_CAP} is invalidated on the next
-     * request, whatever its idle time. Ordered ahead of Spring Security's own filter
-     * chain (registered at order {@code -100}) so an expired session cannot
-     * authenticate the request that discovers it. Only installed with the flag on;
-     * the {@link Clock} is taken from the context when present and from the system
-     * clock otherwise, so a minimal test context needs no clock bean.
-     */
+    /** The session cookie, from the container's own cookie settings. */
     @Bean
     @ConditionalOnProperty(prefix = "flighttracker.profile", name = "enabled", havingValue = "true")
-    FilterRegistrationBean<AbsoluteSessionFilter> absoluteSessionFilter(ObjectProvider<Clock> clock) {
-        AbsoluteSessionFilter filter = new AbsoluteSessionFilter(
-                AbsoluteSessionFilter.ABSOLUTE_SESSION_CAP, clock.getIfAvailable(Clock::systemUTC));
-        FilterRegistrationBean<AbsoluteSessionFilter> registration = new FilterRegistrationBean<>(filter);
-        registration.addUrlPatterns("/*");
-        registration.setOrder(-110);
-        return registration;
+    SessionCookie sessionCookie(
+            @Value("${server.servlet.session.cookie.name:FT_SESSION}") String name,
+            @Value("${server.servlet.session.cookie.secure:true}") boolean secure,
+            @Value("${server.servlet.session.cookie.same-site:lax}") SameSite sameSite) {
+        return SessionCookie.named(name, secure, sameSite);
     }
 
     /**

@@ -27,55 +27,58 @@ const row = (airborne: boolean) => ({
   airborne,
 });
 
-test("a flight number shows its schedule row; Watch lists it and badges the magnifier", async ({ page }) => {
-  await page.setViewportSize({ width: 390, height: 844 });
-  await mockFlightApi(page);
-  const queries: string[] = [];
-  await page.route("**/api/schedule/search*", (route) => {
-    queries.push(new URL(route.request().url()).search);
-    return route.fulfill({ json: [row(false)] });
+test.describe("on a phone", () => {
+  test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+
+  test("a flight number shows its schedule row; Watch lists it and badges the magnifier", async ({ page }) => {
+    await mockFlightApi(page);
+    const queries: string[] = [];
+    await page.route("**/api/schedule/search*", (route) => {
+      queries.push(new URL(route.request().url()).search);
+      return route.fulfill({ json: [row(false)] });
+    });
+    await page.goto("/");
+    await waitForMapReady(page);
+
+    // One button for search and watch: no separate watch toggle in the stack.
+    const fab = page.locator(".flight-search-fab");
+    await expect(page.getByRole("button", { name: /^Watch flights/ })).toHaveCount(0);
+    await expect(fab).toHaveAttribute("aria-label", "Search flights");
+    await expect(fab.locator(".flight-search-count")).toHaveCount(0);
+
+    await fab.click();
+    await expect(page.locator(".flight-search-panel")).toHaveAttribute("role", "dialog");
+    // "Point at a plane" heads the panel, above the flight-number field, so the
+    // results and the growing watch list never push it below the fold.
+    const pick = (await page.locator(".point-pick-button").boundingBox())!;
+    const field = (await page.getByRole("textbox", { name: "Flight number" }).boundingBox())!;
+    expect(pick.y + pick.height).toBeLessThanOrEqual(field.y);
+    expect(pick.y + pick.height).toBeLessThanOrEqual(844);
+    const hit = await searchFlight(page, "Sk527", "SK527 ARN → LHR");
+    await expect(hit).toContainText("SK527 ARN → LHR");
+    await expect(hit).toContainText("gate F58");
+    await expect(hit).toContainText("Scheduled");
+    await expect(hit.locator(".flight-search-goto")).toHaveCount(0); // not airborne
+    expect(queries[0]).toContain("flight=Sk527");
+
+    await hit.getByRole("button", { name: "Watch", exact: true }).click();
+    await expect(hit.getByRole("button", { name: "Watching", exact: true })).toBeDisabled();
+    const item = page.locator(".flight-search-item");
+    await expect(item).toContainText("SK527 ARN → LHR");
+    await expect(item.locator(".flight-search-ground")).toHaveText("not airborne yet");
+    await expect(fab.locator(".flight-search-count")).toHaveText("1");
+
+    // The badge and its label stay on the magnifier once the panel is closed.
+    await page.locator(".flight-search-panel-close").click();
+    await expect(fab).toHaveAttribute("aria-label", "Search flights, 1 watched");
+    await expect(fab.locator(".flight-search-count")).toBeVisible();
+
+    // Removing it from the list clears the badge.
+    await fab.click();
+    await item.getByRole("button", { name: "Stop watching SK527" }).click();
+    await expect(item).toHaveCount(0);
+    await expect(fab.locator(".flight-search-count")).toHaveCount(0);
   });
-  await page.goto("/");
-  await waitForMapReady(page);
-
-  // One button for search and watch: no separate watch toggle in the stack.
-  const fab = page.locator(".flight-search-fab");
-  await expect(page.getByRole("button", { name: /^Watch flights/ })).toHaveCount(0);
-  await expect(fab).toHaveAttribute("aria-label", "Search flights");
-  await expect(fab.locator(".flight-search-count")).toHaveCount(0);
-
-  await fab.click();
-  await expect(page.locator(".flight-search-panel")).toHaveAttribute("role", "dialog");
-  // "Point at a plane" heads the panel, above the flight-number field, so the
-  // results and the growing watch list never push it below the fold.
-  const pick = (await page.locator(".point-pick-button").boundingBox())!;
-  const field = (await page.getByRole("textbox", { name: "Flight number" }).boundingBox())!;
-  expect(pick.y + pick.height).toBeLessThanOrEqual(field.y);
-  expect(pick.y + pick.height).toBeLessThanOrEqual(844);
-  const hit = await searchFlight(page, "Sk527", "SK527 ARN → LHR");
-  await expect(hit).toContainText("SK527 ARN → LHR");
-  await expect(hit).toContainText("gate F58");
-  await expect(hit).toContainText("Scheduled");
-  await expect(hit.locator(".flight-search-goto")).toHaveCount(0); // not airborne
-  expect(queries[0]).toContain("flight=Sk527");
-
-  await hit.getByRole("button", { name: "Watch", exact: true }).click();
-  await expect(hit.getByRole("button", { name: "Watching", exact: true })).toBeDisabled();
-  const item = page.locator(".flight-search-item");
-  await expect(item).toContainText("SK527 ARN → LHR");
-  await expect(item.locator(".flight-search-ground")).toHaveText("not airborne yet");
-  await expect(fab.locator(".flight-search-count")).toHaveText("1");
-
-  // The badge and its label stay on the magnifier once the panel is closed.
-  await page.locator(".flight-search-panel-close").click();
-  await expect(fab).toHaveAttribute("aria-label", "Search flights, 1 watched");
-  await expect(fab.locator(".flight-search-count")).toBeVisible();
-
-  // Removing it from the list clears the badge.
-  await fab.click();
-  await item.getByRole("button", { name: "Stop watching SK527" }).click();
-  await expect(item).toHaveCount(0);
-  await expect(fab.locator(".flight-search-count")).toHaveCount(0);
 });
 
 test("an airborne schedule result offers Go to, which selects its plane", async ({ page }) => {

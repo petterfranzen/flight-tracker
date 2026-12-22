@@ -1,8 +1,12 @@
 import { h } from "./h";
+import { isTouchDevice } from "./touchDevice";
 import "../components/InstallPrompt.css";
 
 /**
  * "Install app" control and the iOS home-screen hint (#85).
+ *
+ * Phones and tablets only (touchDevice.ts): desktop browsers have their own
+ * install button, so there the event is left alone.
  *
  * Shown only when the browser actually offers an install:
  *  - Chrome/Edge/Android fire `beforeinstallprompt`; we keep the event and
@@ -59,7 +63,7 @@ function writeFlag(key: string): void {
 }
 
 export function mount(root: HTMLElement): () => void {
-  if (isStandalone()) return () => {};
+  if (!isTouchDevice() || isStandalone()) return () => {};
 
   let deferred: InstallPromptEvent | null = null;
   let el: HTMLElement | null = null;

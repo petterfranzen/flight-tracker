@@ -28,6 +28,8 @@ import { LIVE_FIXTURE, mockFlightApi, setMapView, waitForMapReady, waitForPlanes
 test.describe.configure({ timeout: 120_000 });
 
 const PHONE = { width: 390, height: 844 };
+// The button only exists on a touch device (ui/touchDevice.ts).
+test.use({ viewport: PHONE, hasTouch: true, isMobile: true });
 const USER = { latitude: 59.2, longitude: 18.3 };
 
 /** A fixture plane; `state` is the live snapshot's TrackState, absent on partial sources. */
@@ -83,7 +85,6 @@ function capFixture(now: number): PointPickPlane[] {
 }
 
 async function openWithTraffic(page: Page, buildFixture: (now: number) => PointPickPlane[] = pointPickFixture): Promise<void> {
-  await page.setViewportSize(PHONE);
   await mockFlightApi(page);
   // Registered after mockFlightApi's own /live route, so this one wins.
   const fixture = buildFixture(Date.now());

@@ -3,6 +3,7 @@ import type { LiveMarker } from "../types/flight";
 import { activateModal, type ModalHandle } from "./a11y";
 import { closeControlPanel } from "./controlStack";
 import { h, clear } from "./h";
+import { isTouchDevice } from "./touchDevice";
 import "../components/PointPick.css";
 
 /**
@@ -128,8 +129,12 @@ function cameraIcon(): SVGElement {
  * a stack that already fills the left edge. `livePlanes` returns the aircraft
  * the app holds right now (the drawn markers and the overview set); it is
  * read on every update, so the list follows the live state.
+ *
+ * Mounts nothing on desktop (touchDevice.ts): there is no phone to point.
  */
 export function mount(root: HTMLElement, store: AppStore, livePlanes: () => Iterable<LiveMarker>): () => void {
+  if (!isTouchDevice()) return () => {};
+
   const button = h(
     "button",
     { type: "button", className: "point-pick-button", "aria-haspopup": "dialog", onClick: () => open() },

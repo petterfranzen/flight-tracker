@@ -3,6 +3,7 @@ package com.flighttracker.profile;
 import com.flighttracker.config.SqliteDataSourceConfig;
 import com.flighttracker.repository.FavoriteRepository;
 import com.flighttracker.repository.ProfileRepository;
+import com.flighttracker.repository.ProfileSessionRepository;
 import com.flighttracker.repository.WatchedFlightRepository;
 import com.flighttracker.repository.WatchedFlightRepository.Key;
 import org.junit.jupiter.api.AfterEach;
@@ -44,6 +45,7 @@ class ProfileServiceIntegrationTest {
     private JdbcClient jdbc;
     private ProfileRepository profiles;
     private FavoriteRepository favorites;
+    private ProfileSessionRepository sessions;
     private WatchedFlightRepository watched;
 
     @BeforeEach
@@ -56,6 +58,7 @@ class ProfileServiceIntegrationTest {
         Clock clock = Clock.fixed(NOW, ZoneOffset.UTC);
         profiles = new ProfileRepository(jdbc, clock);
         favorites = new FavoriteRepository(jdbc, clock);
+        sessions = new ProfileSessionRepository(jdbc);
         watched = new WatchedFlightRepository(jdbc, clock);
     }
 
@@ -65,12 +68,12 @@ class ProfileServiceIntegrationTest {
     }
 
     private ProfileService service() {
-        return new ProfileService(profiles, favorites, watched,
+        return new ProfileService(profiles, favorites, watched, sessions,
                 new TransactionTemplate(new DataSourceTransactionManager(dataSource)));
     }
 
     private ProfileService service(ProfileRepository profilesOverride) {
-        return new ProfileService(profilesOverride, favorites, watched,
+        return new ProfileService(profilesOverride, favorites, watched, sessions,
                 new TransactionTemplate(new DataSourceTransactionManager(dataSource)));
     }
 

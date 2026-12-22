@@ -3,6 +3,8 @@ package com.flighttracker.profile;
 import com.flighttracker.model.Profile;
 import com.flighttracker.repository.ProfileRepository;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.security.core.Authentication;
+import org.springframework.security.oauth2.client.authentication.OAuth2AuthenticationToken;
 import org.springframework.stereotype.Service;
 
 import java.security.SecureRandom;
@@ -58,6 +60,19 @@ public class ProfileResolver {
     }
 
     /**
+     * The caller's profile: the one a stored session already names, or, for a login
+     * still carrying the provider's answer, the one {@link #resolve(String, String)}
+     * finds or creates.
+     */
+    public Profile resolve(Authentication authentication) {
+        if (authentication instanceof ProfileAuthentication session) {
+            return touchIfDue(session.profile());
+        }
+        OAuth2AuthenticationToken login = (OAuth2AuthenticationToken) authentication;
+        return resolve(login.getAuthorizedClientRegistrationId(), login.getName());
+    }
+
+    /**
      * The profile for this login, creating it on first sight. A second login
      * for the same (provider, subject) returns the same id, and last_seen_at
      * moves at most once a day.
@@ -71,20 +86,29 @@ public class ProfileResolver {
         Profile existing = profiles.findByProviderAndSubjectHash(provider, hash)
                 .orElseThrow(() -> new IllegalStateException(
                         "profile for provider " + provider + " was gone right after its insert"));
-        if (!isTouchDue(existing, clock.instant())) {
-            return existing;
+        return touchIfDue(existing);
+    }
+
+    private Profile touchIfDue(Profile profile) {
+        if (!isTouchDue(profile, clock.instant())) {
+            return profile;
         }
-        profiles.touch(existing.id());
-        return profiles.findById(existing.id()).orElse(existing);
+        profiles.touch(profile.id());
+        return profiles.findById(profile.id()).orElse(profile);
     }
 
     /**
-     * The profile for this login if one exists, without creating it or touching
+     * The caller's profile if one exists, without creating it or touching
      * {@code last_seen_at}: the account delete (5c-2) must not insert a row just
      * to remove it.
      */
-    public Optional<Profile> find(String provider, String subject) {
-        return profiles.findByProviderAndSubjectHash(provider, subjectHash.of(provider, subject));
+    public Optional<Profile> find(Authentication authentication) {
+        if (authentication instanceof ProfileAuthentication session) {
+            return Optional.of(session.profile());
+        }
+        OAuth2AuthenticationToken login = (OAuth2AuthenticationToken) authentication;
+        String provider = login.getAuthorizedClientRegistrationId();
+        return profiles.findByProviderAndSubjectHash(provider, subjectHash.of(provider, login.getName()));
     }
 
     private static boolean isTouchDue(Profile profile, Instant now) {

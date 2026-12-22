@@ -2,8 +2,6 @@ package com.flighttracker.config;
 
 import com.flighttracker.controller.ProfileController;
 import com.flighttracker.profile.ProfileProperties;
-import com.flighttracker.profile.ProfileReader;
-import com.flighttracker.profile.ProfileSnapshot;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.SpringBootConfiguration;
@@ -12,16 +10,12 @@ import org.springframework.boot.context.properties.EnableConfigurationProperties
 import org.springframework.boot.jdbc.autoconfigure.DataSourceAutoConfiguration;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Import;
 import org.springframework.security.oauth2.client.registration.ClientRegistration;
 import org.springframework.security.oauth2.client.registration.ClientRegistrationRepository;
 import org.springframework.test.web.servlet.MockMvc;
 
-import java.util.List;
 
-import static org.mockito.ArgumentMatchers.anyString;
-import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.oidcLogin;
 import static org.hamcrest.Matchers.containsString;
@@ -60,22 +54,8 @@ class ProfileOidcLoginMockMvcTest {
     @SpringBootConfiguration
     @EnableAutoConfiguration(exclude = DataSourceAutoConfiguration.class)
     @EnableConfigurationProperties({ProfileProperties.class, OAuthClientProperties.class})
-    @Import({ProfileSecurityConfig.class, OAuthClientConfig.class, ProfileController.class})
+    @Import({ProfileSecurityConfig.class, OAuthClientConfig.class, ProfileController.class, ProfileStoreTestConfig.class})
     static class MinimalApp {
-
-        /**
-         * The read the endpoint delegates to, stubbed: this test owns the session
-         * and the provider id it yields, while the real read against real rows is
-         * pinned in {@link ProfileReadMockMvcTest}. Echoing the provider back keeps
-         * the assertion below honest about what the controller extracted.
-         */
-        @Bean
-        ProfileReader profileReader() {
-            ProfileReader reader = mock(ProfileReader.class);
-            when(reader.read(anyString(), anyString()))
-                    .thenAnswer(call -> new ProfileSnapshot(call.getArgument(0), List.of(), List.of()));
-            return reader;
-        }
     }
 
     @Autowired

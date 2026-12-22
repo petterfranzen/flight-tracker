@@ -3,6 +3,7 @@ package com.flighttracker.profile;
 import com.flighttracker.config.SqliteDataSourceConfig;
 import com.flighttracker.profile.ProfileLimitException.Reason;
 import com.flighttracker.repository.FavoriteRepository;
+import com.flighttracker.repository.ProfileRepository;
 import com.flighttracker.repository.WatchedFlightRepository;
 import com.flighttracker.repository.WatchedFlightRepository.Key;
 import org.junit.jupiter.api.AfterEach;
@@ -45,6 +46,9 @@ class ProfileLimitsIntegrationTest {
         Clock clock = Clock.fixed(Instant.parse("2026-10-01T12:00:00Z"), ZoneOffset.UTC);
         favorites = new FavoriteRepository(jdbc, clock);
         watched = new WatchedFlightRepository(jdbc, clock);
+        ProfileRepository profiles = new ProfileRepository(jdbc, clock);
+        profiles.insertIfAbsent("p1", "google", "hash-p1");
+        profiles.insertIfAbsent("p2", "google", "hash-p2");
     }
 
     @AfterEach
