@@ -35,7 +35,7 @@ class AuthProvidersMockMvcTest {
     @EnableAutoConfiguration(exclude = DataSourceAutoConfiguration.class)
     @EnableConfigurationProperties({ProfileProperties.class, OAuthClientProperties.class})
     @Import({ProfileSecurityConfig.class, OAuthClientConfig.class, ProfileController.class,
-            AuthProvidersController.class})
+            AuthProvidersController.class, ProfileStoreTestConfig.class})
     static class MinimalApp {
     }
 

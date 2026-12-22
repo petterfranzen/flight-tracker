@@ -7,10 +7,12 @@ import com.flighttracker.profile.ProfileProperties;
 import com.flighttracker.profile.ProfileReader;
 import com.flighttracker.profile.ProfileResolver;
 import com.flighttracker.profile.ProfileService;
+import com.flighttracker.profile.ProfileSessions;
 import com.flighttracker.profile.ProfileWriteRateLimiter;
 import com.flighttracker.profile.SubjectHash;
 import com.flighttracker.repository.FavoriteRepository;
 import com.flighttracker.repository.ProfileRepository;
+import com.flighttracker.repository.ProfileSessionRepository;
 import com.flighttracker.repository.WatchedFlightRepository;
 import jakarta.servlet.http.Cookie;
 import org.junit.jupiter.api.BeforeEach;
@@ -85,7 +87,8 @@ class ProfileMergeIntegrationTest {
     @EnableAutoConfiguration(exclude = DataSourceAutoConfiguration.class)
     @EnableConfigurationProperties({ProfileProperties.class, OAuthClientProperties.class})
     @Import({ProfileSecurityConfig.class, OAuthClientConfig.class, ProfileDataController.class, SessionSignOut.class,
-            ProfileResolver.class, SubjectHash.class, ProfileRepository.class, FavoriteRepository.class,
+            ProfileResolver.class, SubjectHash.class, ProfileRepository.class, ProfileSessionRepository.class, ProfileSessions.class,
+            FavoriteRepository.class,
             WatchedFlightRepository.class, ProfileService.class, ProfileReader.class,
             ProfileWriteRateLimiter.class})
     static class MinimalApp {

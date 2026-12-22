@@ -2,6 +2,7 @@ package com.flighttracker.profile;
 
 import com.flighttracker.repository.FavoriteRepository;
 import com.flighttracker.repository.ProfileRepository;
+import com.flighttracker.repository.ProfileSessionRepository;
 import com.flighttracker.repository.WatchedFlightRepository;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -24,15 +25,18 @@ public class ProfileService {
     private final ProfileRepository profiles;
     private final FavoriteRepository favorites;
     private final WatchedFlightRepository watchedFlights;
+    private final ProfileSessionRepository sessions;
     private final TransactionTemplate transactionTemplate;
 
     public ProfileService(ProfileRepository profiles,
                           FavoriteRepository favorites,
                           WatchedFlightRepository watchedFlights,
+                          ProfileSessionRepository sessions,
                           TransactionTemplate transactionTemplate) {
         this.profiles = profiles;
         this.favorites = favorites;
         this.watchedFlights = watchedFlights;
+        this.sessions = sessions;
         this.transactionTemplate = transactionTemplate;
     }
 
@@ -59,15 +63,16 @@ public class ProfileService {
     }
 
     /**
-     * Erases a profile and everything attached to it (erasure, design §2.1),
-     * in one transaction. Returns true when a profile row was actually deleted,
-     * false when there was nothing to delete — the API answers 204 either way,
-     * so a caller cannot probe for existence.
+     * Erases a profile and everything attached to it (erasure, design §2.1), its
+     * sessions in every browser included, in one transaction. Returns true when a
+     * profile row was actually deleted, false when there was nothing to delete —
+     * the API answers 204 either way, so a caller cannot probe for existence.
      */
     public boolean deleteProfile(String profileId) {
         Boolean deleted = transactionTemplate.execute(status -> {
             favorites.deleteAllForProfile(profileId);
             watchedFlights.deleteAllForProfile(profileId);
+            sessions.deleteAllForProfile(profileId);
             return profiles.deleteById(profileId) > 0;
         });
         return Boolean.TRUE.equals(deleted);

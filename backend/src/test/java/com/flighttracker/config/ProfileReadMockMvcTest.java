@@ -4,9 +4,11 @@ import com.flighttracker.controller.ProfileController;
 import com.flighttracker.profile.ProfileProperties;
 import com.flighttracker.profile.ProfileReader;
 import com.flighttracker.profile.ProfileResolver;
+import com.flighttracker.profile.ProfileSessions;
 import com.flighttracker.profile.SubjectHash;
 import com.flighttracker.repository.FavoriteRepository;
 import com.flighttracker.repository.ProfileRepository;
+import com.flighttracker.repository.ProfileSessionRepository;
 import com.flighttracker.repository.WatchedFlightRepository;
 import com.flighttracker.repository.WatchedFlightRepository.Key;
 import org.junit.jupiter.api.Test;
@@ -73,7 +75,8 @@ class ProfileReadMockMvcTest {
     @EnableConfigurationProperties({ProfileProperties.class, OAuthClientProperties.class})
     @Import({ProfileSecurityConfig.class, OAuthClientConfig.class, ProfileController.class,
             ProfileResolver.class, SubjectHash.class, ProfileReader.class,
-            ProfileRepository.class, FavoriteRepository.class, WatchedFlightRepository.class})
+            ProfileRepository.class, ProfileSessionRepository.class, ProfileSessions.class,
+            FavoriteRepository.class, WatchedFlightRepository.class})
     static class MinimalApp {
 
         /** A throwaway SQLite file; the app's own schema.sql runs against it at startup. */
