@@ -5,7 +5,9 @@ import type { AppStore, ProfileState } from "../state/appState";
 import {
   deleteAccount,
   fetchProviders,
+  hasMerged,
   hasSession,
+  hasUnmerged,
   initProfile,
   isSignedIn,
   leftoverCount,
@@ -187,11 +189,14 @@ export function mount(stack: HTMLElement, header: HTMLElement, onState: (state: 
     open = next;
     confirming = false;
     discardUnsent = false;
-    status.textContent = "";
     render();
+    status.textContent =
+      next && hasUnmerged()
+        ? "Some favourites or watched flights here are not saved to your account yet. They stay in this browser and are tried again the next time you open the app."
+        : "";
     if (next) {
       document.addEventListener("pointerdown", onPointerDown, true);
-      const first = menu.querySelector<HTMLElement>(".profile-menu-item");
+      const first = menu.querySelector<HTMLElement>(asking() ? ".profile-menu-close" : ".profile-menu-item");
       if (isPhone()) {
         menu.setAttribute("aria-modal", "true");
         trap = activateModal(menu, { onEscape: close, returnTo: opener, initial: first });
@@ -243,8 +248,32 @@ export function mount(stack: HTMLElement, header: HTMLElement, onState: (state: 
     return h("button", { type: "button", className: "profile-menu-item profile-menu-sign-out", onClick: () => void signOut() }, "Sign out");
   }
 
-  function answerLeftovers(add: boolean): Promise<void> {
-    return run(async () => (await takeLeftovers(add), true), "");
+  /** Whether the menu asks about what an earlier session left. */
+  function asking(): boolean {
+    return isSignedIn() && leftoverCount() > 0;
+  }
+
+  /** Closes the menu at once, and opens it again only to say that the account did not take them. */
+  async function answerLeftovers(add: boolean): Promise<void> {
+    const answered = takeLeftovers(add);
+    close();
+    if (await answered) return;
+    openMenu();
+    if (!isSignedIn()) status.textContent = "Your session had ended. Sign in to add what is kept here.";
+  }
+
+  function leftoverItems(): HTMLElement[] {
+    const left = leftoverCount();
+    const one = left === 1;
+    return [
+      h(
+        "p",
+        { className: "profile-menu-confirm" },
+        `This browser has ${left} ${one ? "favourite or watched flight" : "favourites or watched flights"} left from an earlier sign-in, never saved to an account. ${one ? "It" : "They"} may be someone else's. Add ${one ? "it" : "them"} to this account?`,
+      ),
+      h("button", { type: "button", className: "profile-menu-item", onClick: () => void answerLeftovers(true) }, "Add to this account"),
+      h("button", { type: "button", className: "profile-menu-item", onClick: () => void answerLeftovers(false) }, "No, remove from this browser"),
+    ];
   }
 
   function signedInItems(provider: string | null): HTMLElement[] {
@@ -268,21 +297,9 @@ export function mount(stack: HTMLElement, header: HTMLElement, onState: (state: 
         h("button", { type: "button", className: "profile-menu-item", onClick: () => { confirming = false; render(); } }, "Cancel"),
       ];
     }
-    const left = leftoverCount();
-    if (left > 0) {
-      return [
-        h(
-          "p",
-          { className: "profile-menu-confirm" },
-          `${left} ${left === 1 ? "favourite or watched flight was" : "favourites or watched flights were"} never saved when an earlier session in this browser ended. Add ${left === 1 ? "it" : "them"} to this account?`,
-        ),
-        h("button", { type: "button", className: "profile-menu-item", onClick: () => void answerLeftovers(true) }, "Add to this account"),
-        h("button", { type: "button", className: "profile-menu-item", onClick: () => void answerLeftovers(false) }, "No, remove from this browser"),
-        signOutButton(),
-      ];
-    }
     return [
-      h("p", { className: "profile-menu-sub" }, `Synced to your ${providerName(provider)} account.`),
+      ...(asking() ? leftoverItems() : []),
+      ...(hasMerged() ? [h("p", { className: "profile-menu-sub" }, `Synced to your ${providerName(provider)} account.`)] : []),
       h("a", { className: "profile-menu-item", href: "/api/profile/export", download: "flight-tracker-profile.json" }, "Export my data"),
       signOutButton(),
       h(

@@ -376,6 +376,26 @@ test("a 429 keeps the write queued and sends nothing for a minute, then everythi
   await expect.poll(() => stored(page, QUEUE_KEY)).toBeNull();
 });
 
+test("a change made while the sign-out is on its way is set aside, not lost", async ({ page }) => {
+  await signedIn(page, () => 503);
+  let release = () => {};
+  const held = new Promise<void>((resolve) => (release = resolve));
+  let logouts = 0;
+  await page.route("**/api/auth/logout", async (route) => {
+    logouts++;
+    await held;
+    return route.fulfill({ status: 204 });
+  });
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const done = page.evaluate(() => (window as any).__t.profile.signOutRemote());
+  await expect.poll(() => logouts).toBe(1);
+  await toggleAircraft(page, LOCAL_AIRCRAFT);
+  release();
+  expect(await done).toBe("done");
+  expect(await stored(page, AIRCRAFT_KEY)).toEqual([]);
+  expect(await stored(page, LEFT_KEY)).toMatchObject({ favorites: [{ itemKey: "4aad15" }] });
+});
+
 for (const [name, call] of [["signing out", "signOutRemote"], ["deleting the account", "deleteAccount"]]) {
   test(`${name} before the first merge went through leaves nothing the account has`, async ({ page }) => {
     await page.route("**/api/profile", (route) =>

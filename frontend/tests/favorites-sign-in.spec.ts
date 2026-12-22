@@ -325,19 +325,114 @@ for (const viewport of [DESKTOP, PHONE]) {
       await page.reload();
       await ready(page);
       const menu = page.getByRole("dialog", { name: "Signed in with Google" });
-      await expect(menu).toContainText("1 favourite or watched flight was never saved");
+      await expect(menu).toContainText("1 favourite or watched flight left from an earlier sign-in");
+      await expect(menu).toContainText("may be someone else's");
+      // Enter by reflex adds nothing, and the account's other actions stay within reach.
+      await expect(menu.getByRole("button", { name: "Close" })).toBeFocused();
+      await expect(menu.getByRole("link", { name: "Export my data" })).toBeInViewport();
+      await expect(menu.getByRole("button", { name: "Delete account" })).toBeInViewport();
       await page.screenshot({ path: test.info().outputPath(`leftovers-${viewport.width}px.png`) });
       expect(profile.favorites.size).toBe(0);
 
       await menu.getByRole("button", { name: answer }).click();
       await expect(menu).toBeHidden();
       expect(await page.evaluate((key) => localStorage.getItem(key), LEFT_KEY)).toBeNull();
-      expect([...profile.favorites.keys()]).toEqual(answer.startsWith("Add") ? [`aircraft|${target.icao24}`] : []);
+      await expect.poll(() => [...profile.favorites.keys()]).toEqual(answer.startsWith("Add") ? [`aircraft|${target.icao24}`] : []);
       await favoritesButton(page).click();
       await expect(page.locator(".favorites-panel-item")).toHaveCount(profile.favorites.size);
     });
   }
 }
+
+const LEFT_AIRCRAFT = { icao24: "abc123", registration: "SE-LEF", callsign: "LEF1" };
+
+/** Signed in with something an earlier session left, and the question about it showing. */
+async function askedAboutLeftover(page: Page, viewport: { width: number; height: number }): Promise<{ profile: MockProfile; menu: Locator }> {
+  const profile = await mockSignIn(page, LISTS);
+  await page.addInitScript(
+    ([key, value]) => {
+      if (sessionStorage.getItem("seeded:left")) return;
+      sessionStorage.setItem("seeded:left", "1");
+      localStorage.setItem(key, value);
+    },
+    [LEFT_KEY, JSON.stringify({ favorites: [{ kind: "aircraft", itemKey: LEFT_AIRCRAFT.icao24, data: LEFT_AIRCRAFT }], watched: [{ flightNumber: "SK1", flightDate: "2026-11-08", airport: "ARN", label: null }] })],
+  );
+  await boot(page, viewport);
+  const menu = page.getByRole("dialog", { name: "Signed in with Google" });
+  await expect(menu).toContainText("2 favourites or watched flights left");
+  return { profile, menu };
+}
+
+for (const viewport of [DESKTOP, PHONE]) {
+  test(`favourites and watches changed while leftovers are being added at ${viewport.width}px all survive`, async ({ page }) => {
+    const { profile, menu } = await askedAboutLeftover(page, viewport);
+    let release = () => {};
+    const held = new Promise<void>((resolve) => (release = resolve));
+    let gets = 0;
+    await page.route("**/api/profile", async (route) => {
+      gets++;
+      await held;
+      return route.fallback();
+    });
+    await menu.getByRole("button", { name: "Add to this account" }).click();
+    await expect(menu).toBeHidden();
+    await expect.poll(() => gets).toBe(1);
+
+    await openSearch(page);
+    await page.route("**/api/schedule/search*", (route) => route.fulfill({ json: [{ ...SCHEDULE_ROW, flightNumber: "SK900" }] }));
+    await (await searchFlight(page, "SK900", "SK900 ARN → LHR")).getByRole("button", { name: "Watch", exact: true }).click();
+    if (isPhone(page)) await page.locator(".flight-search-panel-close").click();
+    await openDossier(page);
+    await favoriteToggle(page).click();
+    await expect(favoriteToggle(page)).toHaveAttribute("aria-pressed", "true");
+    release();
+
+    await expect.poll(() => [...profile.favorites.keys()].sort()).toEqual([AIRCRAFT, target, LEFT_AIRCRAFT].map((a) => `aircraft|${a.icao24}`).sort());
+    await expect.poll(() => [...profile.watched.keys()].map((key) => key.split("|")[0]).sort()).toEqual(["SK1", "SK527", "SK900"]);
+    const lists = await storedLists(page);
+    for (const a of [AIRCRAFT, target, LEFT_AIRCRAFT]) expect(lists[LIST_KEYS[0]]).toContain(a.icao24);
+  });
+}
+
+test("leftovers the account refuses stay in the browser, and the menu says so", async ({ page }) => {
+  const { profile, menu } = await askedAboutLeftover(page, DESKTOP);
+  await page.route("**/api/profile/merge", (route) => route.fulfill({ status: 409 }));
+  await menu.getByRole("button", { name: "Add to this account" }).click();
+  const status = menu.getByRole("status");
+  await expect(status).toContainText("not saved to your account yet");
+  await expect(menu).not.toContainText("Synced to your Google account");
+  expect(profile.favorites.size).toBe(1);
+  expect((await storedLists(page))[LIST_KEYS[0]]).toContain(LEFT_AIRCRAFT.icao24);
+  // It says so whenever the menu is opened, until they are saved.
+  await page.keyboard.press("Escape");
+  await accountButton(page).click();
+  await expect(status).toContainText("not saved to your account yet");
+
+  await page.unroute("**/api/profile/merge");
+  await page.reload();
+  await ready(page);
+  await expect.poll(() => profile.favorites.size).toBe(2);
+  await accountButton(page).click();
+  await expect(menu).toContainText("Synced to your Google account");
+  await expect(menu.locator(".profile-menu-status")).toBeEmpty();
+});
+
+test("a favourite added in another tab survives a change in this one", async ({ page, context }) => {
+  const profile = await mockSignIn(page, LISTS);
+  await boot(page, DESKTOP);
+  await openDossier(page);
+  await expect(favoritesButton(page)).toHaveText("★ Favorites (1) ▼");
+  const other = await context.newPage();
+  await other.route("**/other-tab", (route) => route.fulfill({ contentType: "text/html", body: "<!doctype html><title>t</title>" }));
+  await other.goto("/other-tab");
+  await other.evaluate(([key, value]) => localStorage.setItem(key, value), [LIST_KEYS[0], JSON.stringify([AIRCRAFT, LEFT_AIRCRAFT])]);
+  profile.favorites.set(`aircraft|${LEFT_AIRCRAFT.icao24}`, { kind: "aircraft", itemKey: LEFT_AIRCRAFT.icao24, data: LEFT_AIRCRAFT });
+
+  await expect(favoritesButton(page)).toHaveText("★ Favorites (2) ▼");
+  await favoriteToggle(page).click();
+  await expect.poll(() => profile.favorites.size).toBe(3);
+  await expect(favoritesButton(page)).toHaveText("★ Favorites (3) ▼");
+});
 
 test("a first merge that is never answered is given up on, and the controls show", async ({ page }) => {
   await page.clock.install();

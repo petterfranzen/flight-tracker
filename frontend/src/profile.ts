@@ -75,6 +75,8 @@ const LEFT_KEY = "flighttracker:profileLeft";
 /** Writes not yet accepted by the server, oldest first. */
 const QUEUE_KEY = "flighttracker:profileQueue";
 
+const LIST_KEYS = [ROUTES_KEY, AIRCRAFT_KEY, WATCHED_KEY];
+
 /** A merge answered with one of these keeps the session; the merge is retried on the next load. */
 const MERGE_REFUSED = [400, 409, 413, 429];
 
@@ -181,15 +183,16 @@ export async function deleteAccount(): Promise<boolean> {
   return endSession("DELETE", "/api/profile");
 }
 
-/** Ends the session on request: what is queued is dropped. */
+/** Ends the session on request: what is queued by now is dropped, and a change made while the server answers is set aside. */
 async function endSession(method: "POST" | "DELETE", url: string): Promise<boolean> {
+  const dropped = new Set(loadQueue().map((w) => w.id));
   // A merge that was never answered may still have been done: ask what the account has.
   if (!hasMerged()) noteAccountItems(await snapshotOf(await send("GET", "/api/profile", undefined, false)));
   const res = await send(method, url, undefined, false);
   // Signed out already will do for a sign-out, but nothing was deleted.
   if (res?.status === 401 && method === "DELETE") signOut();
   if (!res || (!res.ok && (res.status !== 401 || method === "DELETE"))) return false;
-  saveQueue([]);
+  saveQueue(loadQueue().filter((w) => !dropped.has(w.id)));
   saveNotifyState({});
   signOut();
   return true;
@@ -201,20 +204,33 @@ export function leftoverCount(): number {
   return left.favorites.length + left.watched.length;
 }
 
-/** The signed-in person's answer about them: into this account, or gone. */
-export async function takeLeftovers(add: boolean): Promise<void> {
+/** Lists here that the account has not taken (a refused or unanswered merge); tried again on the next load. */
+export function hasUnmerged(): boolean {
+  return signedIn && !syncing && !hasMerged() && localSnapshot().favorites.length + localSnapshot().watched.length > 0;
+}
+
+/** The signed-in person's answer about the leftovers: into this account, or gone. False when the account did not take them. */
+export async function takeLeftovers(add: boolean): Promise<boolean> {
   await syncing;
-  if (!signedIn) return;
+  if (!signedIn) return !add;
   const left = leftovers();
   write(LEFT_KEY, null);
-  if (!add) return onChange();
+  if (!add) {
+    onChange();
+    return true;
+  }
   // As at a first sign-in: put them in the lists here, and merge those.
   if (hasMerged()) noteAccountItems(localSnapshot());
   setSaveListener(null);
   adopt(union(localSnapshot(), left));
   setSaveListener(writeThrough);
   writeMarker(false);
-  await initProfile();
+  const synced = initProfile();
+  // Now, not when that is answered: a change made meanwhile is written from
+  // the app's own copy of the lists, which has to hold these.
+  onChange();
+  await synced;
+  return hasMerged();
 }
 
 /**
@@ -275,7 +291,9 @@ function startSession(id: string | null): void {
   listening = true;
   window.addEventListener("online", () => void (confirmed || !signedIn ? flush() : initProfile()));
   // Another tab signed out (or the site's data was cleared): this one is signed out too.
+  // It changed a list: take that in, or this tab's next change would undo it.
   window.addEventListener("storage", (e) => {
+    if (signedIn && hasSession() && e.key !== null && LIST_KEYS.includes(e.key)) return onChange();
     if (!signedIn || hasSession() || (e.key !== null && e.key !== SESSION_KEY)) return;
     setSignedOut();
     onChange();
@@ -450,7 +468,7 @@ async function sendQueued(): Promise<void> {
   }
 }
 
-function hasMerged(): boolean {
+export function hasMerged(): boolean {
   try {
     return localStorage.getItem(MERGED_KEY) !== null;
   } catch {
