@@ -612,7 +612,7 @@ function boot(): void {
   // Remember the view the user settles on, so the next visit opens there
   // (map/savedView.ts). Only a user move counts, so a flyTo or the dev tool's
   // framing never overwrites it.
-  mountSavedView(map);
+  mountSavedView(map, () => store.get("selectedId") != null);
 
   // Initial viewport report — equivalent to the original ViewportReporter's
   // own mount-time call, fired only now that every layer it can cascade

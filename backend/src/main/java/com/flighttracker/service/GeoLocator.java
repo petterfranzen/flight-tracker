@@ -24,8 +24,9 @@ import java.util.function.Function;
  * </ul>
  *
  * Pure (takes a header lookup), nothing stored or logged. Coordinates are
- * rounded to 0.1 degree. Absent, malformed or out-of-range values give empty,
- * and the caller keeps its default view.
+ * rounded to 0.1 degree. Absent, malformed or out-of-range values (and
+ * coordinates within 0.5 degrees of 0,0) give empty unless the country is
+ * known, and the caller keeps its default view.
  */
 public final class GeoLocator {
 
@@ -70,13 +71,18 @@ public final class GeoLocator {
     public static Optional<GeoPoint> fromHeaders(Function<String, String> header) {
         Double lat = number(header.apply("CF-IPLatitude"));
         Double lon = number(header.apply("CF-IPLongitude"));
-        if (lat != null && lon != null && Math.abs(lat) <= 90 && Math.abs(lon) <= 180) {
+        if (lat != null && lon != null && Math.abs(lat) <= 90 && Math.abs(lon) <= 180 && !isUnknown(lat, lon)) {
             return Optional.of(new GeoPoint(round(lat), round(lon), "city"));
         }
         String country = header.apply("CF-IPCountry");
         if (country == null) return Optional.empty();
         double[] capital = COUNTRY_CAPITALS.get(country.trim().toUpperCase(Locale.ROOT));
         return capital == null ? Optional.empty() : Optional.of(new GeoPoint(round(capital[0]), round(capital[1]), "country"));
+    }
+
+    /** 0,0 (or next to it) is a failed lookup, not a visitor in the Gulf of Guinea. */
+    private static boolean isUnknown(double lat, double lon) {
+        return Math.abs(lat) <= 0.5 && Math.abs(lon) <= 0.5;
     }
 
     private static Double number(String raw) {

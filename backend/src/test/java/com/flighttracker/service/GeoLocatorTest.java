@@ -39,6 +39,14 @@ class GeoLocatorTest {
     }
 
     @Test
+    void coordinatesAtOrNearZeroZeroCountAsUnknown() {
+        assertThat(from(Map.of("CF-IPLatitude", "0", "CF-IPLongitude", "0"))).isEmpty();
+        assertThat(from(Map.of("CF-IPLatitude", "0.4", "CF-IPLongitude", "-0.5"))).isEmpty();
+        assertThat(from(Map.of("CF-IPLatitude", "0", "CF-IPLongitude", "0", "CF-IPCountry", "SE")).orElseThrow().precision()).isEqualTo("country");
+        assertThat(from(Map.of("CF-IPLatitude", "0.2", "CF-IPLongitude", "32.6"))).isPresent(); // on the equator, far from 0,0
+    }
+
+    @Test
     void nothingUsableGivesEmpty() {
         assertThat(from(Map.of())).isEmpty();
         assertThat(from(Map.of("CF-IPCountry", "XX"))).isEmpty(); // unknown / Cloudflare's "no data" codes

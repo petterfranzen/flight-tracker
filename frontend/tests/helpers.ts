@@ -27,6 +27,12 @@ export interface FlightPositionFixture {
   agentSource: string;
 }
 
+/**
+ * Where the mocked visitor is (Stockholm), where the fixtures and the simulated
+ * worlds are. Without a location the app opens on London.
+ */
+export const TEST_HOME = { lat: 59.33, lon: 18.06 };
+
 /** One aggregated grid cell, matching backend ClusterPoint — see clustering.spec.ts. */
 export interface ClusterPointFixture {
   lat: number;
@@ -60,8 +66,9 @@ export async function mockFlightApi(
   await page.route("**/api/flights/live/count*", (route: Route) =>
     route.fulfill({ json: route.request().url().includes("active=true") ? (opts?.activeCount ?? 0) : (opts?.seenCount ?? 0) }),
   );
-  // The visitor's approximate location: none (204) unless a test supplies one.
-  await page.route("**/api/geo", (route: Route) => (opts?.geo ? route.fulfill({ json: { ...opts.geo, precision: "city" } }) : route.fulfill({ status: 204 })));
+  // The visitor's approximate location: TEST_HOME unless a test supplies another, or null for none (204).
+  const geo = opts?.geo === undefined ? TEST_HOME : opts.geo;
+  await page.route("**/api/geo", (route: Route) => (geo ? route.fulfill({ json: { ...geo, precision: "city" } }) : route.fulfill({ status: 204 })));
   // The zoomed-out fetch: top active aircraft (none by default) plus the same clusters.
   await page.route("**/api/flights/live/overview*", (route: Route) =>
     route.fulfill({ json: { planes: opts?.overviewPlanes ?? [], clusters: opts?.clusters ?? [] } }),
@@ -623,7 +630,7 @@ export async function mockDenseFleet(page: Page, n: number, centre = { lat: 51.5
   });
   await page.route("**/api/flights/*/history*", (r) => r.fulfill({ json: [] }));
   await page.route("**/api/aircraft/*", (r) => r.fulfill({ status: 404, json: null }));
-  await page.route("**/api/geo", (r) => r.fulfill({ json: null }));
+  await page.route("**/api/geo", (r) => r.fulfill({ json: { ...TEST_HOME, precision: "city" } }));
   await page.route("**/api/agents/status", (r) => r.fulfill({ json: { active: true, secondsRemaining: 300 } }));
   await page.route("**/api/agents/restart", (r) => r.fulfill({ json: { active: true, secondsRemaining: 300 } }));
   await page.route("**/api/auth/providers", (r) => r.fulfill({ json: { enabled: false } }));

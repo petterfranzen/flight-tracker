@@ -20,7 +20,10 @@ import type { FlightMap } from "./map";
  */
 
 /** The storage key; browser-local, like favorites and the watch list. */
-export const SAVED_VIEW_KEY = "flighttracker:lastView";
+export const SAVED_VIEW_KEY = "flighttracker:lastView:2";
+
+/** Views under this key may be out at sea (saved while following a plane): forgotten on sight. */
+export const OLD_SAVED_VIEW_KEY = "flighttracker:lastView";
 
 /** Older than this the view is forgotten: a trip to another city shouldn't pin the map there forever. */
 export const SAVED_VIEW_MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000;
@@ -66,6 +69,7 @@ const store = new ValueStore<SavedView>(SAVED_VIEW_KEY);
 
 /** The saved view, or null when there is none, it is malformed, or it is older than SAVED_VIEW_MAX_AGE_MS. */
 export function loadSavedView(now: number = Date.now()): SavedView | null {
+  new ValueStore(OLD_SAVED_VIEW_KEY).remove();
   const stored = store.load();
   if (!isValidView(stored)) return null;
   if (now - stored.savedAt > SAVED_VIEW_MAX_AGE_MS) return null;
@@ -94,8 +98,11 @@ export function clampInitialZoom(zoom: number): number {
  * (FlightMap.onUserMoveStart), so it is never saved. The locate button's move
  * is the same kind of programmatic drive; its GPS fix is never stored, and the
  * view it leaves is saved like any other once the user moves the map.
+ *
+ * Nothing is saved while an aircraft is selected (the camera is then on the
+ * plane, often over an ocean, not on a place of the user's).
  */
-export function mountSavedView(map: FlightMap): void {
+export function mountSavedView(map: FlightMap, isAircraftSelected: () => boolean): void {
   if (getMockPlaneCount() != null) return; // the dev tool frames its own view
   let userMoved = false;
   let timer: ReturnType<typeof setTimeout> | null = null;
@@ -105,11 +112,14 @@ export function mountSavedView(map: FlightMap): void {
   map.on("moveend", () => {
     if (!userMoved) return;
     userMoved = false;
+    if (isAircraftSelected()) return;
+    // Read now: a selection within the debounce would move the map off this view.
+    const centre = map.getCenter();
+    const zoom = map.getZoom();
     if (timer !== null) clearTimeout(timer);
     timer = setTimeout(() => {
       timer = null;
-      const centre = map.getCenter();
-      saveSavedView(centre.lat, centre.lon, map.getZoom());
+      saveSavedView(centre.lat, centre.lon, zoom);
     }, SAVE_DEBOUNCE_MS);
   });
 }

@@ -2,8 +2,8 @@ import type { ClusterPoint } from "../types/flight";
 
 // Where the map opens. A wide opening view (zoom 6 and out) shows nothing but
 // aggregated bubbles, which reads as broken. Instead open at a zoom where
-// individual aircraft are drawn (>= CLUSTER_FETCH_MAX_ZOOM in main.ts), over a
-// part of the world that currently has a good amount of traffic. The decision
+// individual aircraft are drawn (>= CLUSTER_FETCH_MAX_ZOOM in main.ts), around
+// the visitor, zoomed out far enough to hold some traffic. The decision
 // is made once, at boot, from one coarse world summary (the server's cluster
 // endpoint at a large grid) and is pure so it can be unit-tested.
 
@@ -20,8 +20,10 @@ export const INITIAL_ZOOM_DENSE = 9;
  * active aircraft individually, so these are not bubbles-only views).
  */
 export const LOCAL_ZOOMS = [INITIAL_ZOOM, 7, 6];
-/** Below this many planes even at the widest local zoom, the area is empty: look elsewhere. */
+/** Below this many planes even at the widest local zoom, the area is empty. */
 export const LOCAL_EMPTY_BELOW = 10;
+/** A world summary with at least this many planes is complete enough to call an area empty (not so just after a server restart). */
+export const SUMMARY_COMPLETE_MIN = 2000;
 
 export interface LatLon {
   lat: number;
@@ -53,39 +55,27 @@ function zoomFor(planes: number): number {
 }
 
 /**
- * The opening view, or null to keep the default (no usable traffic data).
- * Stays where the default centre is: the first of LOCAL_ZOOMS that has enough
- * planes (one level closer if crowded at zoom 8). Only when that area is empty
- * even at the widest local zoom does it move to the busiest window in the
- * world (at zoom 8), ties going to the one nearest the default. A sparse but
- * not empty area keeps the default view.
+ * The opening view around `center`: the first of LOCAL_ZOOMS that has enough
+ * planes (one level closer if crowded at zoom 8), else the widest of them. It
+ * never leaves the area, however quiet: a jump elsewhere could open over the
+ * ocean for a visitor who is nowhere near it.
  */
-export function pickInitialView(clusters: ClusterPoint[], defaultCenter: LatLon, viewport: { width: number; height: number }): InitialView | null {
-  let widest = 0;
-  for (const zoom of LOCAL_ZOOMS) {
-    const here = planesInWindow(clusters, defaultCenter, zoom, viewport);
-    widest = here;
-    if (here >= INITIAL_MIN_PLANES) return { ...defaultCenter, zoom: zoom === INITIAL_ZOOM ? zoomFor(here) : zoom, planes: here };
+export function pickInitialView(clusters: ClusterPoint[], center: LatLon, viewport: { width: number; height: number }): InitialView {
+  let zoom = INITIAL_ZOOM;
+  let planes = 0;
+  for (zoom of LOCAL_ZOOMS) {
+    planes = planesInWindow(clusters, center, zoom, viewport);
+    if (planes >= INITIAL_MIN_PLANES) return { ...center, zoom: zoom === INITIAL_ZOOM ? zoomFor(planes) : zoom, planes };
   }
-  if (widest >= LOCAL_EMPTY_BELOW) return null;
-  return busiestWindow(clusters, defaultCenter, viewport);
+  return { ...center, zoom, planes };
 }
 
-/** Whether a window of `planes` at `dist` from the default beats the best so far: more planes, or as many and nearer. */
-function isBetter(planes: number, dist: number, best: { view: InitialView; dist: number } | null): boolean {
-  if (!best || planes > best.view.planes) return true;
-  return planes === best.view.planes && dist < best.dist;
-}
-
-/** The busiest window in the world at INITIAL_ZOOM with enough planes, ties going to the one nearest the default; null if none. */
-function busiestWindow(clusters: ClusterPoint[], defaultCenter: LatLon, viewport: { width: number; height: number }): InitialView | null {
-  let best: { view: InitialView; dist: number } | null = null;
-  for (const c of clusters) {
-    const candidate = { lat: c.lat, lon: c.lon };
-    const planes = planesInWindow(clusters, candidate, INITIAL_ZOOM, viewport);
-    if (planes < INITIAL_MIN_PLANES) continue;
-    const dist = Math.hypot(c.lat - defaultCenter.lat, c.lon - defaultCenter.lon);
-    if (isBetter(planes, dist, best)) best = { view: { ...candidate, zoom: zoomFor(planes), planes }, dist };
-  }
-  return best ? best.view : null;
+/**
+ * Whether `center` has nothing to show in a world summary that is otherwise
+ * complete: a remembered view like that (the open ocean) is not worth
+ * reopening. A thin summary (a server just restarted) says nothing.
+ */
+export function looksDeserted(clusters: ClusterPoint[], center: LatLon, viewport: { width: number; height: number }): boolean {
+  const total = clusters.reduce((n, c) => n + c.count, 0);
+  return total >= SUMMARY_COMPLETE_MIN && planesInWindow(clusters, center, LOCAL_ZOOMS[LOCAL_ZOOMS.length - 1], viewport) < LOCAL_EMPTY_BELOW;
 }

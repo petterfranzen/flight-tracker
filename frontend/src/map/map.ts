@@ -10,9 +10,9 @@ import { beats } from "./hit";
 // further in.
 export const SELECTED_MIN_ZOOM = 10;
 
-// Where the map starts when nothing better is known (see map/initialView.ts,
-// which moves it to where the traffic is once the first data arrives).
-export const DEFAULT_VIEW = { lat: 59.33, lon: 18.06, zoom: 6 };
+// Where the map starts when nothing better is known: London (see
+// map/openingView.ts, which moves it to the visitor when it knows where that is).
+export const DEFAULT_VIEW = { lat: 51.5, lon: -0.12, zoom: 6 };
 
 // A selected aircraft that is on the ground and moving slower than this
 // (taxiing, parked, pushing back — not a landing roll) gets a much closer
