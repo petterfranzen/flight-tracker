@@ -20,6 +20,8 @@ export default defineConfig({
   build: {
     chunkSizeWarningLimit: 1_000,
     rollupOptions: {
+      // The map, and the privacy page (served at /privacy), which needs neither the map nor JavaScript.
+      input: { index: "index.html", privacy: "privacy.html" },
       output: {
         // Vite 8 (rolldown) rejects the object form here ("Expected Function
         // but received Object"); the function form keeps maplibre-gl in its

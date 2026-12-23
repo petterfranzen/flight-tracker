@@ -51,7 +51,7 @@ class BoundedAuthorizationRequestRepositoryTest {
         MockHttpServletResponse started = response();
         repository.saveAuthorizationRequest(request(state), new MockHttpServletRequest(), started);
         MockHttpServletRequest callback = callback(state);
-        callback.setCookies(started.getCookie(BoundedAuthorizationRequestRepository.COOKIE_NAME));
+        callback.setCookies(started.getCookie(BoundedAuthorizationRequestRepository.SECURE_COOKIE_NAME));
         return callback;
     }
 
@@ -65,7 +65,7 @@ class BoundedAuthorizationRequestRepositoryTest {
         MockHttpServletResponse consumed = response();
         assertThat(repository.removeAuthorizationRequest(callback, consumed))
                 .as("the callback consumes it").isNotNull();
-        assertThat(consumed.getCookie(BoundedAuthorizationRequestRepository.COOKIE_NAME).getMaxAge())
+        assertThat(consumed.getCookie(BoundedAuthorizationRequestRepository.SECURE_COOKIE_NAME).getMaxAge())
                 .as("and clears the binding cookie").isZero();
         assertThat(repository.removeAuthorizationRequest(callback, response()))
                 .as("and only once — a replayed state resolves to nothing").isNull();
@@ -78,8 +78,8 @@ class BoundedAuthorizationRequestRepositoryTest {
                 .saveAuthorizationRequest(request("state-1"), new MockHttpServletRequest(), started);
 
         String header = started.getHeader("Set-Cookie");
-        assertThat(header).startsWith(BoundedAuthorizationRequestRepository.COOKIE_NAME + "=")
-                .contains("Path=/login/oauth2/code", "Max-Age=600", "HttpOnly", "Secure", "SameSite=Lax");
+        assertThat(header).startsWith(BoundedAuthorizationRequestRepository.SECURE_COOKIE_NAME + "=")
+                .contains("Path=/;", "Max-Age=600", "HttpOnly", "Secure", "SameSite=Lax");
     }
 
     @Test
@@ -102,7 +102,7 @@ class BoundedAuthorizationRequestRepositoryTest {
                 .as("a callback carrying another login's binding cookie").isNull();
 
         MockHttpServletRequest forged = callback("state-1");
-        forged.setCookies(new Cookie(BoundedAuthorizationRequestRepository.COOKIE_NAME, "forged"));
+        forged.setCookies(new Cookie(BoundedAuthorizationRequestRepository.SECURE_COOKIE_NAME, "forged"));
         assertThat(repository.removeAuthorizationRequest(forged, response()))
                 .as("a callback carrying a made-up binding cookie").isNull();
 

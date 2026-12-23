@@ -49,6 +49,7 @@ export function mount(root: HTMLElement): () => void {
     h("li", { className: "map-legend-row" }, h("span", { className: "map-legend-swatch map-legend-swatch--selected" }), "Tracked / selected"),
     h("li", { className: "map-legend-row" }, h("span", { className: "map-legend-swatch map-legend-swatch--airport" }), "Airport"),
   );
+  const privacy = h("a", { className: "map-legend-privacy", href: "/privacy" }, "Privacy");
 
   function setOpen(next: boolean): void {
     open = next;
@@ -82,8 +83,11 @@ export function mount(root: HTMLElement): () => void {
     toggle.append(infoIcon(), " ", open ? "Hide legend ▲" : "Legend ▼");
     // Matches the original's `{open && <ul>...}` — absent from the DOM
     // when closed, not just visually hidden.
-    if (open) body.appendChild(list);
-    else if (list.parentElement) list.remove();
+    if (open) body.append(list, privacy);
+    else {
+      list.remove();
+      privacy.remove();
+    }
     syncModal();
   }
   render();

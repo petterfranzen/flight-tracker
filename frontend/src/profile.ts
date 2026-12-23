@@ -3,8 +3,7 @@
  * #84 §3). The UI is ui/profileMenu.ts (step 7).
  *
  * - Signed out (no session, the profile flag off, the endpoints absent): the
- *   app works exactly as before, from localStorage and its cookie copy
- *   (persist.ts). The one request on load is fetchProviders()'s
+ *   app works exactly as before, from localStorage (persist.ts). The one request on load is fetchProviders()'s
  *   GET /api/auth/providers, a 200 {"enabled":false} with the flag off; the UI
  *   (ui/profileMenu.ts) calls initProfile() only when it lists a provider.
  * - Signed in: GET /api/profile answers 200. On the first sign-in in this

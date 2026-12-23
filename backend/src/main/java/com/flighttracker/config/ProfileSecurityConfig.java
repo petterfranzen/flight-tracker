@@ -20,10 +20,12 @@ import org.springframework.security.config.http.SessionCreationPolicy;
 import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.security.web.authentication.AuthenticationSuccessHandler;
 import org.springframework.security.web.authentication.HttpStatusEntryPoint;
+import org.springframework.security.oauth2.client.registration.ClientRegistration;
 import org.springframework.security.oauth2.client.registration.ClientRegistrationRepository;
 import org.springframework.security.oauth2.client.userinfo.OAuth2UserRequest;
 import org.springframework.security.oauth2.client.userinfo.OAuth2UserService;
 import org.springframework.security.oauth2.core.user.OAuth2User;
+import org.springframework.security.oauth2.jwt.JwtDecoderFactory;
 import org.springframework.security.web.RedirectStrategy;
 import org.springframework.security.web.authentication.SimpleUrlAuthenticationFailureHandler;
 import org.springframework.security.web.authentication.SimpleUrlAuthenticationSuccessHandler;
@@ -269,6 +271,8 @@ public class ProfileSecurityConfig {
                 oauth2.loginPage(LOGIN_PAGE)
                         .authorizationEndpoint(endpoint ->
                                 endpoint.authorizationRequestRepository(authorizationRequests))
+                        .tokenEndpoint(token ->
+                                token.accessTokenResponseClient(SignInProviderCalls.tokenClient()))
                         .authorizedClientRepository(new DiscardingAuthorizedClientRepository())
                         .successHandler(startSession(sessions, profiles, sessionCookie))
                         .failureHandler(loginFailureRedirect());
@@ -389,6 +393,24 @@ public class ProfileSecurityConfig {
         registration.addUrlPatterns("/*");
         registration.setOrder(-105);
         return registration;
+    }
+
+    /** Caps the callbacks in progress; after the body cap, ahead of the security chain. */
+    @Bean
+    @ConditionalOnProperty(prefix = "flighttracker.profile", name = "enabled", havingValue = "true")
+    FilterRegistrationBean<SignInCallbackLimitFilter> signInCallbackLimitFilter() {
+        FilterRegistrationBean<SignInCallbackLimitFilter> registration =
+                new FilterRegistrationBean<>(new SignInCallbackLimitFilter());
+        registration.addUrlPatterns("/login/oauth2/code/*");
+        registration.setOrder(-104);
+        return registration;
+    }
+
+    /** {@code oauth2Login} takes this one from the context; it has no setting for it. */
+    @Bean
+    @ConditionalOnProperty(prefix = "flighttracker.profile", name = "enabled", havingValue = "true")
+    JwtDecoderFactory<ClientRegistration> idTokenDecoderFactory() {
+        return SignInProviderCalls.idTokenDecoders();
     }
 
     @Bean

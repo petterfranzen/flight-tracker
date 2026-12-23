@@ -1,20 +1,13 @@
 /**
  * Shared client-side storage for favorites (routes and aircraft, see
- * favorites.ts) and watched flights (watchlist.ts). Still accountless and
- * browser-private — nothing here reaches the server.
+ * favorites.ts) and watched flights (watchlist.ts), and for the last map view
+ * (ValueStore below). Nothing here reaches the server by itself.
  *
- * localStorage is the primary copy; a first-party cookie is a second one,
- * written through the same calls. localStorage is the better store (larger,
- * no per-request cost) but the cookie survives the one thing localStorage
- * doesn't: Safari's tracking prevention clears localStorage after seven days
- * without a visit, while a JS-set cookie lasts (still only seven days on
- * Safari; that limit is the browser's, not ours — see the README note).
- *
- * The cookie is set from JS, never read or set by the backend, and carries
- * only the favorites/watched JSON. It does ride along on /api requests: a
- * cookie with Path=/ is sent on every same-origin request no matter who set
- * it. The value is kept compact and capped (see VALUE_BUDGET_BYTES) so that
- * overhead stays a few hundred bytes, not kilobytes.
+ * The lists live in localStorage only. Earlier versions also copied each one
+ * into a cookie, but a cookie goes along on every request and lists have no
+ * natural size, so together they could outgrow what a server accepts.
+ * retireListCookie() removes those cookies, after saving a list that only the
+ * cookie still holds.
  *
  * Every access is wrapped — storage can throw (private browsing, disabled
  * site data, a storage quota) and a silent empty list is a better failure
@@ -24,64 +17,9 @@
 /** Chrome caps cookie lifetime at 400 days; every current browser accepts this. */
 const MAX_AGE_SECONDS = 400 * 24 * 60 * 60;
 
-/**
- * Cap on the *encoded* cookie value (what the browser counts), chosen to stay
- * comfortably under the ~4096-byte cookie limit with room for the name and
- * attributes. A longer list is trimmed to this: the oldest entries are
- * dropped from the cookie only — localStorage keeps the full list — so the
- * app never breaks and nothing is lost while localStorage survives.
- */
-export const VALUE_BUDGET_BYTES = 3500;
-
 /** Cookie name for a storage key. Cookie names can't carry ":", so keys are flattened. */
 export function cookieNameFor(key: string): string {
   return `ft_${key.replace(/[^A-Za-z0-9_-]/g, "_")}`;
-}
-
-/**
- * Drops null/undefined fields before serializing, so an empty route IATA or
- * registration doesn't cost bytes in the cookie. Parses back to the same
- * shape (those fields are nullable anyway).
- */
-function compact<T>(list: T[]): unknown[] {
-  return list.map((entry) => (isPlainObject(entry) ? withoutNullFields(entry) : entry));
-}
-
-function isPlainObject(value: unknown): value is Record<string, unknown> {
-  return Boolean(value) && typeof value === "object" && !Array.isArray(value);
-}
-
-function withoutNullFields(entry: Record<string, unknown>): Record<string, unknown> {
-  const out: Record<string, unknown> = {};
-  for (const [k, v] of Object.entries(entry)) {
-    if (v !== null && v !== undefined) out[k] = v;
-  }
-  return out;
-}
-
-/** Length of a cookie value as the browser stores it (`encodeURIComponent`'d). */
-export function encodedLength(value: string): number {
-  return encodeURIComponent(value).length;
-}
-
-/**
- * Trims `list` from the front (oldest first — lists are appended to) until its
- * serialized form fits `budget` encoded bytes. A single entry too big to fit
- * on its own trims to `[]`: the cookie is dropped rather than left oversized
- * (an oversized cookie is silently discarded by the browser anyway).
- * Returns the trimmed list; it is always a suffix of the input.
- */
-export function fitToBudget<T>(list: T[], budget = VALUE_BUDGET_BYTES): T[] {
-  let items = list;
-  while (items.length > 0 && encodedLength(JSON.stringify(compact(items))) > budget) {
-    items = items.slice(1);
-  }
-  return items;
-}
-
-/** Compact (null-stripped, budget-trimmed) JSON for the cookie. */
-export function serializeForCookie<T>(list: T[]): string {
-  return JSON.stringify(compact(fitToBudget(list)));
 }
 
 /** Parses a stored JSON list. Returns null when absent, empty or not an array. */
@@ -139,25 +77,27 @@ function writeCookie(name: string, value: string, maxAge = MAX_AGE_SECONDS): voi
 }
 
 /**
- * Reads a list, localStorage first and cookie as the fallback, and keeps the
- * two in sync: whichever store held the value re-seeds the other when it is
- * missing. Returns [] when neither has anything usable. A present-but-empty
- * list (the user removed everything) is trusted as-is, so it can't be
- * resurrected from a stale cookie.
+ * Removes the cookie copy an earlier version wrote for this list. Called at
+ * boot (main.ts), signed in or not. When localStorage has no usable list the
+ * cookie's is moved there first; a present-but-empty one (the user removed
+ * everything) is trusted as it is. If localStorage refuses the write, the
+ * cookie is the only copy and stays.
  */
+export function retireListCookie(key: string): void {
+  const name = cookieNameFor(key);
+  if (readLocal(key) === null) {
+    const list = parseList(readCookie(name));
+    if (list !== null) {
+      writeLocal(key, list);
+      if (readLocal(key) === null) return;
+    }
+  }
+  writeCookie(name, "", 0);
+}
+
+/** Reads a list; [] when there is none. The cookie counts only where retireListCookie had to leave it. */
 export function loadList<T>(key: string): T[] {
-  const cookieName = cookieNameFor(key);
-  const local = readLocal<T>(key);
-  if (local !== null) {
-    if (readCookie(cookieName) === null) writeCookie(cookieName, serializeForCookie(local));
-    return local;
-  }
-  const cookie = parseList<T>(readCookie(cookieName));
-  if (cookie !== null) {
-    writeLocal(key, cookie);
-    return cookie;
-  }
-  return [];
+  return readLocal<T>(key) ?? parseList<T>(readCookie(cookieNameFor(key))) ?? [];
 }
 
 /**
@@ -173,20 +113,19 @@ export function setSaveListener(listener: SaveListener | null): void {
   saveListener = listener;
 }
 
-/** Writes a list to both stores: localStorage whole, the cookie compact and capped. */
+/** Writes a list to localStorage. */
 export function saveList<T>(key: string, list: T[]): void {
   const listener = saveListener;
   const prev = listener ? (readLocal<T>(key) ?? []) : [];
   writeLocal(key, list);
-  writeCookie(cookieNameFor(key), serializeForCookie(list));
   listener?.(key, prev, list);
 }
 
 /**
- * A single JSON value's store, alongside the list store above: localStorage is
- * the primary copy and a first-party cookie the second, read and written the
- * same way (see the module comment). For a one-off setting with no list to trim
- * to the cookie budget, such as the last map view (map/savedView.ts).
+ * A single JSON value's store: localStorage is the primary copy and a
+ * first-party cookie the second. Only for one small setting of a fixed size,
+ * such as the last map view (map/savedView.ts): the cookie goes along on every
+ * request.
  */
 export class ValueStore<T> {
   constructor(private readonly key: string) {}

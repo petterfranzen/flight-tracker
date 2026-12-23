@@ -1,7 +1,6 @@
 /**
- * Client-side-only favorites (routes and aircraft) — localStorage, backed by
- * a same-origin cookie as a second copy, no backend involved (see persist.ts
- * for how the two stores are kept in sync). Deliberate: the app has no
+ * Client-side-only favorites (routes and aircraft) — localStorage, no backend
+ * involved (see persist.ts). Deliberate: the app has no
  * user-account model today (Authentik at the Cloudflare Tunnel layer gates
  * network access, not per-user identity inside the app itself), so there's no
  * meaningful "whose favorite is this" to store server-side yet. Browser-private
