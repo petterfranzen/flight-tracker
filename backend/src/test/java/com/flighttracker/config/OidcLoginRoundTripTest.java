@@ -1,7 +1,11 @@
 package com.flighttracker.config;
 
 import com.flighttracker.controller.ProfileController;
+import com.flighttracker.model.Profile;
+import com.flighttracker.profile.AccountTag;
 import com.flighttracker.profile.ProfileProperties;
+import com.flighttracker.profile.SubjectHash;
+import com.flighttracker.repository.ProfileRepository;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -95,6 +99,12 @@ class OidcLoginRoundTripTest {
     @Autowired
     private OAuth2AuthorizedClientService authorizedClients;
 
+    @Autowired
+    private ProfileRepository profiles;
+
+    @Autowired
+    private SubjectHash subjectHash;
+
     @Test
     void aRealLoginIssuesASessionAnswersTheProfileAndChangesTheSessionId() throws Exception {
         HttpClient client = HttpClient.newBuilder().followRedirects(HttpClient.Redirect.NEVER).build();
@@ -144,11 +154,15 @@ class OidcLoginRoundTripTest {
                 .as("the CSRF token rotated at login is still SameSite=Strict")
                 .hasValueSatisfying(cookie -> assertThat(cookie).contains("SameSite=Strict"));
 
-        // 4. The session reaches the profile, which reports the provider id and the
-        //    two lists of step 5a-2 (D4) -- empty here, no profile id, no subject.
+        // 4. The session reaches the profile, which reports the provider id, the
+        //    account tag and the two lists of step 5a-2 (D4) -- empty here, no profile id, no subject.
         HttpResponse<String> profile = getBody(client, "http://127.0.0.1:" + PORT + "/api/profile", sessionAfter);
         assertThat(profile.statusCode()).isEqualTo(200);
-        assertThat(profile.body()).isEqualTo("{\"provider\":\"fake\",\"favorites\":[],\"watched\":[]}");
+        Profile row = profiles.findByProviderAndSubjectHash("fake", subjectHash.of("fake", FakeOidcProvider.SUBJECT))
+                .orElseThrow();
+        assertThat(profile.body()).isEqualTo("{\"provider\":\"fake\",\"account\":\"" + AccountTag.of(row)
+                + "\",\"favorites\":[],\"watched\":[]}");
+        assertThat(profile.body()).doesNotContain(row.id());
     }
 
     @Test
