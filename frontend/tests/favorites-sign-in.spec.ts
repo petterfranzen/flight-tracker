@@ -330,7 +330,7 @@ for (const viewport of [DESKTOP, PHONE]) {
       // Enter by reflex adds nothing, and the account's other actions stay within reach.
       await expect(menu.getByRole("button", { name: "Close" })).toBeFocused();
       await expect(menu.getByRole("link", { name: "Export my data" })).toBeInViewport();
-      await expect(menu.getByRole("button", { name: "Delete account" })).toBeInViewport();
+      await expect(menu.getByRole("button", { name: "Delete account" })).toBeInViewport({ ratio: 1 });
       await page.screenshot({ path: test.info().outputPath(`leftovers-${viewport.width}px.png`) });
       expect(profile.favorites.size).toBe(0);
 

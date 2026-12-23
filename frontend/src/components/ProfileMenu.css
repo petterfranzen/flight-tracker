@@ -147,6 +147,14 @@
     overscroll-behavior: contain;
   }
   .left-overlay-stack .profile-menu > * { flex-shrink: 0; }
+  .left-overlay-stack:has(.profile-menu--open) .flight-search { min-height: 56px; }
+}
+
+/* Not tall enough for both: the search card steps aside until the menu closes, so
+   the menu's longest text (the question about leftovers) leaves its buttons in view. */
+@media (min-width: 769px) and (min-height: 501px) and (max-height: 859px) {
+  .left-overlay-stack:has(.profile-menu--open) .flight-search { display: none; }
+  .left-overlay-stack .profile-menu { gap: 5px; padding: 8px 12px; }
 }
 
 @media (max-width: 768px), (max-height: 500px) {

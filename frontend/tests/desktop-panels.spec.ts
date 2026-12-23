@@ -91,6 +91,8 @@ function columnFaults(page: Page): Promise<string[]> {
     for (const name of cards) {
       const el = document.querySelector(name);
       if (!el) continue;
+      // In a low window the search card steps aside for the open account menu.
+      if (name === ".flight-search-panel" && innerHeight < 860 && document.querySelector(".profile-menu--open")) continue;
       const box = el.getBoundingClientRect();
       if (box.height < 30) faults.push(`${name} is ${box.height}px high`);
       if (above && box.top < above.bottom - 0.5) faults.push(`${name} overlaps ${above.name} by ${above.bottom - box.top}px`);
@@ -148,6 +150,10 @@ for (const viewport of WINDOWS) {
     await expect(page.locator("#profile-confirm-text")).toBeVisible();
     await expect.poll(() => columnFaults(page)).toEqual([]);
     await page.locator(".profile-menu-item", { hasText: "Cancel" }).click();
+    await page.locator(".profile-menu-close").click();
+    await expect(page.locator(".flight-search-panel")).toBeVisible();
+    await expect.poll(() => columnFaults(page)).toEqual([]);
+    await page.locator(".profile-header-button").click();
     await page.locator(".favorites-panel-toggle").click();
     await page.locator(".map-legend-toggle").click();
     await expect.poll(() => columnFaults(page)).toEqual([]);
