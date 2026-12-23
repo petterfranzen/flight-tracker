@@ -137,6 +137,8 @@ flighttracker:
     # The public https base URL the app is reached at, used to build the OAuth2
     # redirect URI: the provider rejects an http callback, and behind Cloudflare the
     # app itself only ever sees http (TLS terminates at the edge). No trailing slash.
+    # Required once a provider is configured and cookies are Secure: the app refuses to
+    # start unless this is an https address.
     public-base-url: ${FLIGHTTRACKER_PUBLIC_BASE_URL:}
     # Key for the subject hashes stored in profile.subject_hash (audit finding M2):
     # HMAC-SHA256(pepper, provider || ':' || subject), so a leaked database is not a

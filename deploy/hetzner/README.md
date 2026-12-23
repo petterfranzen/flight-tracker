@@ -49,7 +49,8 @@ so the callback URLs are final. `<host>` is the production domain.
 4. Decide D3 (whether a further security review is needed; section9-hq #261).
 5. Test sign-in in the iOS home-screen app (section9-hq #485).
 6. Set `FLIGHTTRACKER_PROFILE_ENABLED=true` in the same file. The app refuses
-   to start with the flag on and no pepper.
+   to start with the flag on and no pepper, or with a provider set up and no
+   https `FLIGHTTRACKER_PUBLIC_BASE_URL`.
 7. `sudo systemctl restart flight-tracker`, then check
    `curl -fsS https://<host>/api/health` reports the expected `version` and
    `curl -fsS https://<host>/api/auth/providers` lists the providers you set up.

@@ -11,6 +11,7 @@ import org.springframework.boot.context.properties.EnableConfigurationProperties
 import org.springframework.boot.jdbc.autoconfigure.DataSourceAutoConfiguration;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.annotation.Import;
+import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.security.oauth2.client.OAuth2AuthorizedClient;
 import org.springframework.security.oauth2.client.OAuth2AuthorizedClientService;
 import org.springframework.test.context.DynamicPropertyRegistry;
@@ -95,6 +96,9 @@ class OidcLoginRoundTripTest {
     @Autowired
     private OAuth2AuthorizedClientService authorizedClients;
 
+    @Autowired
+    private JdbcClient jdbc;
+
     @Test
     void aRealLoginIssuesASessionAnswersTheProfileAndChangesTheSessionId() throws Exception {
         HttpClient client = HttpClient.newBuilder().followRedirects(HttpClient.Redirect.NEVER).build();
@@ -167,6 +171,51 @@ class OidcLoginRoundTripTest {
         assertThat(refused.statusCode()).isEqualTo(302);
         assertThat(refused.headers().firstValue("Location")).contains("/?error");
         assertThat(sessionCookie(refused)).as("nobody is signed in").isEmpty();
+    }
+
+    @Test
+    void aSecondLoginReplacesTheSessionTheBrowserCameWith() throws Exception {
+        String first = sessionCookie(logIn(null)).orElseThrow();
+        String second = sessionCookie(logIn(first)).orElseThrow();
+
+        assertThat(profileStatus(second)).isEqualTo(200);
+        assertThat(profileStatus(first)).as("the replaced session is ended").isEqualTo(401);
+    }
+
+    @Test
+    void aLoginThatCannotBeStoredKeepsTheSessionTheBrowserCameWith() throws Exception {
+        String first = sessionCookie(logIn(null)).orElseThrow();
+        jdbc.sql("""
+                CREATE TRIGGER refuse_sessions BEFORE INSERT ON profile_session
+                BEGIN SELECT RAISE(ABORT, 'refused by the test'); END
+                """).update();
+        try {
+            HttpResponse<Void> failed = logIn(first);
+            assertThat(failed.headers().firstValue("Location")).contains("/?error");
+            assertThat(sessionCookie(failed)).as("the browser's cookie is left alone").isEmpty();
+        } finally {
+            jdbc.sql("DROP TRIGGER refuse_sessions").update();
+        }
+        assertThat(profileStatus(first)).isEqualTo(200);
+    }
+
+    /** A whole login in a browser that may already hold a session; the answer to the callback. */
+    private static HttpResponse<Void> logIn(String session) throws Exception {
+        HttpClient client = HttpClient.newBuilder().followRedirects(HttpClient.Redirect.NEVER).build();
+        HttpResponse<Void> started = get(client, "http://127.0.0.1:" + PORT + "/oauth2/authorization/fake", session);
+        String binding = started.headers().allValues("Set-Cookie").stream()
+                .filter(header -> header.startsWith(BoundedAuthorizationRequestRepository.COOKIE_NAME + "="))
+                .findFirst().orElseThrow().split(";", 2)[0];
+        HttpResponse<Void> fromProvider = get(client, started.headers().firstValue("Location").orElseThrow(), null);
+        HttpRequest callback = HttpRequest
+                .newBuilder(URI.create(fromProvider.headers().firstValue("Location").orElseThrow()))
+                .header("Cookie", session == null ? binding : binding + "; " + session.split(";", 2)[0])
+                .GET().build();
+        return client.send(callback, HttpResponse.BodyHandlers.discarding());
+    }
+
+    private static int profileStatus(String session) throws Exception {
+        return getBody(HttpClient.newHttpClient(), "http://127.0.0.1:" + PORT + "/api/profile", session).statusCode();
     }
 
     private static HttpResponse<String> getBody(HttpClient client, String url, String cookie) throws Exception {

@@ -314,8 +314,8 @@ public class ProfileSecurityConfig {
     /**
      * A completed login starts a stored session. Its id is always new, and whatever
      * session the browser came with is ended, so a planted cookie is never adopted
-     * (session fixation). If the session cannot be stored nobody is signed in, and the
-     * browser goes back to the SPA's sign-in error like any other failed login.
+     * (session fixation). If the new session cannot be stored the browser keeps the one it
+     * came with, and goes back to the SPA's sign-in error like any other failed login.
      */
     private static AuthenticationSuccessHandler startSession(
             ProfileSessions sessions, ProfileResolver profiles, SessionCookie cookie) {
@@ -323,8 +323,7 @@ public class ProfileSecurityConfig {
         return (request, response, login) -> {
             String token;
             try {
-                sessions.end(cookie.read(request));
-                token = sessions.start(profiles.resolve(login));
+                token = sessions.replace(cookie.read(request), profiles.resolve(login));
             } catch (DataAccessException | TransactionException e) {
                 log.warn("sign-in: could not store the session", e);
                 relativeRedirect().sendRedirect(request, response, LOGIN_PAGE + "?error");
