@@ -21,21 +21,21 @@ step above needs SSH (or the console), and so does every CI deploy.
 
 Expected, not a fault:
 - **IP:** `ufw` drops port 22 once bootstrap is over. A silent hang is what a dropped port looks like.
-- **Hostname `flight-ssh.pastabake.cloud` with plain `ssh`:** that name points at Cloudflare's edge, which doesn't serve SSH on port 22. The connection has to go through `cloudflared`.
+- **Hostname `flight-ssh.marblehouse.tech` with plain `ssh`:** that name points at Cloudflare's edge, which doesn't serve SSH on port 22. The connection has to go through `cloudflared`.
 
 Steps:
 - [ ] Install `cloudflared` on your machine (`brew install cloudflared`, or Cloudflare's package for your OS).
 - [ ] Add this to `~/.ssh/config`:
       ```
-      Host flight-ssh.pastabake.cloud
+      Host flight-ssh.marblehouse.tech
         User petter
         ProxyCommand cloudflared access ssh --hostname %h
       ```
-- [ ] Run `ssh flight-ssh.pastabake.cloud`. A browser opens for the Cloudflare Access login the first time.
+- [ ] Run `ssh flight-ssh.marblehouse.tech`. A browser opens for the Cloudflare Access login the first time.
 - [ ] If it still hangs or fails, check from the Hetzner console:
   - `systemctl status cloudflared` and `journalctl -u cloudflared -n 50`: is the tunnel connected, with no errors since the update?
   - `systemctl status ssh` and `ss -tlnp | grep ':22'`: is sshd listening?
-  - Cloudflare Zero Trust → Networks → Tunnels → this tunnel → Public hostnames: `flight-ssh.pastabake.cloud` should map to `ssh://localhost:22`.
+  - Cloudflare Zero Trust → Networks → Tunnels → this tunnel → Public hostnames: `flight-ssh.marblehouse.tech` should map to `ssh://localhost:22`.
   - Zero Trust → Access → Applications: is your email allowed on the SSH app?
 - [ ] Check that CI deploys still get through: the last `deploy` job on main uses this same path (with a service token).
 - [ ] Tell Claude what you find. If the config block works, it goes into `deploy/hetzner/README.md`.
