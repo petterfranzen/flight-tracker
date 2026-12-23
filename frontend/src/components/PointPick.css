@@ -117,7 +117,8 @@
   color: var(--color-text-muted);
 }
 
-.point-pick-status:empty {
+.point-pick-status:empty,
+.point-pick-area:empty {
   display: none;
 }
 
