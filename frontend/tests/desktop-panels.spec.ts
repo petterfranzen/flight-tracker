@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { findMarkerNear, LIVE_FIXTURE, mockFlightApi, seedWatched, setMapView, waitForMapReady, waitForPlanes, withMap } from "./helpers";
+import { findMarkerNear, LIVE_FIXTURE, mockFlightApi, mockSignIn, seedWatched, setMapView, waitForMapReady, waitForPlanes, withMap } from "./helpers";
 
 // Desktop: the column's cards are the controls. There is no icon row over the
 // scale bar, and Favourites and the Legend stay open until their own header
@@ -17,6 +17,7 @@ const PHONES = [
 
 async function boot(page: Page): Promise<void> {
   await mockFlightApi(page);
+  await mockSignIn(page);
   await page.goto("/");
   await waitForMapReady(page, 60_000);
   await expect(page.locator(".boot-screen")).toHaveCount(0, { timeout: 45_000 });
@@ -78,14 +79,7 @@ for (const d of DESKTOPS) {
 }
 
 async function seedFavorites(page: Page, count: number): Promise<void> {
-  await page.addInitScript((n: number) => {
-    const aircraft = Array.from({ length: n }, (_, i) => ({ icao24: `abc${100 + i}`, callsign: `SAS${100 + i}`, registration: null }));
-    try {
-      localStorage.setItem("flighttracker:favoriteAircraft", JSON.stringify(aircraft));
-    } catch {
-      // best-effort, like the app
-    }
-  }, count);
+  await mockSignIn(page, { aircraft: Array.from({ length: count }, (_, i) => ({ icao24: `abc${100 + i}`, callsign: `SAS${100 + i}`, registration: null })) });
 }
 
 /** What is wrong with the column: cards over each other or over the scale bar, headers that a click would miss. */
@@ -113,6 +107,7 @@ function columnFaults(page: Page): Promise<string[]> {
 
 const WINDOWS = [
   { width: 769, height: 501 },
+  { width: 1024, height: 540 },
   { width: 1024, height: 600 },
   { width: 1024, height: 700 },
   { width: 1366, height: 657 },
