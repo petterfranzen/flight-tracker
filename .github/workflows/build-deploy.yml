@@ -171,12 +171,12 @@ jobs:
     runs-on: ubuntu-latest
     environment:
       name: production
-      url: https://flight.pastabake.cloud
+      url: https://flight.marblehouse.tech
     concurrency:
       group: deploy-production
       cancel-in-progress: false
     env:
-      DEPLOY_SSH_HOSTNAME: ${{ vars.DEPLOY_SSH_HOSTNAME }} # flight-ssh.pastabake.cloud
+      DEPLOY_SSH_HOSTNAME: ${{ vars.DEPLOY_SSH_HOSTNAME }} # flight-ssh.marblehouse.tech
     steps:
       - uses: actions/download-artifact@v8
         with:
@@ -235,7 +235,7 @@ jobs:
       - name: Public smoke check
         continue-on-error: true
         run: |
-          curl -fsS --retry 5 --retry-delay 5 https://flight.pastabake.cloud/api/health \
+          curl -fsS --retry 5 --retry-delay 5 https://flight.marblehouse.tech/api/health \
             | jq -e --arg v "$GITHUB_SHA" '.version == $v'
 
       - name: Summary
