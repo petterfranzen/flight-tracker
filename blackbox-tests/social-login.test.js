@@ -179,13 +179,18 @@ test("a real login against the fake provider yields a session and exactly the pr
   const afterLogin = cookieValue(done.rawCookies, SESSION_COOKIE);
   assert.ok(afterLogin, "the completed login must set a session cookie");
 
-  // 4. With that session the profile read is the provider id and the two lists of
-  //    step 5a-2 (D4) -- empty for a brand-new profile, and with no profile id or
+  // 4. With that session the profile read is the provider id, the account tag
+  //    (opaque, the same at the next login) and the two lists of step 5a-2 (D4) -- empty for a brand-new profile, and with no profile id or
   //    subject anywhere -- plus no email, no name, no avatar, because none was ever
   //    asked for.
   const profile = await hop(`${app.baseUrl}/api/profile`, jar);
   assert.equal(profile.res.status, 200);
-  assert.deepEqual(await profile.res.json(), { provider: "google", favorites: [], watched: [] });
+  const { account, ...rest } = await profile.res.json();
+  assert.deepEqual(rest, { provider: "google", favorites: [], watched: [] });
+  assert.match(account, /^[A-Za-z0-9_-]{16}$/, "the account tag is a short opaque code");
+  const again = createJar();
+  await login(again);
+  assert.equal((await (await hop(`${app.baseUrl}/api/profile`, again)).res.json()).account, account);
 
   // 5. The negative half: the feature must not have made every request stateful.
   //    An anonymous health check is answered without a session. The one cookie the
