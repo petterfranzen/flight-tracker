@@ -3,7 +3,7 @@ import { clusterMockFleet, onePerCell } from "../../src/api/mockFleet";
 import type { LiveMarker } from "../../src/types/flight";
 import { SPEED_DEG_PER_S, World, type SimAircraft } from "./world";
 import { OPENFREEMAP_TILEJSON } from "../fixtures/basemap";
-import { waitForMapReady } from "../helpers";
+import { TEST_HOME, waitForMapReady } from "../helpers";
 
 /**
  * The scenarios' fake backend, basemap and checks.
@@ -141,6 +141,7 @@ function flightSearch(u: URL, now: number, { world }: ApiState): ApiReply {
 }
 
 const API_BY_PATH: Record<string, ApiHandler> = {
+  "/api/geo": () => ok({ ...TEST_HOME, precision: "city" }),
   "/api/flights/live/count": (_u, _now, { world }) => ok(world.aircraft.length),
   "/api/flights/live/clusters": liveBuckets,
   "/api/flights/live/overview": liveBuckets,

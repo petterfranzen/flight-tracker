@@ -35,8 +35,7 @@ npm install
 npm run dev
 ```
 
-Open http://localhost:5173 — the map opens centred on the Baltic/Stockholm
-area, then reports its own viewport as you pan/zoom (see `ViewportService`),
+Open http://localhost:5173 — the map opens centred on London, then reports its own viewport as you pan/zoom (see `ViewportService`),
 which is what the frequent "hot" poll targets from then on. That's
 independent of the always-on global sweep
 (`flighttracker.agents.global-sweep-interval-seconds`), which keeps the
@@ -46,7 +45,11 @@ Building, testing and sending a PR: see [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Where the map opens
 
-The map opens near the visitor rather than on a fixed view. `GET /api/geo`
+The map opens on the view you last settled on (kept in the browser, not saved
+while an aircraft is selected; ignored if a complete world summary shows next
+to nothing around it). Without one it opens around the visitor: the browser's
+fix if already allowed, else the server's location, else London. In a quiet
+area it stays there, zoomed out. `GET /api/geo`
 (`GeoLocator`) reads Cloudflare's visitor-location headers: `cf-iplatitude` /
 `cf-iplongitude` (header names are case-insensitive) when the zone's **"Add
 visitor location headers"** managed transform is on (Cloudflare dashboard:
@@ -57,7 +60,8 @@ Transforms in the older layout); that transform also adds `cf-ipcity`,
 which is only sent when the transform or the **Network > IP Geolocation**
 toggle (country only) is on, mapped to the country's capital. The result is coarse (rounded to 0.1 degree),
 never stored or logged, and answered `no-store`. With no headers (local dev)
-it returns 204 and the frontend keeps its default view (Stockholm). The
+it returns 204 and the frontend keeps its default view (London). Coordinates
+within 0.5 degrees of 0,0 count as unknown. The
 frontend fetches it alongside the world traffic summary under the same short
 boot timeout, so it never delays the boot screen (`applyOpeningView` in
 `map/openingView.ts`, `map/initialView.ts`). A VPN shows its exit location.

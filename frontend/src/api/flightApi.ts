@@ -76,6 +76,11 @@ export async function fetchLiveOverview(bounds: Bounds, cellDeg: number, signal?
   return getJson({ url: `/api/flights/live/overview${query}`, what: "live overview fetch", signal });
 }
 
+/** 0,0 (or next to it, in the Gulf of Guinea) is what a failed lookup looks like, not a place a visitor is. */
+export function isUnknownLocation(lat: number, lon: number): boolean {
+  return Math.abs(lat) <= 0.5 && Math.abs(lon) <= 0.5;
+}
+
 /**
  * The visitor's approximate location (server: GeoLocator, from Cloudflare's
  * visitor-location headers), or null when there is none (204: local dev, no
@@ -87,7 +92,7 @@ export async function fetchGeo(signal?: AbortSignal): Promise<{ lat: number; lon
     const res = await fetch("/api/geo", { signal });
     if (res.status !== 200) return null;
     const g = (await res.json()) as { lat?: unknown; lon?: unknown };
-    return typeof g.lat === "number" && typeof g.lon === "number" ? { lat: g.lat, lon: g.lon } : null;
+    return typeof g.lat === "number" && typeof g.lon === "number" && !isUnknownLocation(g.lat, g.lon) ? { lat: g.lat, lon: g.lon } : null;
   } catch {
     return null;
   }

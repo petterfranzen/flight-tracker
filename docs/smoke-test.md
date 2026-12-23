@@ -21,7 +21,7 @@ Run it after every deploy, and in the daily check-in.
 | 6 | `wss://…/ws/live` with `Origin: <the site>` | the handshake does not answer `101`, no `LiveFrame` arrives within `SMOKE_WS_TIMEOUT` seconds, or the frame is not a plausible `LiveFrame` |
 | 7 | `wss://…/ws/live` with `Origin: https://evil.example` | the handshake does not answer `403` — i.e. the `Origin` allow-list is not rejecting a foreign site |
 
-Checks 2 and 3 run against the Baltic/Stockholm box the app itself falls back
+Checks 2 and 3 run against the Baltic/Stockholm box the server itself falls back
 to (`latMin=54, latMax=66, lonMin=10, lonMax=25` — `ViewportService.DEFAULT`),
 so "plausible" means "there is real traffic where the map opens", not a
 hard-coded row count.
