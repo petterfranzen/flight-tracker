@@ -86,7 +86,7 @@ async function seedFavorites(page: Page, count: number): Promise<void> {
 function columnFaults(page: Page): Promise<string[]> {
   return page.evaluate(() => {
     const faults: string[] = [];
-    const cards = [".app-header", ".flight-search-panel", ".favorites-panel-toggle", ".favorites-panel-content", ".map-legend-toggle", ".map-legend-list", ".map-locate-button", ".scale-bar"];
+    const cards = [".app-header", ".profile-menu--open", ".flight-search-panel", ".favorites-panel-toggle", ".favorites-panel-content", ".map-legend-toggle", ".map-legend-list", ".map-locate-button", ".scale-bar"];
     let above: { name: string; bottom: number } | null = null;
     for (const name of cards) {
       const el = document.querySelector(name);
@@ -134,6 +134,24 @@ for (const viewport of WINDOWS) {
       await expect(page.locator(".map-legend-body")).not.toHaveClass(isOpen);
     });
   }
+}
+
+for (const viewport of WINDOWS) {
+  test(`the account menu open at ${viewport.width}x${viewport.height}: nothing overlaps and its last button can be reached`, async ({ page }) => {
+    await seedFavorites(page, 3);
+    await page.setViewportSize(viewport);
+    await boot(page);
+    await page.locator(".profile-header-button").click();
+    await expect(page.locator(".profile-menu--open")).toBeVisible();
+    await expect.poll(() => columnFaults(page)).toEqual([]);
+    await page.locator(".profile-menu-item--danger").click();
+    await expect(page.locator("#profile-confirm-text")).toBeVisible();
+    await expect.poll(() => columnFaults(page)).toEqual([]);
+    await page.locator(".profile-menu-item", { hasText: "Cancel" }).click();
+    await page.locator(".favorites-panel-toggle").click();
+    await page.locator(".map-legend-toggle").click();
+    await expect.poll(() => columnFaults(page)).toEqual([]);
+  });
 }
 
 const TABLET_PORTRAIT = { width: 744, height: 1133 };

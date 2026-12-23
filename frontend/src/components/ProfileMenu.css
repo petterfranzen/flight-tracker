@@ -138,6 +138,17 @@
   z-index: 1001;
 }
 
+/* Desktop: the menu shares the column's height (FlightMap.css). The search card
+   gives way first, then the menu scrolls itself. */
+@media (min-width: 769px) and (min-height: 501px) {
+  .left-overlay-stack .profile-menu {
+    min-height: 90px;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
+  .left-overlay-stack .profile-menu > * { flex-shrink: 0; }
+}
+
 @media (max-width: 768px), (max-height: 500px) {
   .profile-header-button {
     display: none;
