@@ -269,8 +269,8 @@ test.describe("phone accessibility", () => {
 
     // Legend: close button and every swatch row.
     await page.locator(".map-legend-fab").click();
-    await expect(page.locator(".map-legend-row")).toHaveCount(4);
-    await expectTargets(page, [".map-legend-body-close", ".map-legend-row"]);
+    await expect(page.locator(".map-legend-row")).toHaveCount(5);
+    await expectTargets(page, [".map-legend-body-close", ".map-legend-row", ".map-legend-privacy"]);
     await page.keyboard.press("Escape");
 
     // Dossier bottom sheet: the ✕, the expand handle, the favourite toggles.
@@ -320,8 +320,8 @@ test.describe("phone accessibility", () => {
     await page.keyboard.press("Escape");
 
     await page.locator(".map-legend-fab").click();
-    await expect(page.locator(".map-legend-row")).toHaveCount(4);
-    await expectTargets(page, [".map-legend-row", ".map-legend-body-close"]);
+    await expect(page.locator(".map-legend-row")).toHaveCount(5);
+    await expectTargets(page, [".map-legend-row", ".map-legend-privacy", ".map-legend-body-close"]);
 
     // No sideways scrolling, which a too-wide tap target would cause.
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);

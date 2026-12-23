@@ -88,7 +88,12 @@
      phone's own hit map, so the house minimum applies to each one too. */
   .map-legend-list { gap: 0; }
   .map-legend-row { min-height: 44px; }
-  .map-legend-body .map-legend-privacy { min-height: 44px; }
+  .map-legend-body .map-legend-privacy {
+    display: flex;
+    flex: 1;
+    align-items: center;
+    min-height: 44px;
+  }
 
   /* Redundant once the FAB opens straight to this content and the close
      button above can dismiss it again — this toggle's only reachable
@@ -114,17 +119,7 @@
 }
 
 .map-legend-privacy {
-  display: flex;
-  align-items: center;
-  box-sizing: border-box;
-  min-height: 32px;
-  margin-top: 6px;
-  padding: 4px 12px;
-  background: var(--color-panel);
-  border: 1px solid var(--color-panel-border);
-  border-radius: 8px;
   color: var(--color-accent);
-  font-size: 12px;
 }
 
 .map-legend-row {
