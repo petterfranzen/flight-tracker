@@ -76,19 +76,13 @@ away (`coarseFix` in `map/openingView.ts`). It stays in the browser.
 ## Favorites and watched flights
 
 Favorites (routes and aircraft) and the Watch list are stored in the browser
-only — nothing about them reaches the server. Each list is written to
-`localStorage` *and* to a same-origin cookie (`ft_…`), from JavaScript, never
-by the backend. `localStorage` is the primary copy; the cookie is the second
-one, and it is what brings the list back when `localStorage` is cleared —
-Safari's tracking prevention wipes `localStorage` after seven days without a
-visit (a JS-set cookie lasts at most seven days there too; on Chrome and
-Firefox both last 400 days). On load the list is read from `localStorage`
-first, and from the cookie when `localStorage` is empty, re-seeding whichever
-store was missing. The cookie is compact JSON, kept under ~3.5 KB encoded: a
-list longer than that is trimmed oldest-first in the cookie only (the
-`localStorage` copy keeps everything), so a big list never breaks the app.
-The cookie carries only this JSON and is ignored by the server — no filter
-reads, logs or strips it (see `frontend/src/persist.ts`).
+only — nothing about them reaches the server. Each list is kept in
+`localStorage` (`frontend/src/persist.ts`), which browsers may clear: Safari
+does after seven days without a visit. Earlier versions also copied each list
+into a cookie (`ft_…`). Cookies go along on every request, so the page now
+removes those at start, after saving a list only the cookie still holds.
+`server.max-http-request-header-size` is 24 KB so that a browser with three
+full ones can still load the page that removes them.
 
 The optional login API (see the comment above the `profile` table in
 `schema.sql`) keeps the same lists server-side once it ships, and caps what a
@@ -119,8 +113,10 @@ flights across devices. Anonymous use is unchanged.
 
 **What is stored:** the provider, a keyed hash (HMAC-SHA256 with
 `FLIGHTTRACKER_SUBJECT_PEPPER`) of the provider's subject id, and the two
-lists. Only the `openid` scope is requested, so no email, name or avatar ever
-reaches the server.
+lists. Google is asked for the `openid` scope only, so it sends no email, name
+or avatar. GitHub is asked for no scope, but its answer still holds the public
+profile; only the id is kept. `/privacy` (`frontend/privacy.html`) says all this
+to visitors: change it when what is stored, a cookie or a time limit changes.
 
 **Sessions** survive a deploy and a browser restart. A completed login, and
 nothing else, sets the cookie `__Host-FT_SESSION` (Secure, HttpOnly, SameSite=Lax,
@@ -149,8 +145,9 @@ With the flag off only `GET /api/auth/providers` and `GET /api/profile` (503)
 exist; every other path above is absent.
 
 **Cookies:** `__Host-FT_SESSION` (session); `XSRF-TOKEN` (readable, SameSite=Strict:
-the SPA echoes it as `X-XSRF-TOKEN`); `FT_OAUTH_BIND` (HttpOnly, SameSite=Lax,
-10 min, only on the callback path: it ties a pending sign-in to the browser
+the SPA echoes it as `X-XSRF-TOKEN`); `__Host-FT_OAUTH_BIND` (Secure, HttpOnly,
+SameSite=Lax, 10 min; plain `FT_OAUTH_BIND`, only on the callback path, with
+`SESSION_COOKIE_SECURE=false`: it ties a pending sign-in to the browser
 that started it, and is cleared when the callback is consumed). Writes under
 `/api/profile` and `POST /api/auth/logout` need the CSRF token (403 without
 it); a signed-out call is 401.
@@ -159,7 +156,9 @@ it); a signed-out call is 401.
 above); 120 writes per minute per profile (every PUT, DELETE of a favorite or
 watched flight, and merge; `DELETE /api/profile` and the export are exempt);
 sign-in paths (start and callback together) 20 per minute and 300 per day per
-client IP. Request bodies: 16 KiB, merge 512 KiB (413 above). Over a cap, or a
+client IP, and 16 callbacks at a time in all. Each call to a provider gives up
+after 3 s without a connection or 5 s without a whole answer; the login then
+fails as `/?error`. Request bodies: 16 KiB, merge 512 KiB (413 above). Over a cap, or a
 merge whose union is over one, the API answers 409; a bad row 400; over a rate
 limit 429.
 

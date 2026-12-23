@@ -2,8 +2,9 @@ import { Store } from "./state/store";
 import { createInitialState } from "./state/initialState";
 import type { AppState, AppStore } from "./state/appState";
 import { h, clear } from "./ui/h";
-import { loadFavoriteAircraft, loadFavoriteRoutes, toggleFavoriteAircraft, toggleFavoriteRoute } from "./favorites";
-import { loadWatched, saveWatched, watchKey, type WatchedFlight } from "./watchlist";
+import { AIRCRAFT_KEY, ROUTES_KEY, loadFavoriteAircraft, loadFavoriteRoutes, toggleFavoriteAircraft, toggleFavoriteRoute } from "./favorites";
+import { WATCHED_KEY, loadWatched, saveWatched, watchKey, type WatchedFlight } from "./watchlist";
+import { retireListCookie } from "./persist";
 import type { AirportSelection, Bounds, LiveMarker, LiveOverview, SelectedPosition } from "./types/flight";
 import {
   fetchLiveCount,
@@ -563,6 +564,7 @@ function startFeeds(store: AppStore, feeds: Feeds): void {
 }
 
 function boot(): void {
+  for (const key of [ROUTES_KEY, AIRCRAFT_KEY, WATCHED_KEY]) retireListCookie(key);
   const shell = buildShell();
 
   // ---- store ----

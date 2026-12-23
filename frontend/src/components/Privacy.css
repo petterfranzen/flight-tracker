@@ -1,0 +1,74 @@
+/* The privacy page (privacy.html): a plain document in the app's theme. */
+@import "@fontsource/jetbrains-mono/latin-400.css";
+@import "@fontsource/jetbrains-mono/latin-600.css";
+@import "@fontsource/jetbrains-mono/latin-700.css";
+/* For the theme tokens. */
+@import "./FlightMap.css";
+
+/* The map never scrolls; this page does. */
+html,
+body {
+  overflow: visible;
+}
+
+.privacy {
+  box-sizing: border-box;
+  max-width: 720px;
+  margin: 0 auto;
+  padding: var(--safe-top) max(16px, env(safe-area-inset-right, 0px)) max(32px, env(safe-area-inset-bottom, 0px)) max(16px, env(safe-area-inset-left, 0px));
+  color: var(--color-text);
+  font-family: var(--font-ui);
+  font-size: 14px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+
+.privacy h1 {
+  margin: 16px 0;
+  font-size: 24px;
+}
+
+.privacy h2 {
+  margin: 32px 0 8px;
+  color: var(--color-accent);
+  font-size: 16px;
+}
+
+.privacy p {
+  margin: 0 0 12px;
+}
+
+.privacy ul {
+  margin: 0 0 12px;
+  padding-left: 20px;
+}
+
+.privacy li + li {
+  margin-top: 6px;
+}
+
+.privacy a {
+  color: var(--color-accent);
+}
+
+.privacy code {
+  font-family: var(--font-data);
+  color: var(--color-marker-watched);
+}
+
+.privacy .privacy-back {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  padding: 0 16px;
+  border: 1px solid var(--color-panel-border);
+  border-radius: 8px;
+  background: var(--color-panel);
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.privacy a:focus-visible {
+  outline: 2px solid var(--color-focus);
+  outline-offset: 2px;
+}

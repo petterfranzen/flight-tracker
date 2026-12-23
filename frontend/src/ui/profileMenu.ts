@@ -27,7 +27,7 @@ const PROVIDERS = [
 ];
 
 const PRIVACY_NOTE =
-  "We store only a hashed provider id plus your favourites and watched flights: no name or email.";
+  "We store a hashed provider id, your favourites and watched flights, and when you signed in: no name or email. ";
 
 function providerName(id: string | null): string {
   return PROVIDERS.find((p) => p.id === id)?.name ?? "your account";
@@ -222,9 +222,22 @@ export async function mount(stack: HTMLElement, header: HTMLElement, onSignedIn:
       ),
       ...(signedIn ? signedInItems(provider) : signedOutItems()),
       status,
-      h("p", { className: "profile-menu-note" }, PRIVACY_NOTE, signedIn ? " Signing out here does not sign you out of the provider." : ""),
+      h("p", { className: "profile-menu-note" }, PRIVACY_NOTE, signedIn ? "Signing out here does not sign you out of the provider. " : "", h("a", { href: "/privacy" }, "Privacy")),
     );
   }
 
   render();
+  if (takeSignInError() && signedInProvider() === null) {
+    toggle(isPhone() ? fab : headerButton);
+    status.textContent = "Sign-in did not finish. Please try again.";
+  }
+}
+
+/** Whether the server sent the browser back from a failed sign-in (`/?error`). Drops the mark, so a reload is quiet. */
+function takeSignInError(): boolean {
+  const url = new URL(location.href);
+  if (!url.searchParams.has("error")) return false;
+  url.searchParams.delete("error");
+  history.replaceState(history.state, "", url);
+  return true;
 }

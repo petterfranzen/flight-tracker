@@ -1,6 +1,8 @@
 package com.flighttracker.config;
 
 import com.flighttracker.profile.ProfileProperties;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
@@ -9,7 +11,6 @@ import org.springframework.context.annotation.Configuration;
 import org.springframework.security.oauth2.client.registration.ClientRegistration;
 import org.springframework.security.oauth2.client.registration.ClientRegistrationRepository;
 import org.springframework.security.oauth2.client.registration.InMemoryClientRegistrationRepository;
-import org.springframework.security.oauth2.client.userinfo.DefaultOAuth2UserService;
 import org.springframework.security.oauth2.client.userinfo.OAuth2UserRequest;
 import org.springframework.security.oauth2.client.userinfo.OAuth2UserService;
 import org.springframework.security.oauth2.core.AuthorizationGrantType;
@@ -66,6 +67,8 @@ import java.util.Set;
 @EnableConfigurationProperties({OAuthClientProperties.class, ProfileProperties.class})
 public class OAuthClientConfig {
 
+    private static final Logger log = LoggerFactory.getLogger(OAuthClientConfig.class);
+
     static final String GOOGLE_REGISTRATION_ID = "google";
 
     static final String GITHUB_REGISTRATION_ID = "github";
@@ -106,6 +109,10 @@ public class OAuthClientConfig {
     ClientRegistrationRepository clientRegistrationRepository(
             OAuthClientProperties properties, ProfileProperties profile) {
         String baseUrl = profile.publicBaseUrl();
+        if (baseUrl.isBlank()) {
+            log.warn("flighttracker.profile.public-base-url (FLIGHTTRACKER_PUBLIC_BASE_URL) is not set: "
+                    + "behind a TLS proxy the providers will refuse every sign-in");
+        }
         List<ClientRegistration> registrations = new ArrayList<>();
         if (properties.getGoogle().configured()) {
             registrations.add(google(properties.getGoogle(), baseUrl));
@@ -127,7 +134,7 @@ public class OAuthClientConfig {
      */
     @Bean
     OAuth2UserService<OAuth2UserRequest, OAuth2User> idOnlyOAuth2UserService() {
-        return new IdOnlyOAuth2UserService(new DefaultOAuth2UserService());
+        return new IdOnlyOAuth2UserService(SignInProviderCalls.userService());
     }
 
     private static ClientRegistration google(OAuthClientProperties.Provider provider, String baseUrl) {

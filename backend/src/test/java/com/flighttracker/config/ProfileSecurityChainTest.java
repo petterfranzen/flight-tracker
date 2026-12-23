@@ -193,7 +193,7 @@ class ProfileSecurityChainTest {
         assertThat(send("GET", "/api/flights/live").headers().allValues("Set-Cookie"))
                 .as("an anonymous read must not create a session or a sign-in binding")
                 .noneMatch(cookie -> cookie.startsWith("FT_SESSION="))
-                .noneMatch(cookie -> cookie.startsWith(BoundedAuthorizationRequestRepository.COOKIE_NAME + "="));
+                .noneMatch(cookie -> cookie.contains(BoundedAuthorizationRequestRepository.COOKIE_NAME + "="));
     }
 
     @Test
@@ -205,7 +205,7 @@ class ProfileSecurityChainTest {
         assertThat(response.headers().allValues("Set-Cookie"))
                 .as("an anonymous profile read must not create a session or a sign-in binding")
                 .noneMatch(cookie -> cookie.startsWith("FT_SESSION="))
-                .noneMatch(cookie -> cookie.startsWith(BoundedAuthorizationRequestRepository.COOKIE_NAME + "="));
+                .noneMatch(cookie -> cookie.contains(BoundedAuthorizationRequestRepository.COOKIE_NAME + "="));
     }
 
     @Test

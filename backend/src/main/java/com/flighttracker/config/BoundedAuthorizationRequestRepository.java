@@ -44,7 +44,7 @@ import java.util.Map;
  * login and have a victim's browser finish it, signing the victim in to the
  * attacker's account (login CSRF). So starting a login also sets
  * {@link #COOKIE_NAME}, a random nonce in a short-lived, HttpOnly,
- * {@code SameSite=Lax} cookie scoped to the callback path; only its SHA-256 is
+ * {@code SameSite=Lax} cookie; only its SHA-256 is
  * stored, and a callback resolves only when it carries the matching cookie. The
  * cookie is cleared once the callback consumes the request. No session is involved.
  */
@@ -59,7 +59,14 @@ public class BoundedAuthorizationRequestRepository implements AuthorizationReque
     /** The cookie that binds a pending request to the browser that started the login. */
     static final String COOKIE_NAME = "FT_OAUTH_BIND";
 
-    /** Sent only to the provider's callback ({@code /login/oauth2/code/*}). */
+    /**
+     * Over https the cookie is {@code __Host-FT_OAUTH_BIND}, for the reason
+     * {@link SessionCookie} gives: only this very host can set it. That prefix needs
+     * {@code Path=/}. Plain-http development keeps the bare name and the narrow path.
+     */
+    static final String SECURE_COOKIE_NAME = "__Host-" + COOKIE_NAME;
+
+    /** The bare cookie is sent only to the provider's callback ({@code /login/oauth2/code/*}). */
     static final String COOKIE_PATH = "/login/oauth2/code";
 
     private static final SecureRandom RANDOM = new SecureRandom();
@@ -153,13 +160,13 @@ public class BoundedAuthorizationRequestRepository implements AuthorizationReque
     }
 
     /** Whether the request carries the binding cookie this pending request was saved with. */
-    private static boolean startedBy(HttpServletRequest request, Pending entry) {
+    private boolean startedBy(HttpServletRequest request, Pending entry) {
         Cookie[] cookies = request.getCookies();
         if (cookies == null) {
             return false;
         }
         for (Cookie cookie : cookies) {
-            if (COOKIE_NAME.equals(cookie.getName())
+            if (cookieName().equals(cookie.getName())
                     && MessageDigest.isEqual(sha256(cookie.getValue()), entry.nonceHash())) {
                 return true;
             }
@@ -167,12 +174,16 @@ public class BoundedAuthorizationRequestRepository implements AuthorizationReque
         return false;
     }
 
+    private String cookieName() {
+        return secureCookie ? SECURE_COOKIE_NAME : COOKIE_NAME;
+    }
+
     private void setCookie(HttpServletResponse response, String value, Duration maxAge) {
         if (response == null) {
             return;
         }
-        ResponseCookie cookie = ResponseCookie.from(COOKIE_NAME, value)
-                .path(COOKIE_PATH)
+        ResponseCookie cookie = ResponseCookie.from(cookieName(), value)
+                .path(secureCookie ? "/" : COOKIE_PATH)
                 .maxAge(maxAge)
                 .httpOnly(true)
                 .secure(secureCookie)

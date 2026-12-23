@@ -1,6 +1,6 @@
 /**
- * Watched flights (flight number + day), kept in localStorage with a
- * same-origin cookie as a second copy, like favorites.ts — see persist.ts.
+ * Watched flights (flight number + day), kept in localStorage like
+ * favorites.ts — see persist.ts.
  */
 import { loadList, saveList } from "./persist";
 

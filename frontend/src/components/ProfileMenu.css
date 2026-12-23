@@ -81,6 +81,10 @@
   font-size: 12px;
 }
 
+.profile-menu-note a {
+  color: var(--color-accent);
+}
+
 .profile-menu-status {
   color: var(--color-warn);
 }
