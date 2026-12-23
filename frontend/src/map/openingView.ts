@@ -3,6 +3,7 @@ import { getMockPlaneCount } from "../api/mockFleet";
 import { distanceM } from "./gatePlacement";
 import { looksDeserted, pickInitialView } from "./initialView";
 import { DEFAULT_VIEW, type FlightMap, type LatLon } from "./map";
+import { hasAirportNear, loadAirports } from "./nearAirport";
 import { clampInitialZoom, loadSavedView } from "./savedView";
 
 // Opening view (see applyOpeningView): how long boot waits for the world
@@ -26,11 +27,13 @@ const FIX_MOVE_M = 50_000;
  * the map and reads the map container's size.
  *
  * A saved view gives way to a fix more than 50 km from it (at the saved zoom),
- * and, without a fix, is ignored when it has nothing to show (looksDeserted).
+ * and, without a fix, is ignored when it has no airport near (nearAirport.ts)
+ * or nothing to show (looksDeserted).
  */
 export function applyOpeningView(map: FlightMap, mapRoot: HTMLElement): Promise<void> {
   if (getMockPlaneCount() != null) return Promise.resolve(); // the ?mockPlanes dev tool frames its own view
   const saved = loadSavedView();
+  void loadAirports(); // never waited for
   // The user chose this place: open exactly there, lifting only a zoom that
   // would draw nothing but aggregated bubbles.
   if (saved) map.setView([saved.lat, saved.lon], clampInitialZoom(saved.zoom));
@@ -55,7 +58,8 @@ export function applyOpeningView(map: FlightMap, mapRoot: HTMLElement): Promise<
         return;
       }
       const summary = await summaryRequest;
-      if (!summary || !looksDeserted(summary, saved, viewport())) return;
+      const deserted = summary !== null && looksDeserted(summary, saved, viewport());
+      if (!deserted && hasAirportNear(saved.lat, saved.lon)) return;
     }
     const [summary, serverGeo] = await Promise.all([summaryRequest, geoRequest]);
     if (movedSince(map, startCenter, startZoom)) return;

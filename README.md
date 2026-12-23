@@ -46,8 +46,9 @@ Building, testing and sending a PR: see [CONTRIBUTING.md](CONTRIBUTING.md).
 ## Where the map opens
 
 The map opens on the view you last settled on (kept in the browser, not saved
-while an aircraft is selected; ignored if a complete world summary shows next
-to nothing around it). Without one it opens around the visitor: the browser's
+while an aircraft is selected or with no airport within 400 km of its centre;
+also ignored if a complete world summary shows next to nothing around it).
+Without one it opens around the visitor: the browser's
 fix if already allowed, else the server's location, else London. In a quiet
 area it stays there, zoomed out. `GET /api/geo`
 (`GeoLocator`) reads Cloudflare's visitor-location headers: `cf-iplatitude` /

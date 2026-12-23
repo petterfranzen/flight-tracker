@@ -2,6 +2,7 @@ import { getMockPlaneCount } from "../api/mockFleet";
 import { ValueStore } from "../persist";
 import { INITIAL_ZOOM } from "./initialView";
 import type { FlightMap } from "./map";
+import { hasAirportNear, loadAirports } from "./nearAirport";
 
 /**
  * The map view the user last settled on, remembered in the browser so the next
@@ -100,7 +101,8 @@ export function clampInitialZoom(zoom: number): number {
  * view it leaves is saved like any other once the user moves the map.
  *
  * Nothing is saved while an aircraft is selected (the camera is then on the
- * plane, often over an ocean, not on a place of the user's).
+ * plane, often over an ocean, not on a place of the user's), or with no airport
+ * near the centre (open sea, after deselecting the plane: nearAirport.ts).
  */
 export function mountSavedView(map: FlightMap, isAircraftSelected: () => boolean): void {
   if (getMockPlaneCount() != null) return; // the dev tool frames its own view
@@ -119,7 +121,9 @@ export function mountSavedView(map: FlightMap, isAircraftSelected: () => boolean
     if (timer !== null) clearTimeout(timer);
     timer = setTimeout(() => {
       timer = null;
-      saveSavedView(centre.lat, centre.lon, zoom);
+      void loadAirports().then(() => {
+        if (hasAirportNear(centre.lat, centre.lon)) saveSavedView(centre.lat, centre.lon, zoom);
+      });
     }, SAVE_DEBOUNCE_MS);
   });
 }
