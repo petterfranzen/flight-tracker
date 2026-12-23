@@ -429,7 +429,7 @@ export async function startReplay(page: Page, testInfo: TestInfo, opts: ReplayOp
     const path = u.pathname;
     const json = (body: unknown, status = 200) => route.fulfill({ status, json: body });
 
-    if (path === "/api/geo") return route.fulfill({ status: 204 });
+    if (path === "/api/geo") return json({ ...CENTRE, precision: "city" });
     if (path === "/api/flights/live/count") return json(REC.fleet.length);
     if (path === "/api/flights/live/clusters" || path === "/api/flights/live/overview") {
       const b = bboxOf(u)!;

@@ -130,10 +130,10 @@ function readCookie(name: string): string | null {
   return null;
 }
 
-function writeCookie(name: string, value: string): void {
+function writeCookie(name: string, value: string, maxAge = MAX_AGE_SECONDS): void {
   try {
     const secure = typeof location !== "undefined" && location.protocol === "https:" ? "; Secure" : "";
-    document.cookie = `${name}=${encodeURIComponent(value)}; Path=/; SameSite=Lax; Max-Age=${MAX_AGE_SECONDS}${secure}`;
+    document.cookie = `${name}=${encodeURIComponent(value)}; Path=/; SameSite=Lax; Max-Age=${maxAge}${secure}`;
   } catch {
     // best-effort — see module comment
   }
@@ -216,5 +216,15 @@ export class ValueStore<T> {
       // best-effort — see module comment
     }
     writeCookie(cookieNameFor(this.key), raw);
+  }
+
+  /** Removes the value from both stores. */
+  remove(): void {
+    try {
+      localStorage.removeItem(this.key);
+    } catch {
+      // best-effort — see module comment
+    }
+    writeCookie(cookieNameFor(this.key), "", 0);
   }
 }

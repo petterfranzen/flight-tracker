@@ -46,7 +46,7 @@ async function prepare(page: Page, opts: { saved?: boolean; hang?: boolean } = {
 
 const fixCalls = (page: Page) => page.evaluate(() => (window as unknown as { __fixCalls: number }).__fixCalls);
 
-async function open(page: Page, geo?: { lat: number; lon: number }, clusters: { lat: number; lon: number; count: number }[] = []): Promise<void> {
+async function open(page: Page, geo: { lat: number; lon: number } | null = null, clusters: { lat: number; lon: number; count: number }[] = []): Promise<void> {
   await mockFlightApi(page, { clusters, geo });
   await page.setViewportSize(DESKTOP);
   await freezeClock(page);
@@ -121,4 +121,16 @@ test("no saved view: the fix replaces the server's location guess", async ({ pag
   const c = await withMap(page, (m) => m.getCenter());
   expect(c.lat).toBeCloseTo(MADRID.latitude, 0);
   expect(c.lon).toBeCloseTo(MADRID.longitude, 0);
+});
+
+test("a fix of 0,0 counts as none: London, with no server location either", async ({ page, context }) => {
+  await context.grantPermissions(["geolocation"]);
+  await context.setGeolocation({ latitude: 0, longitude: 0 });
+  await prepare(page, { saved: false });
+  await open(page);
+  await waitForMapReady(page);
+  expect(await fixCalls(page)).toBe(1);
+  const c = await withMap(page, (m) => m.getCenter());
+  expect(c.lat).toBeCloseTo(51.5, 1);
+  expect(c.lon).toBeCloseTo(-0.12, 1);
 });

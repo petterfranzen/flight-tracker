@@ -1,7 +1,7 @@
 import { expect, test, type Page, type Route } from "@playwright/test";
 import { clusterMockFleet, onePerCell } from "../src/api/mockFleet";
 import { fleet10k, FLEET_SIZE, type FleetAircraft } from "./fixtures/fleet10k";
-import { mockDenseFleet, renderedPlanes, setMapView, stubBasemapTiles, waitForMapReady, waitForPlanes, withMap } from "./helpers";
+import { mockDenseFleet, renderedPlanes, setMapView, stubBasemapTiles, TEST_HOME, waitForMapReady, waitForPlanes, withMap } from "./helpers";
 
 // Main-thread budget for any single task while zooming and selecting with a
 // realistic worldwide fleet. 200ms is "the UI visibly froze"; before this
@@ -114,6 +114,7 @@ async function mockTenThousand(page: Page, opts: { holdLive?: boolean; liveFeed?
     releaseLive = resolve;
   });
 
+  await page.route("**/api/geo", (route) => route.fulfill({ json: { ...TEST_HOME, precision: "city" } }));
   await page.route("**/api/flights/live/count*", (route) => route.fulfill({ json: FLEET_SIZE }));
   // Zoomed-out fetch: the server's overview — one plane per cell, no clusters.
   await page.route("**/api/flights/live/overview*", async (route) => {

@@ -445,7 +445,12 @@ function mountUi(shell: Shell, store: AppStore, map: FlightMap, traffic: Traffic
 
   flightSearch.mount(leftOverlayStack, store);
   // "Point at a plane" (section9-hq#462), phones and tablets only: its button goes in the search panel (so after it); ranks these planes by compass bearing.
-  pointPick.mount(leftOverlayStack, store, () => [...traffic.positions.values(), ...traffic.overviewPlanes]);
+  pointPick.mount(
+    leftOverlayStack,
+    store,
+    () => [...traffic.positions.values(), ...traffic.overviewPlanes],
+    () => (traffic.zoom >= CLUSTER_FETCH_MAX_ZOOM ? traffic.bounds : null), // zoomed out, the overview is thinned
+  );
   favoritesPanel.mount(leftOverlayStack, store);
   legend.mount(leftOverlayStack); // no store slots — its open/closed state is purely local (see ui/legend.ts)
   // "Go to my location" (section9-hq#263): asks the browser, flies the map
@@ -621,7 +626,7 @@ function boot(): void {
   // Remember the view the user settles on, so the next visit opens there
   // (map/savedView.ts). Only a user move counts, so a flyTo or the dev tool's
   // framing never overwrites it.
-  mountSavedView(map);
+  mountSavedView(map, () => store.get("selectedId") != null);
 
   // Initial viewport report — equivalent to the original ViewportReporter's
   // own mount-time call, fired only now that every layer it can cascade
