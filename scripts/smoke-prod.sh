@@ -35,7 +35,7 @@
 set -uo pipefail
 
 PROG="smoke-prod"
-DEFAULT_BASE="https://flight.pastabake.cloud"
+DEFAULT_BASE="https://flight.marblehouse.tech"
 
 BASE="${SMOKE_BASE_URL:-${BASE_URL:-$DEFAULT_BASE}}"
 EXPECTED_SHA="${SMOKE_EXPECTED_SHA:-${EXPECTED_SHA:-${GITHUB_SHA:-}}}"

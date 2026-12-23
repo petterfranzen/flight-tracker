@@ -29,16 +29,16 @@ hard-coded row count.
 The summary line printed at the end looks like this:
 
 ```
-smoke-prod: https://flight.pastabake.cloud (expected sha: 192eecc…)
+smoke-prod: https://flight.marblehouse.tech (expected sha: 192eecc…)
 PASS health: status=UP db=UP version=192eecc…
 PASS headers: / has Content-Security-Policy, X-Content-Type-Options, Referrer-Policy, Permissions-Policy
 PASS headers: /api/health has Content-Security-Policy, X-Content-Type-Options, Referrer-Policy, Permissions-Policy
 PASS overview: planes=41 clusters=0 active=41 (latMin=54&latMax=66&lonMin=10&lonMax=25)
 PASS live: rows=640 (latMin=54&latMax=66&lonMin=10&lonMax=25)
 PASS front page: HTTP 200 title='Netwatch Skygrid' canvas=1 console errors=0
-PASS websocket: 101 with Origin https://flight.pastabake.cloud, LiveFrame after 3606ms: {"icao24":"8015f7",…}
+PASS websocket: 101 with Origin https://flight.marblehouse.tech, LiveFrame after 3606ms: {"icao24":"8015f7",…}
 PASS websocket: 403 for Origin https://evil.example
-smoke-prod: PASS — https://flight.pastabake.cloud healthy in 22s
+smoke-prod: PASS — https://flight.marblehouse.tech healthy in 22s
 ```
 
 ## Running it
