@@ -38,8 +38,10 @@ setWorkerUrl(maplibreWorkerUrl);
 
 export { isSmallScreen };
 
+// OpenFreeMap's required wording (https://openfreemap.org, "Attribution"), kept
+// character for character as its TileJSON sends it: MapLibre then shows it once.
 const ATTRIBUTION =
-  '&copy; <a href="https://openfreemap.org">OpenFreeMap</a> &copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors';
+  '<a href="https://openfreemap.org" target="_blank">OpenFreeMap</a> <a href="https://www.openmaptiles.org/" target="_blank">&copy; OpenMapTiles</a> Data from <a href="https://www.openstreetmap.org/copyright" target="_blank">OpenStreetMap</a>';
 const MAPLIBRE_CREDIT = '<a href="https://maplibre.org/">MapLibre</a>';
 
 /**
@@ -62,12 +64,10 @@ export function basemapOptions(): Partial<MapOptions> {
     fadeDuration: 0,
     refreshExpiredTiles: false,
     pixelRatio: Math.min(window.devicePixelRatio || 1, 2),
-    // Expanded, not MapLibre's collapsible "i" button. Phones show only the
-    // tile source's own credit (OpenFreeMap's TileJSON: OpenFreeMap,
-    // OpenMapTiles, OpenStreetMap, each linked), which already names every
-    // party; adding ATTRIBUTION on top credited OpenFreeMap and OpenStreetMap
-    // twice and wrapped the strip to four lines (#549). Desktop is unchanged.
-    attributionControl: { compact: false, customAttribution: isSmallScreen() ? undefined : `${MAPLIBRE_CREDIT} | ${ATTRIBUTION}` },
+    // Expanded, not MapLibre's collapsible "i" button. ATTRIBUTION is here as
+    // well as in the TileJSON so it shows even if that never loads. Phones drop
+    // the library credit, to keep the strip to two lines (#549).
+    attributionControl: { compact: false, customAttribution: isSmallScreen() ? ATTRIBUTION : `${MAPLIBRE_CREDIT} | ${ATTRIBUTION}` },
   };
 }
 
