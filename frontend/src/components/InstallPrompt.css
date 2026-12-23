@@ -10,8 +10,7 @@
      .maplibregl-ctrl-bottom-right, both anchored to the map's bottom edge.
      Its height differs by orientation (a phone in landscape is wider than
      the 768px breakpoint, so it gets the longer two-line attribution), so
-     this is a base rule, not a mobile-only one. The Dock clears the same
-     strip with 56px (Dock.css); 60px leaves a few px above the tallest
+     this is a base rule, not a mobile-only one. 60px leaves a few px above the tallest
      control. */
   bottom: calc(60px + env(safe-area-inset-bottom, 0px));
   transform: translateX(-50%);

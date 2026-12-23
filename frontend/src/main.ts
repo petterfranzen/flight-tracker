@@ -33,7 +33,6 @@ import { createRouteLayer } from "./map/route";
 import { displayedPosition } from "./map/gatePlacement";
 import { createUncertaintyLayer } from "./map/uncertainty";
 import * as scaleBar from "./ui/scaleBar";
-import * as dock from "./ui/dock";
 import * as flightSearch from "./ui/flightSearch";
 import * as favoritesPanel from "./ui/favoritesPanel";
 import * as watchToast from "./ui/watchToast";
@@ -61,7 +60,7 @@ import { createViewportData, type ViewportData } from "./map/viewportData";
 import "@fontsource/jetbrains-mono/latin-500.css";
 import "@fontsource/jetbrains-mono/latin-600.css";
 import "@fontsource/jetbrains-mono/latin-700.css";
-import "./components/FlightMap.css"; // app-shell/header/dock/details-panel/tracked-chip/resume-dialog styles — kept unchanged
+import "./components/FlightMap.css"; // app-shell/header/details-panel/tracked-chip/resume-dialog styles — kept unchanged
 
 // See the comment block above FETCH_INTERVAL_MS in the original FlightMap.tsx
 // for the full "watch lifecycle" picture this drives.
@@ -148,7 +147,6 @@ interface Shell {
   appShell: HTMLElement;
   appHeader: HTMLElement;
   bootScreenRoot: HTMLElement;
-  dockRoot: HTMLElement;
   leftOverlayStack: HTMLElement;
   trackedChipRoot: HTMLElement;
   resumeDialogRoot: HTMLElement;
@@ -166,7 +164,6 @@ function buildShell(): Shell {
   // extra per-module wrapper divs below are free). ----
   const appShell = h("div", { className: "app-shell" });
   const bootScreenRoot = h("div");
-  const dockRoot = h("div");
   const leftOverlayStack = h("div", { className: "left-overlay-stack" });
   // A stable polite live region for the Active/Seen counts: aria-live lives on
   // this wrapper (created once) rather than on .tracked-chip, which
@@ -177,8 +174,7 @@ function buildShell(): Shell {
   const watchToastRoot = h("div");
   const mapRoot = h("div");
   const dossierRoot = h("div");
-  // The dock follows the stack so Tab starts at the search field, not the bottom dock (#421).
-  appShell.append(bootScreenRoot, leftOverlayStack, dockRoot, trackedChipRoot, resumeDialogRoot, watchToastRoot, mapRoot, dossierRoot);
+  appShell.append(bootScreenRoot, leftOverlayStack, trackedChipRoot, resumeDialogRoot, watchToastRoot, mapRoot, dossierRoot);
   rootEl.appendChild(appShell);
 
   // PWA install control (#85), phones and tablets only: shown when the browser offers an
@@ -203,7 +199,7 @@ function buildShell(): Shell {
   const appHeader = h("header", { className: "app-header" }, h("h1", null, "Netwatch Skygrid"), h("p", { className: "app-header-subtitle" }, "Live aircraft positions"));
   leftOverlayStack.appendChild(appHeader);
 
-  return { appShell, appHeader, bootScreenRoot, dockRoot, leftOverlayStack, trackedChipRoot, resumeDialogRoot, watchToastRoot, mapRoot, dossierRoot };
+  return { appShell, appHeader, bootScreenRoot, leftOverlayStack, trackedChipRoot, resumeDialogRoot, watchToastRoot, mapRoot, dossierRoot };
 }
 
 /** What the data feeds (createFeeds) need from the map scene, which is built after them. */
@@ -467,27 +463,9 @@ function mountUi(shell: Shell, store: AppStore, map: FlightMap, traffic: Traffic
   dossierPanel.mount(shell.dossierRoot, store);
   watchToast.mount(shell.watchToastRoot, store);
 
-  mountDock(shell.dockRoot, store);
-
   // Tracked-chip: inline (not a separate component in the original either).
   const trackedChip = createTrackedChip({ root: shell.trackedChipRoot, store });
   trackedChip.mount();
-}
-
-// Dock: hidden whenever either details panel is open — a real
-// mount/unmount (not a CSS hide) to match the original's conditional JSX.
-function mountDock(dockRoot: HTMLElement, store: AppStore): void {
-  let dockUnmount: (() => void) | null = null;
-  function syncDock(): void {
-    const shouldShow = !store.get("selectedPos") && !store.get("airportDossier");
-    if (shouldShow && !dockUnmount) dockUnmount = dock.mount(dockRoot);
-    else if (!shouldShow && dockUnmount) {
-      dockUnmount();
-      dockUnmount = null;
-    }
-  }
-  store.subscribeMany(["selectedPos", "airportDossier"], syncDock);
-  syncDock();
 }
 
 // ---- follow-selected wiring ----

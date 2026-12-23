@@ -235,9 +235,7 @@ test.describe("phone accessibility", () => {
     await waitForMapReady(page, 60_000);
     await waitForChrome(page);
 
-    // Collapsed chrome. (The bottom dock is deliberately display:none on a
-    // phone — see Dock.css — so it is not on the phone's hit map at all.)
-    await expect(page.locator(".dock-wrap")).toBeHidden();
+    // Collapsed chrome.
     await expectTargets(page, [".flight-search-fab", ".favorites-panel-fab", ".map-legend-fab"]);
 
     // Install pill: headless Chromium never fires beforeinstallprompt, so raise

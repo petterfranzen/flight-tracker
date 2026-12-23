@@ -28,7 +28,7 @@ function crosshairIcon(): SVGElement {
   svg.setAttribute("aria-hidden", "true");
   svg.setAttribute("focusable", "false");
   svg.setAttribute("class", "map-locate-icon");
-  // Circle + centre dot + four ticks: the same line-icon weight as the dock's.
+  // Circle + centre dot + four ticks: a thin line icon.
   svg.innerHTML =
     '<circle cx="12" cy="12" r="7.5" /><circle cx="12" cy="12" r="2.4" fill="currentColor" stroke="none" />' +
     '<line x1="12" y1="1.5" x2="12" y2="5" /><line x1="12" y1="19" x2="12" y2="22.5" />' +
