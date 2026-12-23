@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { findMarkerNear, LIVE_FIXTURE, mockFlightApi, setMapView, waitForMapReady, waitForPlanes, withMap } from "./helpers";
+import { findMarkerNear, LIVE_FIXTURE, mockFlightApi, seedWatched, setMapView, waitForMapReady, waitForPlanes, withMap } from "./helpers";
 
 // Desktop: the column's cards are the controls. There is no icon row over the
 // scale bar, and Favourites and the Legend stay open until their own header
@@ -77,34 +77,118 @@ for (const d of DESKTOPS) {
   });
 }
 
-test("both cards open with a long favourites list still end above the scale bar", async ({ page }) => {
-  await page.addInitScript(() => {
-    const aircraft = Array.from({ length: 12 }, (_, i) => ({ icao24: `abc${100 + i}`, callsign: `SAS${100 + i}`, registration: null }));
+async function seedFavorites(page: Page, count: number): Promise<void> {
+  await page.addInitScript((n: number) => {
+    const aircraft = Array.from({ length: n }, (_, i) => ({ icao24: `abc${100 + i}`, callsign: `SAS${100 + i}`, registration: null }));
     try {
       localStorage.setItem("flighttracker:favoriteAircraft", JSON.stringify(aircraft));
     } catch {
       // best-effort, like the app
     }
+  }, count);
+}
+
+/** What is wrong with the column: cards over each other or over the scale bar, headers that a click would miss. */
+function columnFaults(page: Page): Promise<string[]> {
+  return page.evaluate(() => {
+    const faults: string[] = [];
+    const cards = [".app-header", ".flight-search-panel", ".favorites-panel-toggle", ".favorites-panel-content", ".map-legend-toggle", ".map-legend-list", ".map-locate-button", ".scale-bar"];
+    let above: { name: string; bottom: number } | null = null;
+    for (const name of cards) {
+      const el = document.querySelector(name);
+      if (!el) continue;
+      const box = el.getBoundingClientRect();
+      if (box.height < 30) faults.push(`${name} is ${box.height}px high`);
+      if (above && box.top < above.bottom - 0.5) faults.push(`${name} overlaps ${above.name} by ${above.bottom - box.top}px`);
+      above = { name, bottom: box.bottom };
+      if (!name.endsWith("-toggle")) continue;
+      for (const at of [0.2, 0.5, 0.8]) {
+        const hit = document.elementFromPoint(box.left + box.width / 2, box.top + box.height * at);
+        if (!hit || !el.contains(hit)) faults.push(`${name} is covered at ${at}`);
+      }
+    }
+    return faults;
   });
-  await page.setViewportSize({ width: 1280, height: 800 });
-  await boot(page);
-  await page.locator(".favorites-panel-toggle").click();
-  await page.locator(".map-legend-toggle").click();
-  await expect(page.locator(".favorites-panel-item")).toHaveCount(12);
-  await expect(async () => {
-    const scale = (await page.locator(".scale-bar").boundingBox())!;
-    const last = (await page.locator(".left-overlay-stack > *:visible").last().boundingBox())!;
-    expect(last.y + last.height).toBeLessThanOrEqual(scale.y);
-  }).toPass();
+}
+
+const WINDOWS = [
+  { width: 769, height: 501 },
+  { width: 1024, height: 600 },
+  { width: 1024, height: 700 },
+  { width: 1366, height: 657 },
+  { width: 1280, height: 800 },
+  { width: 1700, height: 1270 },
+];
+
+for (const viewport of WINDOWS) {
+  for (const count of [0, 30]) {
+    test(`both cards open at ${viewport.width}x${viewport.height} with ${count} favourites: nothing overlaps and both headers close them`, async ({ page }) => {
+      await seedFavorites(page, count);
+      // A long watched list too, so the search card has something to give up.
+      if (count) await seedWatched(page, Array.from({ length: 12 }, (_, i) => ({ flightNumber: `SK${500 + i}`, date: "2026-11-07", airport: "ARN", label: "ARN → LHR" })));
+      await page.setViewportSize(viewport);
+      await boot(page);
+      await page.locator(".favorites-panel-toggle").click();
+      await page.locator(".map-legend-toggle").click();
+      await expect(page.locator(".favorites-panel-item")).toHaveCount(count);
+      await expect.poll(() => columnFaults(page)).toEqual([]);
+      await page.locator(".favorites-panel-toggle").click();
+      await expect(page.locator(".favorites-panel-body")).not.toHaveClass(isOpen);
+      await expect.poll(() => columnFaults(page)).toEqual([]);
+      await page.locator(".map-legend-toggle").click();
+      await expect(page.locator(".map-legend-body")).not.toHaveClass(isOpen);
+    });
+  }
+}
+
+const TABLET_PORTRAIT = { width: 744, height: 1133 };
+const TABLET_LANDSCAPE = { width: 1133, height: 744 };
+
+test.describe("turning a tablet with panels open", () => {
+  test.use({ hasTouch: true });
+
+  test("portrait to landscape: the dialog becomes a plain card", async ({ page }) => {
+    await page.setViewportSize(TABLET_PORTRAIT);
+    await boot(page);
+    const favorites = page.locator(".favorites-panel-body");
+    await page.locator(".favorites-panel-fab").tap();
+    await expect(favorites).toHaveAttribute("aria-modal", "true");
+    await page.setViewportSize(TABLET_LANDSCAPE);
+    await expect(favorites).not.toHaveAttribute("aria-modal", "true");
+    await expect(favorites).not.toHaveAttribute("role", "dialog");
+    await expect(favorites).toHaveClass(isOpen);
+    // Tab is free again, and the header closes it.
+    await page.locator(".flight-search-input").first().focus();
+    await page.keyboard.press("Tab");
+    expect(await favorites.evaluate((el) => el.contains(document.activeElement))).toBe(false);
+    await page.locator(".favorites-panel-toggle").click();
+    await expect(favorites).not.toHaveClass(isOpen);
+  });
+
+  test("landscape to portrait: one panel left, a dialog that an outside tap closes", async ({ page }) => {
+    await page.setViewportSize(TABLET_LANDSCAPE);
+    await boot(page);
+    await page.locator(".favorites-panel-toggle").click();
+    await page.locator(".map-legend-toggle").click();
+    await page.setViewportSize(TABLET_PORTRAIT);
+    const legend = page.locator(".map-legend-body");
+    await expect(legend).toHaveAttribute("aria-modal", "true");
+    await expect(page.locator(".control-panel--open")).toHaveCount(1);
+    await page.touchscreen.tap(TABLET_PORTRAIT.width - 24, TABLET_PORTRAIT.height - 80);
+    await expect(page.locator(".control-panel--open")).toHaveCount(0);
+    await expect(page.locator('[aria-modal="true"]')).toHaveCount(0);
+    // And back: nothing of the dialog is left behind.
+    await page.setViewportSize(TABLET_LANDSCAPE);
+    await expect(page.locator('[aria-modal="true"]')).toHaveCount(0);
+  });
 });
 
 for (const viewport of PHONES) {
   test.describe(`phone panels ${viewport.width}x${viewport.height}`, () => {
     test.use({ viewport, hasTouch: true, isMobile: true });
 
-    test("no icon row, and a panel still closes on an outside tap and on Escape", async ({ page }) => {
+    test("a panel still closes on an outside tap and on Escape", async ({ page }) => {
       await boot(page);
-      await expect(page.locator(".dock-wrap")).toHaveCount(0);
       for (const [button, panel] of [
         [".favorites-panel-fab", ".favorites-panel-body"],
         [".map-legend-fab", ".map-legend-body"],

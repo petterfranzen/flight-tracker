@@ -393,10 +393,9 @@ test.describe("mobile layout", () => {
     await page.goto("/");
     await waitForMapReady(page);
 
-    // The desktop chrome does not fit a 390px-tall viewport (a 423px stack, the
-    // bottom dock, a 200px-padded side card); the compact layout must take over
-    // even though the width never dips below the 768px breakpoint.
-    await expect(page.locator(".dock-wrap")).toBeHidden();
+    // The desktop chrome does not fit a 390px-tall viewport (a 423px stack and a
+    // 200px-padded side card); the compact layout must take over even though the
+    // width never dips below the 768px breakpoint.
     await expect(page.locator(".flight-search-fab")).toBeVisible();
     await expect(page.locator(".flight-search-input").first()).toBeHidden();
 
@@ -413,7 +412,7 @@ test.describe("mobile layout", () => {
       expect(box, `${sel} has a box`).not.toBeNull();
       expect(box!.y, `${sel} top edge on-screen`).toBeGreaterThanOrEqual(0);
       expect(box!.y + box!.height, `${sel} bottom edge on-screen`).toBeLessThanOrEqual(LANDSCAPE_PHONE.height);
-      // Hit test at the button's centre: the scale bar, a dock tile or another
+      // Hit test at the button's centre: the scale bar or another
       // stack button must not be sitting on top of it (the old layout's scripted
       // Legend/Locate clicks timed out exactly this way).
       const covered = await loc.evaluate((el) => {

@@ -41,9 +41,20 @@ function onPointerDown(e: PointerEvent): void {
   }
 }
 
-/** A window narrowed to the phone layout keeps only the panel opened last. */
+/**
+ * A turned tablet or a resized window crossed between the layouts. A phone
+ * keeps only the panel opened last. A panel decides between dialog and card as
+ * it opens, so the open ones are reopened. The search card is always there on
+ * desktop, so it is simply closed.
+ */
 function onLayoutChange(): void {
-  if (isPhone()) for (const id of [...opened].slice(0, -1)) closeControlPanel(id);
+  const phone = isPhone();
+  if (phone) for (const id of [...opened].slice(0, -1)) closeControlPanel(id);
+  else if (opened.has("search")) closeControlPanel("search");
+  for (const id of opened) {
+    entries.get(id)?.close();
+    entries.get(id)?.open();
+  }
 }
 
 function setListening(next: boolean): void {

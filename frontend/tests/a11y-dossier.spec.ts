@@ -95,7 +95,7 @@ test.describe("dossier focus and announcements (desktop)", () => {
     await expect(announcer(page)).toHaveCount(0); // cleared, so the next selection is announced afresh
   });
 
-  test("Tab starts in the search panel (at the search field), not the bottom dock", async ({ page }) => {
+  test("Tab starts in the search panel (at the search field)", async ({ page }) => {
     await page.keyboard.press("Tab");
     await expect.poll(() => flightBoxFocused(page)).toBe(true);
   });

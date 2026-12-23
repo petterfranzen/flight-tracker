@@ -563,12 +563,37 @@ html.standalone .app-shell {
    corner. Bumping this wrapper's own z-index whenever a child drawer is
    open — not just the drawer's — lets the whole subtree clear every
    same-level sibling instead of only what's nested underneath it. */
-/* Desktop: the column stops above the scale bar,
-   and the search card, the one that can grow long, scrolls itself to fit
-   (FlightSearch.css). */
+/* Desktop: the column stops above the scale bar. In a low window the search
+   card (FlightSearch.css) and the open lists give way and scroll themselves,
+   the favourites before the legend; every header stays in view. The min-heights
+   are what keeps a card from being squeezed until it spills over the next. */
 @media (min-width: 769px) and (min-height: 501px) {
   .left-overlay-stack {
     max-height: calc(100vh - var(--safe-top) - 72px);
+  }
+  .left-overlay-stack .favorites-panel,
+  .left-overlay-stack .favorites-panel-body,
+  .left-overlay-stack .map-legend,
+  .left-overlay-stack .map-legend-body {
+    display: flex;
+    flex-direction: column;
+  }
+  /* Not the wrappers: closed, a card is never squeezed below its header. */
+  .left-overlay-stack .favorites-panel-body,
+  .left-overlay-stack .map-legend-body { min-height: 0; }
+  .left-overlay-stack .favorites-panel { flex-shrink: 100; }
+  /* Header (34px), gap (6px) and at least 48px of the list. */
+  .left-overlay-stack .favorites-panel:has(.control-panel--open),
+  .left-overlay-stack .map-legend:has(.control-panel--open) {
+    min-height: 90px;
+  }
+  .left-overlay-stack .favorites-panel-toggle,
+  .left-overlay-stack .map-legend-toggle { flex-shrink: 0; }
+  .left-overlay-stack .favorites-panel-content,
+  .left-overlay-stack .map-legend-list {
+    min-height: 0;
+    overflow-y: auto;
+    overscroll-behavior: contain;
   }
 }
 
