@@ -83,6 +83,11 @@
   }
 }
 
+/* Desktop: the legend can be open below it, so a long list takes less of a low window. */
+@media (min-width: 769px) and (min-height: 501px) {
+  .left-overlay-stack .favorites-panel-content { max-height: min(320px, 22vh); }
+}
+
 .favorites-panel-content {
   margin-top: 6px;
   padding: 8px;

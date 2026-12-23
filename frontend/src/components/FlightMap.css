@@ -315,8 +315,7 @@ html.standalone .app-shell {
 [data-theme="cyberpunk"] .favorites-panel-content,
 [data-theme="cyberpunk"] .resume-dialog,
 [data-theme="cyberpunk"] .map-legend-toggle,
-[data-theme="cyberpunk"] .map-legend-list,
-[data-theme="cyberpunk"] .dock-tile {
+[data-theme="cyberpunk"] .map-legend-list {
   clip-path: polygon(10px 0, 100% 0, 100% 100%, 0 100%, 0 10px);
 }
 /* position:relative is only for the ::before corner tick below, and only
@@ -336,8 +335,7 @@ html.standalone .app-shell {
 [data-theme="cyberpunk"] .favorites-panel-content,
 [data-theme="cyberpunk"] .resume-dialog,
 [data-theme="cyberpunk"] .map-legend-toggle,
-[data-theme="cyberpunk"] .map-legend-list,
-[data-theme="cyberpunk"] .dock-tile {
+[data-theme="cyberpunk"] .map-legend-list {
   position: relative;
 }
 [data-theme="cyberpunk"] .app-header::before,
@@ -565,12 +563,12 @@ html.standalone .app-shell {
    corner. Bumping this wrapper's own z-index whenever a child drawer is
    open — not just the drawer's — lets the whole subtree clear every
    same-level sibling instead of only what's nested underneath it. */
-/* Desktop: the column stops above the dock (Dock.css: 56px + its 44px tiles),
+/* Desktop: the column stops above the scale bar,
    and the search card, the one that can grow long, scrolls itself to fit
    (FlightSearch.css). */
 @media (min-width: 769px) and (min-height: 501px) {
   .left-overlay-stack {
-    max-height: calc(100vh - var(--safe-top) - 112px);
+    max-height: calc(100vh - var(--safe-top) - 72px);
   }
 }
 
@@ -721,7 +719,7 @@ html.standalone .app-shell {
      corner .tracked-chip lives in; both share z-index:500, and this
      panel comes later in the DOM, so it painted directly over the chip
      the instant anything got selected. Vertically centered on the right
-     edge instead — clear of the chip at top and the dock at bottom
+     edge instead — clear of the chip at top
      regardless of the panel's own (content-dependent) height, which a
      fixed top or bottom anchor isn't. */
   top: 50%;

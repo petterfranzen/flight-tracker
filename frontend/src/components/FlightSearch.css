@@ -162,7 +162,7 @@
 }
 
 /* Desktop: the panel is an inline card at the top of the stack, always open.
-   The stack stops above the dock (FlightMap.css), and this card is what gives
+   The stack stops above the scale bar (FlightMap.css), and this card is what gives
    way: it shrinks and scrolls itself, so a long result or watch list never
    pushes Favourites and the legend off the screen. (The phone placement is
    .control-panel's.) */

@@ -1,9 +1,14 @@
+import { COMPACT_QUERY, isPhone } from "./a11y";
+
 /**
- * One open panel at a time across the control stack (search, favourites
- * and info — and the locate button to come). Each panel registers its own
- * open/close callbacks plus the panel element and its stack button; this
- * module decides which one is open, so the stack buttons behave identically:
- * the same button toggles, another switches, and tapping the map closes.
+ * Opening and closing for the control stack's panels (search, favourites and
+ * info). Each panel registers its own open/close callbacks plus the panel
+ * element and its stack button; this module decides which are open.
+ *
+ * Phone (compact) layout: one at a time; the same button toggles, another
+ * switches, and tapping outside closes. Desktop: the panels are cards in the
+ * left column, so each stays open until its own header closes it, and the
+ * map beside them can be clicked and panned.
  */
 
 export type ControlPanelId = "search" | "favorites" | "info";
@@ -16,34 +21,42 @@ export interface ControlPanelEntry {
 }
 
 const entries = new Map<ControlPanelId, ControlPanelEntry>();
-let active: ControlPanelId | null = null;
+/** Open panels, in the order opened. */
+const opened = new Set<ControlPanelId>();
 let listening = false;
 
-/** The panel currently open, if any. */
-export function activeControlPanel(): ControlPanelId | null {
-  return active;
-}
-
 /**
- * Tapping anywhere outside the open panel and its own button closes it: the
- * map, the tracked chip, or another stack button (whose click then opens its
- * own panel). Pointerdown, before the tap's click, so a button switch never
- * leaves the first panel open for a frame.
+ * Phones only: tapping anywhere outside the open panel and its own button
+ * closes it: the map, the tracked chip, or another stack button (whose click
+ * then opens its own panel). Pointerdown, before the tap's click, so a button
+ * switch never leaves the first panel open for a frame.
  */
 function onPointerDown(e: PointerEvent): void {
-  if (!active) return;
-  const entry = entries.get(active);
-  if (!entry) return;
+  if (!isPhone()) return;
   const target = e.target as Node | null;
-  if (target && (entry.panel.contains(target) || entry.button.contains(target))) return;
-  closeControlPanel(active);
+  for (const id of [...opened]) {
+    const entry = entries.get(id);
+    if (!entry || (target && (entry.panel.contains(target) || entry.button.contains(target)))) continue;
+    closeControlPanel(id);
+  }
+}
+
+/** A window narrowed to the phone layout keeps only the panel opened last. */
+function onLayoutChange(): void {
+  if (isPhone()) for (const id of [...opened].slice(0, -1)) closeControlPanel(id);
 }
 
 function setListening(next: boolean): void {
   if (next === listening) return;
   listening = next;
-  if (next) document.addEventListener("pointerdown", onPointerDown, true);
-  else document.removeEventListener("pointerdown", onPointerDown, true);
+  const compact = window.matchMedia(COMPACT_QUERY);
+  if (next) {
+    document.addEventListener("pointerdown", onPointerDown, true);
+    compact.addEventListener("change", onLayoutChange);
+  } else {
+    document.removeEventListener("pointerdown", onPointerDown, true);
+    compact.removeEventListener("change", onLayoutChange);
+  }
 }
 
 export function registerControlPanel(id: ControlPanelId, entry: ControlPanelEntry): () => void {
@@ -52,24 +65,23 @@ export function registerControlPanel(id: ControlPanelId, entry: ControlPanelEntr
   return () => {
     if (entries.get(id) !== entry) return;
     entries.delete(id);
-    if (active === id) active = null;
+    opened.delete(id);
     if (entries.size === 0) setListening(false);
   };
 }
 
 export function toggleControlPanel(id: ControlPanelId): void {
-  if (active === id) {
+  if (opened.has(id)) {
     closeControlPanel(id);
     return;
   }
-  if (active) entries.get(active)?.close();
-  active = id;
+  if (isPhone()) for (const other of [...opened]) closeControlPanel(other);
+  opened.add(id);
   entries.get(id)?.open();
 }
 
 export function closeControlPanel(id: ControlPanelId): void {
-  const wasActive = active === id;
-  if (wasActive) active = null;
+  opened.delete(id);
   // Close it even when the stack has already moved on: a component that
   // closes itself after a selection must never linger open underneath.
   entries.get(id)?.close();
