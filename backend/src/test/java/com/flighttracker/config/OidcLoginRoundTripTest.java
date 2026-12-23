@@ -94,10 +94,10 @@ class OidcLoginRoundTripTest {
     }
 
     @Autowired
-    private OAuth2AuthorizedClientService authorizedClients;
+    private JdbcClient jdbc;
 
     @Autowired
-    private JdbcClient jdbc;
+    private OAuth2AuthorizedClientService authorizedClients;
 
     @Test
     void aRealLoginIssuesASessionAnswersTheProfileAndChangesTheSessionId() throws Exception {
@@ -173,6 +173,22 @@ class OidcLoginRoundTripTest {
         assertThat(sessionCookie(refused)).as("nobody is signed in").isEmpty();
     }
 
+    private static HttpResponse<String> getBody(HttpClient client, String url, String cookie) throws Exception {
+        HttpRequest.Builder request = HttpRequest.newBuilder(URI.create(url)).GET();
+        if (cookie != null) {
+            request.header("Cookie", cookie.split(";", 2)[0]);
+        }
+        return client.send(request.build(), HttpResponse.BodyHandlers.ofString());
+    }
+
+    private static HttpResponse<Void> get(HttpClient client, String url, String cookie) throws Exception {
+        HttpRequest.Builder request = HttpRequest.newBuilder(URI.create(url)).GET();
+        if (cookie != null) {
+            request.header("Cookie", cookie.split(";", 2)[0]);
+        }
+        return client.send(request.build(), HttpResponse.BodyHandlers.discarding());
+    }
+
     @Test
     void aSecondLoginReplacesTheSessionTheBrowserCameWith() throws Exception {
         String first = sessionCookie(logIn(null)).orElseThrow();
@@ -216,22 +232,6 @@ class OidcLoginRoundTripTest {
 
     private static int profileStatus(String session) throws Exception {
         return getBody(HttpClient.newHttpClient(), "http://127.0.0.1:" + PORT + "/api/profile", session).statusCode();
-    }
-
-    private static HttpResponse<String> getBody(HttpClient client, String url, String cookie) throws Exception {
-        HttpRequest.Builder request = HttpRequest.newBuilder(URI.create(url)).GET();
-        if (cookie != null) {
-            request.header("Cookie", cookie.split(";", 2)[0]);
-        }
-        return client.send(request.build(), HttpResponse.BodyHandlers.ofString());
-    }
-
-    private static HttpResponse<Void> get(HttpClient client, String url, String cookie) throws Exception {
-        HttpRequest.Builder request = HttpRequest.newBuilder(URI.create(url)).GET();
-        if (cookie != null) {
-            request.header("Cookie", cookie.split(";", 2)[0]);
-        }
-        return client.send(request.build(), HttpResponse.BodyHandlers.discarding());
     }
 
     /** The XSRF-TOKEN Set-Cookie that carries a token (not the clearing one), if one was set. */
