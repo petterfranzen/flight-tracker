@@ -238,16 +238,49 @@ test.describe("opening view in the app", () => {
     await expect.poll(() => withMap(page, (m) => m.getCenter().lat), { timeout: 10_000 }).toBeCloseTo(53.5, 1);
   });
 
-  test("a saved view out at sea is ignored when the world summary is complete", async ({ page }) => {
+  // The airport list is a chunk of its own that the opening view never waits
+  // for, so hold the world summary until the page has it.
+  async function openWithAirports(page: Page, clusters: ReturnType<typeof cell>[], geo: { lat: number; lon: number }) {
+    await mockFlightApi(page, { clusters, geo });
+    await page.route("**/api/flights/live/clusters*", async (route) => {
+      await page.evaluate((path: string) => import(path), "/src/worldMapData.ts");
+      await route.fulfill({ json: clusters });
+    });
+    await page.setViewportSize(DESKTOP);
+    await freezeClock(page);
+    await page.goto("/");
+    await waitForMapReady(page);
+  }
+
+  test("a saved view out at sea is ignored, even with traffic there", async ({ page }) => {
     await seedSavedView(page, { ...ATLANTIC, zoom: 9, savedAt: Date.now() });
+    await openWithAirports(page, [cell(ATLANTIC.lat, ATLANTIC.lon, 14), cell(53.5, -2.2, 60)], MANCHESTER);
+    await expectView(page, MANCHESTER, 8);
+  });
+
+  test("a saved view with an airport but no traffic is ignored when the world summary is complete", async ({ page }) => {
+    await seedSavedView(page, { ...STOCKHOLM, zoom: 9, savedAt: Date.now() });
     await open(page, [cell(53.5, -2.2, SUMMARY_COMPLETE_MIN)], MANCHESTER);
     await expectView(page, MANCHESTER, 9); // zoom 9: that many planes is crowded
   });
 
   test("a quiet saved view is kept while the world summary is thin", async ({ page }) => {
-    await seedSavedView(page, { ...ATLANTIC, zoom: 9, savedAt: Date.now() });
-    await open(page, [cell(53.5, -2.2, 60)], MANCHESTER);
-    await expectView(page, ATLANTIC, 9);
+    await seedSavedView(page, { ...STOCKHOLM, zoom: 9, savedAt: Date.now() });
+    await openWithAirports(page, [cell(53.5, -2.2, 60)], MANCHESTER);
+    await expectView(page, STOCKHOLM, 9);
+  });
+
+  test("a view out at sea, moved to by hand, is not saved", async ({ page }) => {
+    await mockFlightApi(page);
+    await page.setViewportSize(DESKTOP);
+    await page.goto("/");
+    await waitForMapReady(page);
+    await expect(page.locator(".boot-screen")).toHaveCount(0, { timeout: 45_000 });
+    await setMapView(page, ATLANTIC.lat, ATLANTIC.lon, 8);
+    await dragMap(page);
+    await expect.poll(() => withMap(page, (m) => m.isMoving()), { timeout: 15_000 }).toBe(false);
+    await page.waitForTimeout(2_000); // past the save debounce: nothing may appear
+    expect(await page.evaluate((key: string) => localStorage.getItem(key), SAVED_VIEW_KEY)).toBeNull();
   });
 
   test("a view saved under the old key is forgotten and the key removed", async ({ page }) => {
