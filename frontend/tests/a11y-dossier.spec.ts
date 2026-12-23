@@ -96,7 +96,7 @@ test.describe("dossier focus and announcements (desktop)", () => {
     await expect(announcer(page)).toHaveCount(0); // cleared, so the next selection is announced afresh
   });
 
-  test("Tab goes from the account button to the search panel (at the search field), not the bottom dock", async ({ page }) => {
+  test("Tab goes from the account button to the search panel (at the search field)", async ({ page }) => {
     await page.keyboard.press("Tab");
     await expect.poll(() => focused(page)).toContain("profile-header-button");
     await page.keyboard.press("Tab");

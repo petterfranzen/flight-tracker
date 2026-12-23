@@ -232,9 +232,7 @@ test.describe("phone accessibility", () => {
     await waitForMapReady(page, 60_000);
     await waitForChrome(page);
 
-    // Collapsed chrome. (The bottom dock is deliberately display:none on a
-    // phone — see Dock.css — so it is not on the phone's hit map at all.)
-    await expect(page.locator(".dock-wrap")).toBeHidden();
+    // Collapsed chrome.
     await expectTargets(page, [".flight-search-fab", ".favorites-panel-fab", ".map-legend-fab"]);
 
     // Install pill: headless Chromium never fires beforeinstallprompt, so raise
@@ -268,8 +266,8 @@ test.describe("phone accessibility", () => {
 
     // Legend: close button and every swatch row.
     await page.locator(".map-legend-fab").click();
-    await expect(page.locator(".map-legend-row")).toHaveCount(4);
-    await expectTargets(page, [".map-legend-body-close", ".map-legend-row"]);
+    await expect(page.locator(".map-legend-row")).toHaveCount(5);
+    await expectTargets(page, [".map-legend-body-close", ".map-legend-row", ".map-legend-privacy"]);
     await page.keyboard.press("Escape");
 
     // Dossier bottom sheet: the ✕, the expand handle, the favourite toggles.
@@ -319,8 +317,8 @@ test.describe("phone accessibility", () => {
     await page.keyboard.press("Escape");
 
     await page.locator(".map-legend-fab").click();
-    await expect(page.locator(".map-legend-row")).toHaveCount(4);
-    await expectTargets(page, [".map-legend-row", ".map-legend-body-close"]);
+    await expect(page.locator(".map-legend-row")).toHaveCount(5);
+    await expectTargets(page, [".map-legend-row", ".map-legend-privacy", ".map-legend-body-close"]);
 
     // No sideways scrolling, which a too-wide tap target would cause.
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);

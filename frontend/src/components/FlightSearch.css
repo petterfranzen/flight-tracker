@@ -162,7 +162,7 @@
 }
 
 /* Desktop: the panel is an inline card at the top of the stack, always open.
-   The stack stops above the dock (FlightMap.css), and this card is what gives
+   The stack stops above the scale bar (FlightMap.css), and this card is what gives
    way: it shrinks and scrolls itself, so a long result or watch list never
    pushes Favourites and the legend off the screen. (The phone placement is
    .control-panel's.) */
@@ -170,13 +170,15 @@
   .left-overlay-stack .flight-search {
     display: flex;
     flex-direction: column;
-    min-height: 0;
+    flex-shrink: 100;
+    /* Less in a window too low for the open lists below it. */
+    min-height: max(56px, min(160px, calc(100vh - 480px)));
   }
   .flight-search-panel {
     display: flex;
     flex-direction: column;
     gap: 6px;
-    min-height: 160px;
+    min-height: 0;
     overflow-y: auto;
     overscroll-behavior: contain;
     padding: 8px;

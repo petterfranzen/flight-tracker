@@ -66,9 +66,14 @@ public class SpaWebConfig implements WebMvcConfigurer {
     }
 
     private static final class SpaFallbackResourceResolver extends PathResourceResolver {
+
+        private static final String PRIVACY_PATH = "privacy";
+
         @Override
         protected Resource getResource(String resourcePath, Resource location) throws IOException {
-            Resource requested = location.createRelative(resourcePath);
+            // The privacy page is a document of its own, so it reads without the map or JavaScript.
+            Resource requested = location.createRelative(
+                    PRIVACY_PATH.equals(resourcePath) ? PRIVACY_PATH + ".html" : resourcePath);
             if (requested.exists() && requested.isReadable()) {
                 return requested;
             }

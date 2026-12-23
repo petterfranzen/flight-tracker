@@ -1,0 +1,118 @@
+<!doctype html>
+<html lang="en" data-theme="cyberpunk">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <!-- Same as index.html: --color-bg. -->
+    <meta name="theme-color" content="#050608" />
+    <link rel="icon" type="image/png" href="/icons/icon-192.png" />
+    <link rel="stylesheet" href="/src/components/Privacy.css" />
+    <title>Privacy - Netwatch Skygrid</title>
+  </head>
+  <body>
+    <!-- Served at /privacy. It must stay true with sign-in off and on: it mirrors what the code
+         does, so change it when the code changes. -->
+    <main class="privacy">
+      <a class="privacy-back" href="/">Back to the map</a>
+      <h1>Privacy</h1>
+      <p>
+        Netwatch Skygrid is a live map of aircraft. This page says in plain words what it stores, which cookies it sets
+        and how to remove everything. There is no advertising, no analytics and no tracking, and nothing is sold.
+      </p>
+      <p>
+        You can use the map without signing in. Signing in is optional, and what this page says about it only applies
+        when the app offers a <strong>Sign in</strong> button.
+      </p>
+
+      <h2>Without signing in</h2>
+      <p>These things are kept in your own browser, not in an account on the server:</p>
+      <ul>
+        <li>where you last left the map, rounded to about a kilometre, so it can open there next time;</li>
+        <li>any favourite routes, favourite aircraft and watched flights saved in this browser;</li>
+        <li>whether you closed the hint about installing the app.</li>
+      </ul>
+      <p>
+        To show aircraft, the app asks the server for the area you are looking at and for the flights you open, search
+        for or watch. The server answers and does not record who asked. It may look a flight up at a flight data
+        service, without saying anything about you.
+      </p>
+      <p>
+        If you use <strong>My location</strong> or <strong>Point at a plane</strong>, your browser asks you first. The
+        position and the camera picture stay on your device. When the map moves to where you are, the app asks for the
+        aircraft in that area, as it does for any other area. Once you have allowed your location, the map may also open
+        there.
+      </p>
+
+      <h2>If you sign in</h2>
+      <p>You sign in at Google or GitHub. The server then stores:</p>
+      <ul>
+        <li>which of the two you used;</li>
+        <li>your account id there, scrambled with a secret key (a keyed hash), so the id itself is not stored;</li>
+        <li>your favourite routes and aircraft, and your watched flights;</li>
+        <li>when your account here was made and when you last signed in or used it;</li>
+        <li>for each browser you are signed in on, a hash of its session cookie, when it signed in and when it was last used.</li>
+      </ul>
+      <p>
+        Your name, email address and picture are never stored. Google is not asked for them. GitHub&rsquo;s answer
+        includes what is public on your GitHub profile; the server keeps only the id, scrambled as above, and throws the
+        rest away at once. Your browser also keeps a copy of your lists and any changes not sent yet.
+      </p>
+
+      <h2>Cookies</h2>
+      <p>All of them belong to this site and are there to make it work.</p>
+      <ul>
+        <li><code>ft_flighttracker_lastView_2</code>: where you last left the map. Set once you move the map, for up to 400 days.</li>
+        <li><code>XSRF-TOKEN</code>: a random value that protects your account from requests made by other sites. Only when sign-in is available; gone when you close the browser.</li>
+        <li><code>__Host-FT_SESSION</code>: a random value that keeps you signed in, for up to 30 days. Only if you sign in.</li>
+        <li><code>__Host-FT_OAUTH_BIND</code>: a random value that ties a sign-in to the browser that started it. It lasts 10 minutes at most.</li>
+      </ul>
+      <p>Cloudflare, which passes the traffic on (see below), may set a security cookie of its own.</p>
+
+      <h2>Who else is involved</h2>
+      <ul>
+        <li>
+          <strong>Hetzner</strong> hosts the server, and <strong>Cloudflare</strong> passes all traffic to it, so
+          Cloudflare sees your IP address. It also tells the server roughly where that address is, so that the map can
+          open near you. The server does not store that.
+        </li>
+        <li>
+          <strong>OpenFreeMap</strong> serves the map itself. Your browser fetches it straight from them, so they see
+          your IP address and which parts of the map you load.
+        </li>
+        <li><strong>Google</strong> or <strong>GitHub</strong>, only if you sign in with them: they know that you signed in here.</li>
+      </ul>
+      <p>
+        To stop anyone from overloading the app, the server counts some requests per IP address. What it writes down for
+        that is a keyed hash, not the address, and it counts for 24 hours before it is cleared. The address itself is
+        only held in memory. The app keeps no log of visits.
+      </p>
+
+      <h2>How long things are kept</h2>
+      <ul>
+        <li>In your browser: until you remove them, or your browser does. A saved map view is not used after 30 days.</li>
+        <li>A sign-in: until you sign out, after 14 days without use, or 30 days after you signed in.</li>
+        <li>Watched flights in your account: about a week after the day of the flight.</li>
+        <li>Your account and favourites: until you delete them. They are not removed for being unused.</li>
+      </ul>
+
+      <h2>Deleting everything</h2>
+      <p>
+        <strong>In your account:</strong> open the account button and press <strong>Delete account</strong>. That removes
+        your account, favourites, watched flights and sign-ins from the server at once, signs you out in every browser
+        and cannot be undone. Traces can stay in unused parts of the database file until they are written over. The app makes no
+        backup copies of its own. <strong>Export my data</strong>, in the same place, gives you a copy first.
+      </p>
+      <p>
+        <strong>In your browser:</strong> clear the cookies and site data for this site in the browser&rsquo;s settings.
+        Do that last, on each device you used.
+      </p>
+      <p>Google and GitHub keep their own list of apps you signed in to; you can remove this one in your settings there.</p>
+
+      <h2>Contact</h2>
+      <p>
+        The app is a personal project by the maker of <a href="https://marblehouse.tech">marblehouse.tech</a>. For
+        questions about your data, write to <a href="mailto:privacy@marblehouse.tech">privacy@marblehouse.tech</a>.
+      </p>
+    </main>
+  </body>
+</html>

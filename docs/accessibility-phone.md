@@ -90,10 +90,6 @@ a hovered border regressed. Measured pairs:
 
 ## Not fixed / still open
 
-- **The bottom dock is hidden on a phone** (`Dock.css`, `max-width: 768px`). Its
-  four tiles are 44x44 and named, but they are not in a phone's hit map or tab
-  order at all, so the task's "Dock" entry is desktop-only chrome. Left as it
-  is — the comment there says it deliberately duplicates the phone FABs.
 - **The default (non-cyberpunk) theme's `--color-panel-border` (`#2c3947`) still
   fails 1.4.11** the same way (1.44:1). It was left alone: `index.html` always
   sets `data-theme="cyberpunk"`, so those fallback tokens never render, and

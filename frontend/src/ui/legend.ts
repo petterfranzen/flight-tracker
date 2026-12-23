@@ -48,6 +48,7 @@ export function mount(root: HTMLElement): () => void {
     h("li", { className: "map-legend-row" }, h("span", { className: "map-legend-swatch map-legend-swatch--watched" }), "Watched"),
     h("li", { className: "map-legend-row" }, h("span", { className: "map-legend-swatch map-legend-swatch--selected" }), "Tracked / selected"),
     h("li", { className: "map-legend-row" }, h("span", { className: "map-legend-swatch map-legend-swatch--airport" }), "Airport"),
+    h("li", { className: "map-legend-row" }, h("a", { className: "map-legend-privacy", href: "/privacy" }, "Privacy")),
   );
 
   function setOpen(next: boolean): void {

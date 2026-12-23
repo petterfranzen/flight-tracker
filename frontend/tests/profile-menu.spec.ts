@@ -28,7 +28,7 @@ function described(seen: Request[]): string[] {
  * `status` "off" is the flag off ({"enabled":false}); otherwise GET /api/profile
  * answers it with `providers` configured. Signed in (200) has merged before, so no merge runs.
  */
-async function open(page: Page, status: 200 | 401 | "off", baseURL: string | undefined, providers = ["google", "github"]): Promise<void> {
+async function open(page: Page, status: 200 | 401 | "off", baseURL: string | undefined, providers = ["google", "github"], path = "/"): Promise<void> {
   await mockFlightApi(page);
   if (status !== "off") await page.route("**/api/auth/providers", (route) => route.fulfill({ json: { enabled: true, providers } }));
   await page.route("**/api/profile", (route) => {
@@ -42,7 +42,7 @@ async function open(page: Page, status: 200 | 401 | "off", baseURL: string | und
     await page.addInitScript((key) => localStorage.setItem(key, "1"), MERGED_KEY);
     await page.context().addCookies([{ name: "XSRF-TOKEN", value: TOKEN, url: baseURL ?? DEV_URL }]);
   }
-  await page.goto("/");
+  await page.goto(path);
   await waitForMapReady(page);
 }
 
@@ -73,7 +73,7 @@ test("signed out at 1280px: a header Sign in button opens the providers; Escape 
   await expect(button).toHaveAttribute("aria-expanded", "true");
   await expect(menu.getByRole("link", { name: "Continue with Google" })).toHaveAttribute("href", "/oauth2/authorization/google");
   await expect(menu.getByRole("link", { name: "Continue with GitHub" })).toHaveAttribute("href", "/oauth2/authorization/github");
-  await expect(menu).toContainText("We store only a hashed provider id plus your favourites and watched flights");
+  await expect(menu).toContainText("We store a hashed provider id, your favourites and watched flights, and when you signed in");
   await expect(menu.getByRole("link", { name: "Continue with Google" })).toBeFocused();
 
   await page.keyboard.press("Escape");
@@ -134,7 +134,7 @@ test("signed in: export links to the export endpoint; sign out POSTs with the CS
   await button.click();
   const menu = page.getByRole("dialog", { name: "Signed in with Google" });
   await expect(menu).toContainText("Synced to your Google account.");
-  await expect(menu).toContainText("We store only a hashed provider id");
+  await expect(menu).toContainText("We store a hashed provider id");
 
   // A download link; not clicked, because Chromium sends downloads past page.route.
   const exportLink = menu.getByRole("link", { name: "Export my data" });
@@ -175,3 +175,22 @@ test("signed in: delete account asks to confirm, then sends DELETE /api/profile 
   expect(new URL(del!.url()).pathname).toBe("/api/profile");
   expect(del?.headers()["x-xsrf-token"]).toBe(TOKEN);
 });
+
+for (const viewport of [DESKTOP, PHONE]) {
+  test(`after a failed sign-in at ${viewport.width}px the menu opens and says so, once`, async ({ page, baseURL }) => {
+    await page.setViewportSize(viewport);
+    await open(page, 401, baseURL, undefined, "/?error");
+    const menu = page.getByRole("dialog", { name: "Sign in" });
+    await expect(menu.getByRole("status")).toHaveText("Sign-in did not finish. Please try again.");
+    await expect(menu.getByRole("link", { name: "Continue with Google" })).toBeVisible();
+    expect(new URL(page.url()).search).toBe("");
+  });
+
+  test(`the menu links to the privacy page at ${viewport.width}px`, async ({ page, baseURL }) => {
+    await page.setViewportSize(viewport);
+    await open(page, 401, baseURL);
+    await page.getByRole("button", { name: "Sign in" }).click();
+    await page.getByRole("dialog", { name: "Sign in" }).getByRole("link", { name: "Privacy" }).click();
+    await expect(page.getByRole("heading", { level: 1, name: "Privacy" })).toBeVisible();
+  });
+}

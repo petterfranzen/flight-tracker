@@ -1,6 +1,6 @@
 import { h, clear } from "./h";
 import { activateModal, closeOnEscape, isPhone, type ModalHandle } from "./a11y";
-import { activeControlPanel, closeControlPanel } from "./controlStack";
+import { closeControlPanels } from "./controlStack";
 import type { AppStore, ProfileState } from "../state/appState";
 import {
   deleteAccount,
@@ -45,7 +45,7 @@ const PROVIDERS = [
 ];
 
 const PRIVACY_NOTE =
-  "We store only a hashed provider id plus your favourites and watched flights: no name or email.";
+  "We store a hashed provider id, your favourites and watched flights, and when you signed in: no name or email. ";
 
 function providerName(id: string | null): string {
   return PROVIDERS.find((p) => p.id === id)?.name ?? "your account";
@@ -79,6 +79,8 @@ export function mount(stack: HTMLElement, header: HTMLElement, onState: (state: 
   let confirming = false;
   // Signing out was stopped by unsent changes: the next try drops them.
   let discardUnsent = false;
+  // Sent back from a sign-in that failed, and not said so yet.
+  let signInFailed = false;
   // Whether this visit has asked about what an ended session left (it stays in the menu).
   let askedLeftovers = false;
   // One live region, kept across renders so a change of its text is announced.
@@ -129,6 +131,13 @@ export function mount(stack: HTMLElement, header: HTMLElement, onState: (state: 
       render();
     }
     onState(state);
+    if (signInFailed && state !== "unavailable") {
+      signInFailed = false;
+      if (state === "signedOut") {
+        if (!open) toggle(isPhone() ? fab : headerButton);
+        status.textContent = "Sign-in did not finish. Please try again.";
+      }
+    }
     if (state === "signedIn" && !askedLeftovers && leftoverCount() > 0) {
       askedLeftovers = true;
       if (!open) openMenu();
@@ -149,9 +158,8 @@ export function mount(stack: HTMLElement, header: HTMLElement, onState: (state: 
 
   /** Opens the menu for something other than its own button. */
   function openMenu(): void {
-    // The phone's panels are modal: only one at a time. Closing hands focus to the panel's button.
-    const panel = activeControlPanel();
-    if (panel && isPhone()) closeControlPanel(panel);
+    // The phone's panels are modal: only one at a time. Closing hands focus to its button.
+    if (isPhone()) closeControlPanels();
     close();
     opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     setOpen(true);
@@ -351,7 +359,7 @@ export function mount(stack: HTMLElement, header: HTMLElement, onState: (state: 
       ),
       ...(signedIn ? signedInItems(provider) : signedOutItems()),
       status,
-      h("p", { className: "profile-menu-note" }, PRIVACY_NOTE, signedIn ? " Signing out here does not sign you out of the provider." : ""),
+      h("p", { className: "profile-menu-note" }, PRIVACY_NOTE, signedIn ? "Signing out here does not sign you out of the provider. " : "", h("a", { href: "/privacy" }, "Privacy")),
     );
   }
 
@@ -363,8 +371,18 @@ export function mount(stack: HTMLElement, header: HTMLElement, onState: (state: 
   window.addEventListener("online", () => {
     if (configured === null) void connect();
   });
+  signInFailed = takeSignInError();
   resumeSession();
   sync();
   void connect();
   return requestSignIn;
+}
+
+/** Whether the server sent the browser back from a failed sign-in (`/?error`). Drops the mark, so a reload is quiet. */
+function takeSignInError(): boolean {
+  const url = new URL(location.href);
+  if (!url.searchParams.has("error")) return false;
+  url.searchParams.delete("error");
+  history.replaceState(history.state, "", url);
+  return true;
 }

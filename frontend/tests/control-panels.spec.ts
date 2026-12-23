@@ -160,7 +160,7 @@ test.describe("phone control panels", () => {
 
 });
 
-test("desktop keeps the panels as inline cards in the left column, none full screen, all above the dock", async ({ page }) => {
+test("desktop keeps the panels as inline cards in the left column, none full screen, all above the scale bar", async ({ page }) => {
   await page.setViewportSize(DESKTOP);
   // Enough watched flights to make the search card longer than the screen.
   await seedWatched(page, Array.from({ length: 12 }, (_, i) => ({ flightNumber: `SK${500 + i}`, date: "2026-11-07", airport: "ARN", label: "ARN → LHR" })));
@@ -179,11 +179,11 @@ test("desktop keeps the panels as inline cards in the left column, none full scr
   await expect(page.locator(".flight-search-panel")).toBeVisible();
   await expect(page.locator(".favorites-panel-body")).toBeVisible();
 
-  // The search card scrolls itself rather than pushing the rest of the column under the dock.
+  // The search card scrolls itself rather than pushing the rest of the column over the scale bar.
   await expect(page.locator(".flight-search-item")).toHaveCount(12);
-  const dock = (await page.locator(".dock").boundingBox())!;
+  const scale = (await page.locator(".scale-bar").boundingBox())!;
   const lastCard = (await page.locator(".left-overlay-stack > *:visible").last().boundingBox())!;
-  expect(lastCard.y + lastCard.height, "the column ends above the dock").toBeLessThanOrEqual(dock.y);
+  expect(lastCard.y + lastCard.height, "the column ends above the scale bar").toBeLessThanOrEqual(scale.y);
 
   for (const sel of [".flight-search-panel", ".favorites-panel-body"]) {
     const b = (await page.locator(sel).boundingBox())!;

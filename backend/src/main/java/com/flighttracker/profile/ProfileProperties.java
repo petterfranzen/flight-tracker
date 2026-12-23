@@ -19,7 +19,7 @@ public record ProfileProperties(
         @DefaultValue("false") boolean enabled,
         /**
          * The public base URL the app is reached at (for example
-         * {@code https://flight.pastabake.cloud}), <b>without</b> a trailing slash. TLS
+         * {@code https://flight.marblehouse.tech}), <b>without</b> a trailing slash. TLS
          * terminates at Cloudflare, so the request the app itself sees is plain http and
          * Spring's {@code {baseUrl}} placeholder would resolve to {@code http://...} —
          * which the provider rejects. The OAuth2 redirect URI is built from this value

@@ -1,24 +1,17 @@
 import { expect, test } from "@playwright/test";
 import { LIVE_FIXTURE, mockFlightApi, mockSignIn, searchFlight, waitForMapReady } from "./helpers";
-import {
-  cookieNameFor,
-  encodedLength,
-  fitToBudget,
-  loadList,
-  parseList,
-  saveList,
-  VALUE_BUDGET_BYTES,
-} from "../src/persist";
+import { cookieNameFor, loadList, parseList, retireListCookie, saveList } from "../src/persist";
 import type { FavoriteAircraft } from "../src/favorites";
 
-// The browser's cache of the signed-in profile's favorites and watched flights
-// lives in localStorage *and* a same-origin cookie (see src/persist.ts): the cookie is the copy that survives what
-// localStorage doesn't. The pure/stubbed checks below run without a page and
+// Favorites and watched flights live in localStorage only (see src/persist.ts).
+// Earlier versions also copied each list into a cookie, sent on every request;
+// the page removes those, and keeps the lists. The pure/stubbed checks below run without a page and
 // cover the store-selection logic directly; the browser tests drive it the
 // way a user does.
 
 const KEY = "flighttracker:favoriteAircraft";
 const COOKIE = cookieNameFor(KEY);
+const ROUTES_KEY = "flighttracker:favoriteRoutes";
 const WATCHED_KEY = "flighttracker:watchedFlights";
 
 const oneFav: FavoriteAircraft[] = [{ icao24: "4aad15", registration: "SE-ABC", callsign: "SAS123" }];
@@ -77,89 +70,53 @@ test.describe("persist (stubbed storage)", () => {
   });
   test.afterEach(() => dom.restore());
 
-  test("save writes localStorage whole and the cookie compact, with the right attributes", () => {
-    const g = globalThis as unknown as { location?: unknown };
-    g.location = { protocol: "https:" };
-    saveList(KEY, [{ icao24: "abcdef", registration: null, callsign: "BA1" }]);
-    delete g.location;
-
-    expect(JSON.parse(dom.storage.get(KEY)!)).toEqual([{ icao24: "abcdef", registration: null, callsign: "BA1" }]);
-    // Compact: the null registration is dropped from the cookie only.
-    // (The jar stores the value encoded, as a browser would.)
-    expect(parseList(decodeURIComponent(dom.cookies.get(COOKIE)!))).toEqual([{ icao24: "abcdef", callsign: "BA1" }]);
-    const raw = dom.cookieWrites.at(-1)!;
-    expect(raw).toContain(`${COOKIE}=`);
-    expect(raw).toContain("Path=/");
-    expect(raw).toContain("SameSite=Lax");
-    expect(raw).toContain("Secure"); // https
-    expect(raw).toContain(`Max-Age=${400 * 24 * 60 * 60}`);
-  });
-
-  test("no Secure attribute over plain http", () => {
+  test("save writes localStorage and no cookie", () => {
     saveList(KEY, oneFav);
-    expect(dom.cookieWrites.at(-1)!).not.toContain("Secure");
+    expect(JSON.parse(dom.storage.get(KEY)!)).toEqual(oneFav);
+    expect(dom.cookieWrites).toEqual([]);
   });
 
-  test("load reads localStorage first and re-seeds a missing cookie", () => {
+  test("a list the old cookie also holds: the cookie goes, the list stays", () => {
     dom.storage.set(KEY, JSON.stringify(oneFav));
+    dom.cookies.set(COOKIE, encodeURIComponent(JSON.stringify(oneFav)));
+    retireListCookie(KEY);
+    expect(dom.cookies.has(COOKIE)).toBe(false);
     expect(loadList<FavoriteAircraft>(KEY)).toEqual(oneFav);
-    expect(dom.cookies.has(COOKIE)).toBe(true);
   });
 
-  test("load falls back to the cookie when localStorage is empty, and re-seeds localStorage", () => {
+  test("a list only the old cookie holds moves to localStorage first", () => {
     dom.cookies.set(COOKIE, encodeURIComponent(JSON.stringify(oneFav)));
-    expect(loadList<FavoriteAircraft>(KEY)).toEqual(oneFav);
+    retireListCookie(KEY);
+    expect(dom.cookies.has(COOKIE)).toBe(false);
     expect(JSON.parse(dom.storage.get(KEY)!)).toEqual(oneFav);
   });
 
-  test("a corrupt cookie is ignored (and neither store is written)", () => {
+  test("when localStorage refuses the write, the cookie stays and is read", () => {
+    localStorage.setItem = () => {
+      throw new Error("quota");
+    };
+    dom.cookies.set(COOKIE, encodeURIComponent(JSON.stringify(oneFav)));
+    retireListCookie(KEY);
+    expect(dom.cookies.has(COOKIE)).toBe(true);
+    expect(loadList<FavoriteAircraft>(KEY)).toEqual(oneFav);
+  });
+
+  test("a corrupt cookie is dropped", () => {
     dom.cookies.set(COOKIE, encodeURIComponent("{not json"));
+    retireListCookie(KEY);
+    expect(dom.cookies.has(COOKIE)).toBe(false);
     expect(loadList<FavoriteAircraft>(KEY)).toEqual([]);
-    expect(dom.storage.has(KEY)).toBe(false);
   });
 
   test("an empty stored list is trusted and not resurrected from a stale cookie", () => {
     dom.storage.set(KEY, "[]");
     dom.cookies.set(COOKIE, encodeURIComponent(JSON.stringify(oneFav)));
+    retireListCookie(KEY);
     expect(loadList<FavoriteAircraft>(KEY)).toEqual([]);
-  });
-
-  test("an over-limit list is trimmed in the cookie only, keeping the newest", () => {
-    const big: FavoriteAircraft[] = Array.from({ length: 300 }, (_, i) => ({
-      icao24: i.toString(16).padStart(6, "0"),
-      registration: `REG${i}`,
-      callsign: `FLT${i}`,
-    }));
-    saveList(KEY, big);
-    const cookie = dom.cookies.get(COOKIE)!; // stored encoded, as a browser would
-    expect(cookie.length).toBeLessThanOrEqual(VALUE_BUDGET_BYTES);
-    const trimmed = parseList<FavoriteAircraft>(decodeURIComponent(cookie))!;
-    expect(trimmed.length).toBeGreaterThan(0);
-    expect(trimmed.length).toBeLessThan(big.length);
-    expect(trimmed.at(-1)).toEqual(big.at(-1)); // newest kept, oldest dropped
-    expect(JSON.parse(dom.storage.get(KEY)!)).toHaveLength(big.length); // localStorage keeps everything
   });
 });
 
 test.describe("persist helpers (pure)", () => {
-  test("fitToBudget drops the oldest entries until the cookie value fits, keeping a suffix", () => {
-    const list: FavoriteAircraft[] = Array.from({ length: 300 }, (_, i) => ({
-      icao24: i.toString(16).padStart(6, "0"),
-      registration: `REG${i}`,
-      callsign: `FLT${i}`,
-    }));
-    const fitted = fitToBudget(list);
-    expect(fitted.length).toBeGreaterThan(0);
-    expect(fitted.length).toBeLessThan(list.length);
-    expect(fitted).toEqual(list.slice(list.length - fitted.length)); // oldest (front) dropped
-    expect(encodedLength(JSON.stringify(fitted))).toBeLessThanOrEqual(VALUE_BUDGET_BYTES);
-  });
-
-  test("a single entry too big to fit trims to empty rather than an oversized cookie", () => {
-    expect(fitToBudget([{ blob: "x".repeat(VALUE_BUDGET_BYTES) }])).toEqual([]);
-    expect(fitToBudget([])).toEqual([]);
-  });
-
   test("parseList ignores corrupt, empty and non-array JSON", () => {
     expect(parseList("{not json")).toBeNull();
     expect(parseList('{"a":1}')).toBeNull();
@@ -188,7 +145,7 @@ test.describe("favorites storage (browser)", () => {
   // Each test boots the map (and most reload it); give the slow ones room.
   test.describe.configure({ timeout: 60_000 });
 
-  test("favoriting an aircraft writes both stores", async ({ page }) => {
+  test("favoriting an aircraft keeps it in localStorage, not in a cookie", async ({ page }) => {
     await mockFlightApi(page);
     await mockSignIn(page);
     await page.goto("/");
@@ -196,106 +153,55 @@ test.describe("favorites storage (browser)", () => {
 
     const fav = await addFavoriteThroughUi(page);
 
-    // registration is null (the mock's /api/aircraft/* is a 404), so the
-    // compact cookie writer drops it; localStorage keeps it.
-    expect(parseList<FavoriteAircraft>(await cookieValue(page, COOKIE))).toEqual([{ icao24: fav.icao24, callsign: fav.callsign }]);
+    await expect(page.locator(".favorites-panel-toggle")).toHaveText("★ Favorites (1) ▼");
     expect(parseList<FavoriteAircraft>(await page.evaluate((k) => localStorage.getItem(k), KEY))).toEqual([
       { icao24: fav.icao24, registration: null, callsign: fav.callsign },
     ]);
-    await expect(page.locator(".favorites-panel-toggle")).toHaveText("★ Favorites (1) ▼");
+    expect(await cookieValue(page, COOKIE)).toBeNull();
   });
 
-  test("a favourite survives localStorage being cleared, restored from the cookie", async ({ page }) => {
+  test("long lists leave no list cookies behind, and nothing is lost", async ({ page }) => {
+    // What a browser holds after an earlier version: whole lists in localStorage, the newest entries in
+    // cookies. The aircraft are gone from localStorage, so the cookie is their only copy.
+    const aircraft = Array.from({ length: 45 }, (_, i) => ({ icao24: i.toString(16).padStart(6, "0"), callsign: `FLT${i}` }));
+    const routes = Array.from({ length: 60 }, (_, i) => ({ origin: `EA${i}`, originName: null, originIata: null, destination: "ESSA", destinationName: null, destinationIata: null }));
+    const watched = [{ flightNumber: "BA778", date: "2026-11-05", airport: "ARN", label: "LHR → ARN" }];
     await mockFlightApi(page);
-    const profile = await mockSignIn(page);
+    // Signed in, with the server not answering: the lists shown are the ones stored here.
+    (await mockSignIn(page)).down = true;
+    await page.addInitScript(
+      ([routesKey, watchedKey, r, w, cookies]) => {
+        if (sessionStorage.getItem("seeded")) return;
+        sessionStorage.setItem("seeded", "1");
+        localStorage.setItem(routesKey, JSON.stringify(r));
+        localStorage.setItem(watchedKey, JSON.stringify(w));
+        for (const [name, list] of cookies) document.cookie = `${name}=${encodeURIComponent(JSON.stringify(list))}; Path=/; Max-Age=3600`;
+      },
+      [
+        ROUTES_KEY,
+        WATCHED_KEY,
+        routes,
+        watched,
+        [
+          [COOKIE, aircraft],
+          [cookieNameFor(ROUTES_KEY), routes.slice(-20)],
+          [cookieNameFor(WATCHED_KEY), watched],
+        ],
+      ] as const,
+    );
     await page.goto("/");
     await waitForMapReady(page);
-    await addFavoriteThroughUi(page);
-    await expect.poll(() => profile.favorites.size).toBe(1);
 
-    // The list gone from localStorage and the server not answering: the cookie still has it.
-    profile.down = true;
-    await page.evaluate((k) => localStorage.removeItem(k), KEY);
+    const cookies = (await page.context().cookies()).map((c) => c.name);
+    for (const key of [KEY, ROUTES_KEY, WATCHED_KEY]) expect(cookies).not.toContain(cookieNameFor(key));
+    const stored = (key: string) => page.evaluate((k) => JSON.parse(localStorage.getItem(k) ?? "null"), key);
+    expect(await stored(KEY)).toEqual(aircraft);
+    expect(await stored(ROUTES_KEY)).toEqual(routes);
+    expect(await stored(WATCHED_KEY)).toEqual(watched);
+    await expect(page.locator(".favorites-panel-toggle")).toHaveText("★ Favorites (105) ▼");
+
     await page.reload();
     await waitForMapReady(page);
-
-    await expect(page.locator(".favorites-panel-toggle")).toHaveText("★ Favorites (1) ▼");
-    // ...and localStorage was re-seeded from the cookie.
-    expect(parseList<FavoriteAircraft>(await page.evaluate((k) => localStorage.getItem(k), KEY))).toHaveLength(1);
-  });
-
-  test("a cleared cookie is re-seeded from localStorage on load", async ({ page }) => {
-    await mockFlightApi(page);
-    // The server does not answer, so the cache is all there is.
-    (await mockSignIn(page, { aircraft: oneFav })).down = true;
-    await page.goto("/");
-    await waitForMapReady(page);
-    expect(parseList<FavoriteAircraft>(await cookieValue(page, COOKIE))).toHaveLength(1);
-
-    // Drop the cookie only; localStorage still holds it (the reverse of the test above).
-    await page.evaluate((n) => {
-      document.cookie = `${n}=; Path=/; Max-Age=0`;
-    }, COOKIE);
-    await page.reload();
-    await waitForMapReady(page);
-
-    expect(parseList<FavoriteAircraft>(await cookieValue(page, COOKIE))).toHaveLength(1);
-    await expect(page.locator(".favorites-panel-toggle")).toHaveText("★ Favorites (1) ▼");
-  });
-
-  test("a corrupt cookie is ignored and the app still boots", async ({ page }) => {
-    const errors: string[] = [];
-    page.on("pageerror", (e) => errors.push(String(e)));
-
-    await mockFlightApi(page);
-    await mockSignIn(page);
-    await page.goto("/");
-    await waitForMapReady(page);
-
-    await page.evaluate((n) => {
-      localStorage.removeItem("flighttracker:favoriteAircraft");
-      document.cookie = `${n}=${encodeURIComponent("{not json")}; Path=/; Max-Age=3600`;
-    }, COOKIE);
-    await page.reload();
-    await waitForMapReady(page);
-
-    await expect(page.locator(".favorites-panel-toggle")).toHaveText("★ Favorites ▼");
-    expect(errors).toEqual([]);
-  });
-
-  test("an over-limit list is trimmed for the cookie without breaking the app", async ({ page }) => {
-    const big: FavoriteAircraft[] = Array.from({ length: 300 }, (_, i) => ({
-      icao24: i.toString(16).padStart(6, "0"),
-      registration: `REG${i}`,
-      callsign: `FLT${i}`,
-    }));
-    const expected = fitToBudget(big);
-
-    // Seeded past the cookie budget; the boot write must trim it.
-    await mockFlightApi(page);
-    (await mockSignIn(page, { aircraft: big })).down = true;
-    await page.goto("/");
-    await waitForMapReady(page);
-
-    const raw = await cookieValue(page, COOKIE);
-    expect(raw).not.toBeNull();
-    expect(encodedLength(raw!)).toBeLessThanOrEqual(VALUE_BUDGET_BYTES);
-    expect(parseList<FavoriteAircraft>(raw)).toHaveLength(expected.length);
-
-    // localStorage cleared later (Safari): the app restores the trimmed list, uncrashed.
-    await page.evaluate((k) => localStorage.removeItem(k), KEY);
-    await page.reload();
-    await waitForMapReady(page);
-    await expect(page.locator(".favorites-panel-toggle")).toHaveText(`★ Favorites (${expected.length}) ▼`);
-  });
-
-  test("watched flights are stored in the cookie too", async ({ page }) => {
-    const watchedCookie = cookieNameFor(WATCHED_KEY);
-    await mockFlightApi(page);
-    await mockSignIn(page, { watched: [{ flightNumber: "BA778", date: "2026-11-05", airport: "ARN", label: "LHR → ARN" }] });
-    await page.goto("/");
-    await waitForMapReady(page);
-
-    expect(parseList(await cookieValue(page, watchedCookie))).toHaveLength(1);
+    await expect(page.locator(".favorites-panel-toggle")).toHaveText("★ Favorites (105) ▼");
   });
 });

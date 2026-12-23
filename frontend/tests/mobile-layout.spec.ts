@@ -242,6 +242,26 @@ test.describe("mobile layout", () => {
     expect(MOBILE_VIEWPORT.height - box.bottom).toBeGreaterThanOrEqual(8);
   });
 
+  // OpenFreeMap's required wording, once and linked, on phone and desktop, with
+  // the TileJSON that repeats it and without.
+  for (const [name, viewport] of [["phone", MOBILE_VIEWPORT], ["desktop", { width: 1440, height: 900 }]] as const) {
+    for (const tileJson of [true, false]) {
+      test(`map credit on ${name}, ${tileJson ? "with" : "without"} the TileJSON`, async ({ page }) => {
+        await page.setViewportSize(viewport);
+        await mockFlightApi(page);
+        if (!tileJson) await page.route("https://tiles.openfreemap.org/planet", (r) => r.abort());
+        await page.goto("/");
+        await waitForMapReady(page);
+        const credit = page.locator(".maplibregl-ctrl-attrib-inner");
+        const prefix = name === "desktop" ? "MapLibre | " : "";
+        await expect(credit).toHaveText(`${prefix}OpenFreeMap © OpenMapTiles Data from OpenStreetMap`);
+        for (const href of ["https://openfreemap.org", "https://www.openmaptiles.org/", "https://www.openstreetmap.org/copyright"]) {
+          await expect(credit.locator(`a[href="${href}"]`)).toBeVisible();
+        }
+      });
+    }
+  }
+
   test("selecting an aircraft opens the dossier as a bottom sheet, not a side panel", async ({ page }) => {
     await page.setViewportSize(MOBILE_VIEWPORT);
     await mockFlightApi(page);
@@ -376,10 +396,9 @@ test.describe("mobile layout", () => {
     await page.goto("/");
     await waitForMapReady(page);
 
-    // The desktop chrome does not fit a 390px-tall viewport (a 423px stack, the
-    // bottom dock, a 200px-padded side card); the compact layout must take over
-    // even though the width never dips below the 768px breakpoint.
-    await expect(page.locator(".dock-wrap")).toBeHidden();
+    // The desktop chrome does not fit a 390px-tall viewport (a 423px stack and a
+    // 200px-padded side card); the compact layout must take over even though the
+    // width never dips below the 768px breakpoint.
     await expect(page.locator(".flight-search-fab")).toBeVisible();
     await expect(page.locator(".flight-search-input").first()).toBeHidden();
 
@@ -396,7 +415,7 @@ test.describe("mobile layout", () => {
       expect(box, `${sel} has a box`).not.toBeNull();
       expect(box!.y, `${sel} top edge on-screen`).toBeGreaterThanOrEqual(0);
       expect(box!.y + box!.height, `${sel} bottom edge on-screen`).toBeLessThanOrEqual(LANDSCAPE_PHONE.height);
-      // Hit test at the button's centre: the scale bar, a dock tile or another
+      // Hit test at the button's centre: the scale bar or another
       // stack button must not be sitting on top of it (the old layout's scripted
       // Legend/Locate clicks timed out exactly this way).
       const covered = await loc.evaluate((el) => {

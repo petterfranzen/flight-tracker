@@ -26,7 +26,7 @@
  *   last one. A network error or 5xx leaves the queue as it is, to replay on
  *   the `online` event or the next initProfile(). Any 4xx but a 401
  *   or a 429 (sent again a minute later) drops that one op.
- * - The session ends: the account's lists leave localStorage and the cookies.
+ * - The session ends: the account's lists leave localStorage.
  *   What the account never got is set aside, unseen (LEFT_KEY): the unsent
  *   adds after a 401 (the session expired, or the account was deleted in
  *   another browser), and lists

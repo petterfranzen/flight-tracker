@@ -212,7 +212,7 @@ function cameraIcon(): SVGElement {
   svg.setAttribute("aria-hidden", "true");
   svg.setAttribute("focusable", "false");
   svg.setAttribute("class", "point-pick-icon");
-  // A camera: body, viewfinder hump and lens, in the dock's line-icon weight.
+  // A camera: body, viewfinder hump and lens, as a thin line icon.
   svg.innerHTML = '<rect x="2.5" y="6.5" width="19" height="13" rx="2" /><path d="M8 6.5 9.5 4h5L16 6.5" /><circle cx="12" cy="13" r="4" />';
   return svg;
 }
