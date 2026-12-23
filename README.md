@@ -150,7 +150,7 @@ a restart has to be started again. To sign everyone out, delete every row of
 |---|---|
 | `GET /api/auth/providers` | `{"enabled":false}` when the flag is off, else `{"enabled":true,"providers":["google","github"]}` (only configured ones); always 200, public, cached 5 min |
 | `GET /oauth2/authorization/{google,github}` | start sign-in (302 to the provider); the provider returns to `/login/oauth2/code/{google,github}`, which redirects to `/` (`/?error` on failure) |
-| `GET /api/profile` | provider, favorites, watched (503 when the flag is off, 401 when signed out) |
+| `GET /api/profile` | provider, account (an opaque tag, the same for one account always), favorites, watched (503 when the flag is off, 401 when signed out) |
 | `PUT`/`DELETE /api/profile/favorite` | add or remove a favorite (PUT 200, DELETE 204) |
 | `PUT`/`DELETE /api/profile/watched` | add or remove a watched flight (PUT 200, DELETE 204) |
 | `POST /api/profile/merge` | first-sign-in union of the browser lists and the server lists |
@@ -168,6 +168,9 @@ SameSite=Lax, 10 min; plain `FT_OAUTH_BIND`, only on the callback path, with
 that started it, and is cleared when the callback is consumed). Writes under
 `/api/profile` and `POST /api/auth/logout` need the CSRF token (403 without
 it); a signed-out call is 401.
+They also say which account they are for (`X-Profile-Account`, the `account` tag
+from `GET /api/profile`): in another account's session, as when somebody else has
+signed in from a second tab, they are 412 and change nothing.
 
 **Limits:** 200 favorites, 50 watched flights, 2048 bytes per favorite (see
 above); 120 writes per minute per profile (every PUT, DELETE of a favorite or

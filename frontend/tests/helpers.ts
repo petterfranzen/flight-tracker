@@ -397,6 +397,8 @@ export async function renderedWatchedAirports(page: Page): Promise<RenderedWatch
 /** What the mocked server knows about a page's profile (mockSignIn), keyed like the app's own item keys. */
 export interface MockProfile {
   signedIn: boolean;
+  /** The account's tag. Another one, with other lists, is another person signing in. */
+  account: string;
   /** The server is failing: providers and profile answer 503. */
   down: boolean;
   favorites: Map<string, { kind: string; itemKey: string; data: unknown }>;
@@ -433,7 +435,7 @@ const watchedItem = (w: WatchedFlight) => ({ flightNumber: w.flightNumber, fligh
  */
 export async function mockSignIn(page: Page, lists: ProfileLists = {}, signedIn = true): Promise<MockProfile> {
   const known = profiles.get(page);
-  const profile: MockProfile = known ?? { signedIn, down: false, favorites: new Map(), watched: new Map() };
+  const profile: MockProfile = known ?? { signedIn, account: "tag-a", down: false, favorites: new Map(), watched: new Map() };
   const addFavorite = (f: { kind: string; itemKey: string; data: unknown }) => profile.favorites.set(`${f.kind}|${f.itemKey}`, f);
   const addWatched = (w: ReturnType<typeof watchedItem>) => profile.watched.set(`${w.flightNumber}|${w.flightDate}|${w.airport}`, w);
   if (signedIn) {
@@ -462,13 +464,15 @@ export async function mockSignIn(page: Page, lists: ProfileLists = {}, signedIn 
 
   profiles.set(page, profile);
   await routeProviders(page);
-  const snapshot = () => ({ provider: "google", favorites: [...profile.favorites.values()], watched: [...profile.watched.values()] });
+  const snapshot = () => ({ provider: "google", account: profile.account, favorites: [...profile.favorites.values()], watched: [...profile.watched.values()] });
   await page.route(/\/api\/(profile|auth\/logout)/, (route: Route) => {
     if (profile.down) return route.fulfill({ status: 503 });
     if (!profile.signedIn) return route.fulfill({ status: 401 });
     const request = route.request();
     const method = request.method();
     const { pathname, searchParams: q } = new URL(request.url());
+    const meantFor = request.headers()["x-profile-account"];
+    if (pathname !== "/api/auth/logout" && meantFor && meantFor !== profile.account) return route.fulfill({ status: 412 });
     if (pathname === "/api/auth/logout" || (pathname === "/api/profile" && method === "DELETE")) {
       profile.signedIn = false;
       return route.fulfill({ status: 204 });

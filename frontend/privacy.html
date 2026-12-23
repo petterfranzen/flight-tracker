@@ -28,12 +28,16 @@
       <p>These things are kept in your own browser, not in an account on the server:</p>
       <ul>
         <li>where you last left the map, rounded to about a kilometre, so it can open there next time;</li>
-        <li>any favourite routes, favourite aircraft and watched flights saved in this browser;</li>
         <li>whether you closed the hint about installing the app.</li>
       </ul>
       <p>
-        To show aircraft, the app asks the server for the area you are looking at and for the flights you open, search
-        for or watch. The server answers and does not record who asked. It may look a flight up at a flight data
+        Favourites and watched flights need an account, so without signing in none are saved. If you saved some in this
+        browser before that was so, they are still stored here, out of sight. The first time somebody signs in here,
+        they are added to that account.
+      </p>
+      <p>
+        To show aircraft, the app asks the server for the area you are looking at and for the flights you open or
+        search for, and, when you are signed in, the ones you watch. The server answers and does not record who asked. It may look a flight up at a flight data
         service, without saying anything about you.
       </p>
       <p>
@@ -55,7 +59,18 @@
       <p>
         Your name, email address and picture are never stored. Google is not asked for them. GitHub&rsquo;s answer
         includes what is public on your GitHub profile; the server keeps only the id, scrambled as above, and throws the
-        rest away at once. Your browser also keeps a copy of your lists and any changes not sent yet.
+        rest away at once.
+      </p>
+      <p>
+        While you are signed in, your browser also keeps a copy of your favourites and watched flights, your
+        notification settings for those flights, any changes not sent yet, and a code that tells your account here from
+        other people&rsquo;s. When you sign out or delete your account there, all of that is removed from the browser. If
+        somebody else signs in here before you have signed out, it is removed before their lists are shown.
+      </p>
+      <p>
+        One thing can stay behind: favourites and watched flights that never reached your account because your sign-in
+        ended first, for example by running out. They stay in this browser, out of sight, and the next person to sign in
+        here is asked whether to add them to their account or remove them.
       </p>
 
       <h2>Cookies</h2>
@@ -90,6 +105,7 @@
       <h2>How long things are kept</h2>
       <ul>
         <li>In your browser: until you remove them, or your browser does. A saved map view is not used after 30 days.</li>
+        <li>The copy of your favourites and watched flights in your browser: until you sign out.</li>
         <li>A sign-in: until you sign out, after 14 days without use, or 30 days after you signed in.</li>
         <li>Watched flights in your account: about a week after the day of the flight.</li>
         <li>Your account and favourites: until you delete them. They are not removed for being unused.</li>

@@ -33,6 +33,12 @@
  *   that never merged. The next person to sign in here may be someone else, so
  *   it joins an account only when they say so (takeLeftovers). A sign-out sends
  *   what is queued first, and drops it only when told to.
+ * - Two people may use this browser, one after the other, with several tabs
+ *   open. The server names each account by an opaque tag (TAG_KEY). An answer
+ *   to a request made before the account here changed is not used, a write says
+ *   which account it is for (the server refuses it, 412, in another's session),
+ *   and a tag other than the stored one ends the old account's session here
+ *   before the new one starts.
  */
 import { AIRCRAFT_KEY, ROUTES_KEY, routeKey, type FavoriteAircraft, type FavoriteRoute } from "./favorites";
 import { loadList, saveList, setSaveListener } from "./persist";
@@ -57,6 +63,8 @@ export interface ProfileWatched {
 /** GET /api/profile, and the merge's answer (D4). */
 export interface ProfileSnapshot {
   provider?: string;
+  /** The account's opaque tag: the same for one account always, another for every other. */
+  account?: string;
   favorites: ProfileFavorite[];
   watched: ProfileWatched[];
 }
@@ -65,6 +73,8 @@ export interface ProfileSnapshot {
 const MERGED_KEY = "flighttracker:profileMerged";
 /** The provider of the session this browser has, as far as it knows; cleared when the session ends. */
 const SESSION_KEY = "flighttracker:profileSession";
+/** The tag of the account that session is for; set and cleared with SESSION_KEY. */
+const TAG_KEY = "flighttracker:profileAccount";
 /**
  * Before the first merge: what the account already has, or was sent, as item
  * ids. The lists here then mix it with this browser's own, and it must leave
@@ -92,12 +102,20 @@ interface QueuedWrite {
   method: "PUT" | "DELETE";
   url: string;
   body?: unknown;
+  /** The tag of the account it was made in. */
+  account?: string;
   /** Unique per op, across tabs: tells a newer op on the same item from the one being sent. */
   id: string;
 }
 
 let signedIn = false;
 let provider: string | null = null;
+/** The tag of the account whose lists this page shows. */
+let account: string | null = null;
+/** Counts the session changes other tabs made. */
+let changes = 0;
+/** The server refused a write as another account's: nothing more is sent until GET /api/profile has said whose session this is. */
+let mismatch = false;
 /** GET /api/profile and the merge have both answered for this session. */
 let confirmed = false;
 /** A sign-out or an account deletion is waiting for its answer. */
@@ -127,7 +145,7 @@ export function hasSession(): boolean {
 
 /** Carries on with the session this browser knows of, from the cached lists, before the server has answered. */
 export function resumeSession(): boolean {
-  if (!signedIn && hasSession()) startSession(storedProvider());
+  if (!signedIn && hasSession()) startSession(storedProvider(), storedTag());
   return signedIn;
 }
 
@@ -189,12 +207,18 @@ export async function deleteAccount(): Promise<boolean> {
 /** Ends the session on request: what is queued by now is dropped, and a change made while the server answers is set aside. */
 async function endSession(method: "POST" | "DELETE", url: string): Promise<boolean> {
   const dropped = new Set(loadQueue().map((w) => w.id));
+  const asked = moment();
   // A merge that was never answered may still have been done: ask what the account has.
   if (!hasMerged()) noteAccountItems(await snapshotOf(await send("GET", "/api/profile", undefined, false)));
   // The session may be gone before this is answered: a write's 401 is then this one's to handle.
   ending = true;
-  const res = await send(method, url, undefined, false);
+  const res = await send(method, url, undefined, false, account);
   ending = false;
+  // Somebody else has signed in here since, in another tab: what is stored is theirs.
+  if (res?.status === 412 || (storedTag() !== null && outdated(asked))) {
+    void initProfile();
+    return method === "POST" && res?.ok === true;
+  }
   // Signed out already will do for a sign-out, but nothing was deleted.
   if (res?.status === 401 && method === "DELETE") signOut();
   if (!res || (!res.ok && (res.status !== 401 || method === "DELETE"))) return false;
@@ -248,24 +272,47 @@ export async function takeLeftovers(add: boolean): Promise<boolean> {
 export function initProfile(): Promise<boolean> {
   syncing ??= sync().finally(() => {
     syncing = null;
-    void flush();
+    if (!mismatch) void flush();
     onChange();
   });
   return syncing;
 }
 
 async function sync(): Promise<boolean> {
+  listen();
+  // Again when the account here changed meanwhile; not for ever.
+  for (let i = 0; i < 3; i++) {
+    const done = await syncOnce();
+    if (done !== null) return done;
+    followStorage();
+  }
+  return signedIn;
+}
+
+/** One round of sync(); null when its answers are for an account that is no longer the one here. */
+async function syncOnce(): Promise<boolean | null> {
   resumeSession();
   confirmed = false;
   // A write already on its way may be accepted, and leave the queue, after the GET is answered.
-  const queuedBefore = loadQueue();
+  let queuedBefore = loadQueue();
+  let asked = moment();
   const profile = await snapshotOf(await send("GET", "/api/profile"));
+  const tag = profile?.account ?? null;
+  if (outdated(asked, tag)) return null;
   if (!profile) return signedIn;
+  mismatch = false;
+  if (tag && storedTag() && tag !== storedTag()) {
+    // Another person signed in over a session that never ended here.
+    signOut();
+    queuedBefore = [];
+  }
   let lists: ProfileSnapshot | null = profile;
   if (!hasMerged()) {
     noteAccountItems(profile);
-    const res = await send("POST", "/api/profile/merge", localSnapshot());
+    asked = moment();
+    const res = await send("POST", "/api/profile/merge", localSnapshot(), true, tag);
     lists = await snapshotOf(res);
+    if (res?.status === 412 || outdated(asked, tag)) return null;
     if (lists) {
       writeMarker(true);
       write(ACCOUNT_KEY, null);
@@ -284,26 +331,71 @@ async function sync(): Promise<boolean> {
     adopt(withQueued(lists, [...queuedBefore, ...loadQueue()]));
   }
   confirmed = lists !== null;
-  startSession(profile.provider ?? null);
+  startSession(profile.provider ?? null, tag);
   return true;
 }
 
-function startSession(id: string | null): void {
+function startSession(id: string | null, tag: string | null): void {
   signedIn = true;
   provider = id;
+  account = tag;
+  // The tag first: another tab takes the session up when it sees SESSION_KEY.
+  write(TAG_KEY, tag);
   write(SESSION_KEY, id ?? "");
   setSaveListener(writeThrough);
+  listen();
+}
+
+/** Follows what other tabs do to the session and the lists. */
+function listen(): void {
   if (listening) return;
   listening = true;
   window.addEventListener("online", () => void (confirmed || !signedIn ? flush() : initProfile()));
-  // Another tab signed out (or the site's data was cleared): this one is signed out too.
-  // It changed a list: take that in, or this tab's next change would undo it.
   window.addEventListener("storage", (e) => {
+    // Another tab changed a list: take that in, or this tab's next change would undo it.
     if (signedIn && hasSession() && e.key !== null && LIST_KEYS.includes(e.key)) return onChange();
-    if (!signedIn || hasSession() || (e.key !== null && e.key !== SESSION_KEY)) return;
-    setSignedOut();
-    onChange();
+    // It signed out or in (or the site's data was cleared): so does this one.
+    if (e.key !== null && e.key !== SESSION_KEY && e.key !== TAG_KEY) return;
+    changes++;
+    if (followStorage()) void initProfile();
   });
+  // Back from the browser's page cache, which gets no storage events: everything on it may be old.
+  window.addEventListener("pageshow", (e) => {
+    if (!e.persisted) return;
+    changes++;
+    followStorage();
+    onChange();
+    void initProfile();
+  });
+}
+
+/** Makes this page's session the stored one. True when that is a session this page did not have. */
+function followStorage(): boolean {
+  if (signedIn && hasSession() && storedTag() === account) return false;
+  const had = signedIn;
+  setSignedOut();
+  const resumed = resumeSession();
+  if (had || resumed) onChange();
+  return resumed;
+}
+
+function storedTag(): string | null {
+  try {
+    return localStorage.getItem(TAG_KEY);
+  } catch {
+    return null;
+  }
+}
+
+/** Whose session this browser has right now; for outdated(). */
+function moment(): { tag: string | null; changes: number } {
+  return { tag: storedTag(), changes };
+}
+
+/** Whether the session changed since `asked`, so that an answer must not be used, unless it is for the account here now. */
+function outdated(asked: { tag: string | null; changes: number }, answerTag: string | null = null): boolean {
+  const now = storedTag();
+  return (asked.tag !== now || asked.changes !== changes) && (answerTag === null || answerTag !== now);
 }
 
 function storedProvider(): string | null {
@@ -316,6 +408,7 @@ function storedProvider(): string | null {
 
 function setSignedOut(): void {
   signedIn = false;
+  account = null;
   setSaveListener(null);
 }
 
@@ -333,10 +426,13 @@ function signOut(): void {
     const left = union(leftovers(), unsaved);
     write(LEFT_KEY, left.favorites.length + left.watched.length > 0 ? JSON.stringify(left) : null);
     adopt(NOTHING);
+    // The per-flight notification settings name the account's flights.
+    saveNotifyState({});
   }
   writeMarker(false);
   saveQueue([]);
   write(ACCOUNT_KEY, null);
+  write(TAG_KEY, null);
   write(SESSION_KEY, null);
   onChange();
 }
@@ -410,7 +506,7 @@ function enqueue(item: string, method: "PUT" | "DELETE", url: string, body?: unk
   if (method === "PUT" && !hasMerged()) noteAccountItems(null, item);
   const queue = loadQueue().filter((w) => w.item !== item);
   // Read fresh from localStorage above, so another tab's newer ops are kept.
-  queue.push({ item, method, url, body, id: `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}` });
+  queue.push({ item, method, url, body, account: account ?? undefined, id: `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}` });
   saveQueue(queue);
   void flush();
 }
@@ -453,10 +549,10 @@ function flush(): Promise<void> {
 }
 
 async function sendQueued(): Promise<void> {
-  while (signedIn && !syncing && !retryTimer) {
+  while (signedIn && !syncing && !retryTimer && !mismatch) {
     const op = loadQueue()[0];
     if (!op) return;
-    const res = await send(op.method, op.url, op.body);
+    const res = await send(op.method, op.url, op.body, true, op.account);
     // Offline or a server error: keep it for the `online` event or the next load.
     if (!res || res.status >= 500) return;
     if (res.status === 429) {
@@ -464,6 +560,12 @@ async function sendQueued(): Promise<void> {
         retryTimer = null;
         void flush();
       }, RETRY_MS);
+      return;
+    }
+    // The session is another account's: find out whose, which sets this account's changes aside.
+    if (res.status === 412) {
+      mismatch = true;
+      void initProfile();
       return;
     }
     // send() handled a 401 (signed out, queue cleared).
@@ -522,6 +624,14 @@ function toProfileWatched(w: WatchedFlight): ProfileWatched {
 
 /** The persist.ts save listener while signed in: sends what a saveList added and removed. */
 function writeThrough(key: string, prev: unknown[], next: unknown[]): void {
+  if (storedTag() !== account) {
+    // Another tab's sign-in that this one has not heard of yet: `next` is the
+    // old account's list, so put the new one's back.
+    setSaveListener(null);
+    saveList(key, prev);
+    if (followStorage()) void initProfile();
+    return;
+  }
   if (key === ROUTES_KEY) {
     syncFavorites(prev as FavoriteRoute[], next as FavoriteRoute[], routeFavorite);
   } else if (key === AIRCRAFT_KEY) {
@@ -576,11 +686,17 @@ function timeout(): AbortSignal {
   return controller.signal;
 }
 
-/** Sends one request with the CSRF header; a 401 means the session is gone, and ends it here unless told not to. Never throws. */
-async function send(method: string, url: string, body?: unknown, endOn401 = true): Promise<Response | null> {
+/**
+ * Sends one request with the CSRF header, naming the account it is for when
+ * `tag` is given. A 401 means the session is gone, and ends it here unless told
+ * not to; one for a session that is no longer the one here is no answer. Never throws.
+ */
+async function send(method: string, url: string, body?: unknown, endOn401 = true, tag?: string | null): Promise<Response | null> {
+  const asked = moment();
   const headers: Record<string, string> = {};
   const token = xsrfToken();
   if (method !== "GET" && token) headers["X-XSRF-TOKEN"] = token;
+  if (tag) headers["X-Profile-Account"] = tag;
   if (body !== undefined) headers["Content-Type"] = "application/json";
   try {
     const res = await fetch(url, {
@@ -590,7 +706,10 @@ async function send(method: string, url: string, body?: unknown, endOn401 = true
       signal: timeout(),
       body: body === undefined ? undefined : JSON.stringify(body),
     });
-    if (res.status === 401 && endOn401 && !ending) signOut();
+    if (res.status === 401 && endOn401 && !ending) {
+      if (outdated(asked)) return null;
+      signOut();
+    }
     return res;
   } catch {
     return null;
