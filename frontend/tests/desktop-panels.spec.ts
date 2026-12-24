@@ -98,9 +98,11 @@ function columnFaults(page: Page): Promise<string[]> {
       if (above && box.top < above.bottom - 0.5) faults.push(`${name} overlaps ${above.name} by ${above.bottom - box.top}px`);
       above = { name, bottom: box.bottom };
       if (!name.endsWith("-toggle")) continue;
+      // While the account menu asks before losing something, it alone takes presses: also those on the other cards.
+      const target = document.querySelector(".profile-menu--confirm") ?? el;
       for (const at of [0.2, 0.5, 0.8]) {
         const hit = document.elementFromPoint(box.left + box.width / 2, box.top + box.height * at);
-        if (!hit || !el.contains(hit)) faults.push(`${name} is covered at ${at}`);
+        if (!hit || !target.contains(hit)) faults.push(`a press on ${name} at ${at} misses ${target.className}`);
       }
     }
     return faults;
@@ -150,6 +152,7 @@ for (const viewport of WINDOWS) {
     await expect(page.locator("#profile-confirm-text")).toBeVisible();
     await expect.poll(() => columnFaults(page)).toEqual([]);
     await page.locator(".profile-menu-item", { hasText: "Cancel" }).click();
+    await expect.poll(() => columnFaults(page)).toEqual([]);
     await page.locator(".profile-menu-close").click();
     await expect(page.locator(".flight-search-panel")).toBeVisible();
     await expect.poll(() => columnFaults(page)).toEqual([]);
