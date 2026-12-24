@@ -135,7 +135,7 @@ export function mount(stack: HTMLElement, header: HTMLElement, onState: (state: 
       signInFailed = false;
       if (state === "signedOut") {
         if (!open) toggle(isPhone() ? fab : headerButton);
-        status.textContent = "Sign-in did not finish. Please try again.";
+        say("Sign-in did not finish. Please try again.");
       }
     }
     if (state === "signedIn" && !askedLeftovers && leftoverCount() > 0) {
@@ -234,7 +234,7 @@ export function mount(stack: HTMLElement, header: HTMLElement, onState: (state: 
       render();
       (isPhone() ? fab : headerButton).focus();
     } else {
-      status.textContent = failure;
+      say(failure);
     }
   }
 
@@ -244,13 +244,17 @@ export function mount(stack: HTMLElement, header: HTMLElement, onState: (state: 
       discardUnsent = true;
       render();
       menu.querySelector<HTMLElement>(".profile-menu-sign-out")?.focus();
-      status.textContent = isSignedIn()
-        ? "Some changes are not saved to your account yet. Try again later, or sign out again to lose them."
-        : "Your session had ended before some changes were saved. Sign in to add what is kept here, or sign out again to lose it.";
+      say(
+        isSignedIn()
+          ? "Some changes are not saved to your account yet. Try again later, or sign out again to lose them."
+          : "Your session had ended before some changes were saved. Sign in to add what is kept here, or sign out again to lose it.",
+      );
       return;
     }
     if (result === "changed") {
-      status.textContent = "Somebody else has signed in here since, so nobody was signed out. This page now shows their account.";
+      // What was agreed to be dropped was the other account's.
+      discardUnsent = false;
+      say("Somebody else has signed in here since, so nobody was signed out. This page now shows their account.");
       return;
     }
     await run(async () => result === "done", "Could not sign out. Try again.");
@@ -265,15 +269,23 @@ export function mount(stack: HTMLElement, header: HTMLElement, onState: (state: 
     return isSignedIn() && leftoverCount() > 0;
   }
 
+  /** Shows a message under the menu's title, and scrolls the menu up to it: its buttons may be further down. */
+  function say(text: string): void {
+    status.textContent = text;
+    menu.scrollTop = 0;
+  }
+
   /** Closes the menu at once, and opens it again only to say that the account did not take them. */
   async function answerLeftovers(add: boolean): Promise<void> {
     const answered = takeLeftovers(add);
     close();
     if (await answered) return;
     openMenu();
-    status.textContent = isSignedIn()
-      ? "They could not be added to your account: it may be full, or the server did not answer. They stay in this browser, and you can try again."
-      : "Your session had ended. Sign in to add what is kept here.";
+    say(
+      isSignedIn()
+        ? "They could not be added to your account: it may be full, or the server did not answer. They stay in this browser, and you can try again."
+        : "Your session had ended. Sign in to add what is kept here.",
+    );
   }
 
   function leftoverItems(): HTMLElement[] {
@@ -356,6 +368,7 @@ export function mount(stack: HTMLElement, header: HTMLElement, onState: (state: 
     menu.classList.toggle("profile-menu--open", open);
     // Rebuilding the menu drops the focus to the body: it goes back to the same control, or the close button.
     const focused = open && menu.contains(document.activeElement) ? document.activeElement : null;
+    const scrolled = menu.scrollTop;
     clear(menu);
     if (!open) return;
     menu.append(
@@ -365,13 +378,15 @@ export function mount(stack: HTMLElement, header: HTMLElement, onState: (state: 
         h("h2", { id: "profile-menu-title", className: "profile-menu-title" }, signedIn ? `Signed in with ${label}` : "Sign in"),
         h("button", { type: "button", className: "profile-menu-close", "aria-label": "Close", onClick: close }, "✕"),
       ),
-      ...(signedIn ? signedInItems(provider) : signedOutItems()),
       status,
+      ...(signedIn ? signedInItems(provider) : signedOutItems()),
       h("p", { className: "profile-menu-note" }, PRIVACY_NOTE, signedIn ? "Signing out here does not sign you out of the provider. " : "", h("a", { href: "/privacy" }, "Privacy")),
     );
+    menu.scrollTop = scrolled;
     if (focused) {
       const same = [...menu.querySelectorAll<HTMLElement>("a, button")].find((el) => el.textContent === focused.textContent);
-      (same ?? menu.querySelector<HTMLElement>(".profile-menu-close"))?.focus();
+      // The same control is where it was: scrolling to it could take a message out of view.
+      (same ?? menu.querySelector<HTMLElement>(".profile-menu-close"))?.focus({ preventScroll: same !== undefined });
     }
   }
 
