@@ -14,6 +14,7 @@ import {
   onProfileChange,
   resumeSession,
   signedInProvider,
+  shownAccount,
   signOutRemote,
   suspendSession,
   takeLeftovers,
@@ -77,14 +78,16 @@ export function mount(stack: HTMLElement, header: HTMLElement, onState: (state: 
   let configured: string[] | null = null;
   let open = false;
   let confirming = false;
-  // Signing out was stopped by unsent changes: the next try drops them.
-  let discardUnsent = false;
+  // Signing out was stopped by unsent changes: the next try drops them, as long as the same account (null: an ended session) is shown.
+  let discardUnsent: { account: string | null } | null = null;
   // Sent back from a sign-in that failed, and not said so yet.
   let signInFailed = false;
   // Whether this visit has asked about what an ended session left (it stays in the menu).
   let askedLeftovers = false;
   // One live region, kept across renders so a change of its text is announced.
   const status = h("p", { className: "profile-menu-status", role: "status" });
+  // The same for what "Sign out" answered, shown where the button was.
+  const answer = h("p", { className: "profile-menu-status", role: "status" });
   let trap: ModalHandle | null = null;
   let detachEscape: (() => void) | null = null;
   let opener: HTMLElement | null = null;
@@ -119,6 +122,10 @@ export function mount(stack: HTMLElement, header: HTMLElement, onState: (state: 
   /** Shows what the session now is. */
   function sync(): void {
     const state = profileState();
+    if (discardUnsent && discardUnsent.account !== shownAccount()) {
+      discardUnsent = null;
+      clearAnswer();
+    }
     if (state === "unavailable") {
       close();
       for (const el of [headerButton, menu, fab]) el.remove();
@@ -196,7 +203,8 @@ export function mount(stack: HTMLElement, header: HTMLElement, onState: (state: 
     const focusInside = menu.contains(document.activeElement);
     open = next;
     confirming = false;
-    discardUnsent = false;
+    discardUnsent = null;
+    clearAnswer();
     render();
     status.textContent =
       next && hasUnmerged()
@@ -239,25 +247,64 @@ export function mount(stack: HTMLElement, header: HTMLElement, onState: (state: 
   }
 
   async function signOut(): Promise<void> {
-    const result = await signOutRemote(discardUnsent);
-    if (result === "unsaved") {
-      discardUnsent = true;
+    const pressed = menu.querySelector(".profile-menu-sign-out")?.getBoundingClientRect();
+    const height = menu.offsetHeight;
+    const result = await signOutRemote(discardUnsent !== null && discardUnsent.account === shownAccount());
+    if (result === "done") {
+      close();
       render();
-      menu.querySelector<HTMLElement>(".profile-menu-sign-out")?.focus();
-      say(
-        isSignedIn()
-          ? "Some changes are not saved to your account yet. Try again later, or sign out again to lose them."
-          : "Your session had ended before some changes were saved. Sign in to add what is kept here, or sign out again to lose it.",
-      );
+      (isPhone() ? fab : headerButton).focus();
       return;
     }
-    if (result === "changed") {
-      // What was agreed to be dropped was the other account's.
-      discardUnsent = false;
-      say("Somebody else has signed in here since, so nobody was signed out. This page now shows their account.");
-      return;
+    // What was agreed to be dropped was the other account's.
+    if (result === "changed") discardUnsent = null;
+    if (result === "unsaved") {
+      discardUnsent = { account: shownAccount() };
+      render();
+      menu.querySelector<HTMLElement>(".profile-menu-sign-out")?.focus({ preventScroll: true });
     }
-    await run(async () => result === "done", "Could not sign out. Try again.");
+    const text = {
+      changed: "Somebody else has signed in here since, so nobody was signed out. This page now shows their account.",
+      failed: "Could not sign out. Try again.",
+      unsaved: isSignedIn()
+        ? "Some changes are not saved to your account yet. Try again later, or sign out again to lose them."
+        : "Your session had ended before some changes were saved. Sign in to add what is kept here, or sign out again to lose it.",
+    }[result];
+    if (open && pressed) answerAt(pressed, height, text);
+  }
+
+  /**
+   * Shows what "Sign out" answered exactly where the button was pressed, so a
+   * quick second press lands on the text and not on a button that drops
+   * something. The menu keeps its height meanwhile: what does not fit scrolls.
+   */
+  function answerAt(pressed: DOMRect, height: number, text: string): void {
+    clearAnswer();
+    status.textContent = "";
+    answer.textContent = text;
+    answer.style.minHeight = `${pressed.height}px`;
+    menu.style.height = `${height}px`;
+    // Higher up if its last lines would be cut off: it still covers the button's place.
+    const lowest = menu.getBoundingClientRect().bottom - answer.offsetHeight - 1;
+    keepAnswerAt(Math.min(pressed.top, lowest));
+  }
+
+  /** Scrolls the menu until the answer is at `top` in the window, with space added where there is too little to scroll. */
+  function keepAnswerAt(top: number): void {
+    answer.style.marginTop = menu.style.paddingBottom = "";
+    const missing = () => top - answer.getBoundingClientRect().top;
+    menu.scrollTop -= missing();
+    if (missing() < -1) {
+      menu.style.paddingBottom = `${parseFloat(getComputedStyle(menu).paddingBottom) - missing()}px`;
+      menu.scrollTop -= missing();
+    }
+    answer.style.marginTop = `${Math.max(0, missing())}px`;
+  }
+
+  function clearAnswer(): void {
+    answer.textContent = "";
+    answer.removeAttribute("style");
+    menu.removeAttribute("style");
   }
 
   function signOutButton(): HTMLElement {
@@ -271,6 +318,7 @@ export function mount(stack: HTMLElement, header: HTMLElement, onState: (state: 
 
   /** Shows a message under the menu's title, and scrolls the menu up to it: its buttons may be further down. */
   function say(text: string): void {
+    clearAnswer();
     status.textContent = text;
     menu.scrollTop = 0;
   }
@@ -305,6 +353,7 @@ export function mount(stack: HTMLElement, header: HTMLElement, onState: (state: 
   function signedInItems(provider: string | null): HTMLElement[] {
     if (confirming) {
       return [
+        answer,
         h(
           "p",
           { className: "profile-menu-confirm", id: "profile-confirm-text" },
@@ -327,6 +376,7 @@ export function mount(stack: HTMLElement, header: HTMLElement, onState: (state: 
       ...(asking() ? leftoverItems() : []),
       ...(hasMerged() ? [h("p", { className: "profile-menu-sub" }, `Synced to your ${providerName(provider)} account.`)] : []),
       h("a", { className: "profile-menu-item", href: "/api/profile/export", download: "flight-tracker-profile.json" }, "Export my data"),
+      answer,
       signOutButton(),
       h(
         "button",
@@ -349,6 +399,7 @@ export function mount(stack: HTMLElement, header: HTMLElement, onState: (state: 
       h("p", { className: "profile-menu-sub" }, "Sign in to save favourites and watch flights, on all your devices. The map works without it."),
       ...PROVIDERS.filter((p) => configured?.includes(p.id)).map((p) => h("a", { className: "profile-menu-item", href: `/oauth2/authorization/${p.id}` }, `Continue with ${p.name}`)),
       // The session had ended before "Sign out" could send everything.
+      answer,
       ...(discardUnsent ? [signOutButton()] : []),
     ];
   }
@@ -369,6 +420,7 @@ export function mount(stack: HTMLElement, header: HTMLElement, onState: (state: 
     // Rebuilding the menu drops the focus to the body: it goes back to the same control, or the close button.
     const focused = open && menu.contains(document.activeElement) ? document.activeElement : null;
     const scrolled = menu.scrollTop;
+    const answered = open && answer.isConnected && answer.textContent ? answer.getBoundingClientRect().top : null;
     clear(menu);
     if (!open) return;
     menu.append(
@@ -383,10 +435,11 @@ export function mount(stack: HTMLElement, header: HTMLElement, onState: (state: 
       h("p", { className: "profile-menu-note" }, PRIVACY_NOTE, signedIn ? "Signing out here does not sign you out of the provider. " : "", h("a", { href: "/privacy" }, "Privacy")),
     );
     menu.scrollTop = scrolled;
+    if (answered !== null) keepAnswerAt(answered);
     if (focused) {
       const same = [...menu.querySelectorAll<HTMLElement>("a, button")].find((el) => el.textContent === focused.textContent);
       // The same control is where it was: scrolling to it could take a message out of view.
-      (same ?? menu.querySelector<HTMLElement>(".profile-menu-close"))?.focus({ preventScroll: same !== undefined });
+      (same ?? menu.querySelector<HTMLElement>(".profile-menu-close"))?.focus({ preventScroll: same !== undefined || answered !== null });
     }
   }
 

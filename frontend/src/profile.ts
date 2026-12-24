@@ -175,6 +175,11 @@ export async function fetchProviders(): Promise<string[] | null> {
   }
 }
 
+/** The tag of the account shown, "" if the server gave none, null when signed out. */
+export function shownAccount(): string | null {
+  return signedIn ? (account ?? "") : null;
+}
+
 /** The provider of the signed-in profile ("google", "github"), or null. */
 export function signedInProvider(): string | null {
   return signedIn ? provider : null;

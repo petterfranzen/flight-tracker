@@ -101,6 +101,7 @@
 }
 
 .profile-menu-status {
+  flex-shrink: 0;
   color: var(--color-warn);
 }
 

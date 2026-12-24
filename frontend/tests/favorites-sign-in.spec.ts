@@ -422,7 +422,7 @@ for (const answer of ["a 409", "no answer"]) test(`leftovers that get ${answer} 
   await expect.poll(async () => (await storedLists(page))[LEFT_KEY]).toBeUndefined();
   await accountButton(page).click();
   await expect(menu).toContainText("Synced to your Google account");
-  await expect(menu.locator(".profile-menu-status")).toBeEmpty();
+  await expect(menu.locator(".profile-menu-status")).toHaveText(["", ""]);
 });
 
 test("adding leftovers does not bring back what was removed on another device", async ({ page }) => {
@@ -550,6 +550,59 @@ for (const viewport of [PHONE, { width: 1280, height: 600 }, DESKTOP, { width: 1
     await expectMessage(menu, "Could not delete the account. Try again.");
   });
 
+  for (const [left, ends] of [[true, "unsent"], [false, "unsent"], [true, "ended"], [false, "ended"], [true, "changed"], [true, "failed"]] as const) {
+    test(`a second press where Sign out was drops nothing at ${size} (${ends}${left ? ", leftovers asked about" : ""})`, async ({ page }) => {
+      const answer = {
+        unsent: "Some changes are not saved to your account yet.",
+        ended: "Your session had ended before some changes were saved.",
+        changed: "Somebody else has signed in here",
+        failed: "Could not sign out. Try again.",
+      }[ends];
+      const { profile, menu: asked } = await askedAboutLeftover(page, viewport);
+      if (!left) {
+        await asked.getByRole("button", { name: "No, remove from this browser" }).click();
+        await expect(asked).toBeHidden();
+      }
+      await page.route("**/api/profile/favorite", (route) => route.fulfill({ status: profile.signedIn ? 503 : 401 }));
+      await page.route("**/api/auth/logout", (route) => (ends === "failed" ? route.fulfill({ status: 503 }) : route.fallback()));
+      const menu = page.locator("#profile-menu");
+      const button = menu.getByRole("button", { name: "Sign out" });
+
+      for (const part of [0, 0.5, 1]) {
+        profile.signedIn = true;
+        profile.account = "tag-a";
+        await page.reload();
+        await ready(page);
+        await expect(accountButton(page)).toHaveAccessibleName("Account: signed in with Google");
+        if (!(await menu.isVisible())) await accountButton(page).click();
+        await expect(menu).toContainText("Synced to your Google account");
+        if (ends === "unsent" || ends === "ended") await queueUnsent(page, "tag-a");
+        await button.scrollIntoViewIfNeeded();
+        const box = (await button.boundingBox())!;
+        const point = { x: box.x + 40, y: box.y + 1 + part * (box.height - 2) };
+        if (ends === "ended") profile.signedIn = false;
+        if (ends === "changed") profile.account = "tag-b";
+        await page.mouse.click(point.x, point.y);
+        await expectMessage(menu, answer);
+        if (part === 0) await page.screenshot({ path: test.info().outputPath(`press-${ends}-${left}-${size}.png`) });
+        const hit = await page.evaluate(({ x, y }) => document.elementFromPoint(x, y)?.closest("a, button, [role=status]")?.textContent ?? "", point);
+        expect(hit).toContain(answer);
+        // The other account's lists are still on their way: they must not move the answer either.
+        if (ends === "changed") {
+          await expect.poll(() => page.evaluate(() => localStorage.getItem("flighttracker:profileAccount"))).toBe("tag-b");
+          await expect(menu).toContainText("Synced to your Google account");
+          expect(await page.evaluate(({ x, y }) => document.elementFromPoint(x, y)?.textContent, point)).toContain(answer);
+        }
+        const before = await storedLists(page);
+        await page.mouse.click(point.x, point.y);
+        await page.waitForTimeout(200);
+        await expectMessage(menu, answer);
+        expect(await storedLists(page)).toEqual(before);
+        expect(profile.signedIn).toBe(ends !== "ended");
+      }
+    });
+  }
+
   test(`lists here that the account has not taken yet are mentioned whenever the menu opens at ${size}`, async ({ page }) => {
     const profile = await mockSignIn(page, LISTS, false);
     profile.signedIn = true;
@@ -576,7 +629,7 @@ for (const viewport of [PHONE, { width: 1280, height: 600 }, DESKTOP, { width: 1
     await expect(menu).toContainText("Synced to your Google account");
     await menu.getByRole("button", { name: "Close" }).click();
     await accountButton(page).click();
-    await expect(menu.locator(".profile-menu-status")).toBeEmpty();
+    await expect(menu.locator(".profile-menu-status")).toHaveText(["", ""]);
   });
 }
 
@@ -602,6 +655,42 @@ test("after somebody else turned out to be signed in, signing out asks again bef
   expect(profile.signedIn).toBe(true);
   expect((await storedLists(page))[QUEUE_KEY]).toContain("unsent-tag-b");
 });
+
+for (const [then, ends] of [["somebody else signs in", false], ["the session ends", true]] as const) {
+  test(`signing out asks again when ${then} and a background sync notices`, async ({ page }) => {
+    const profile = await mockSignIn(page, LISTS);
+    await boot(page, DESKTOP);
+    await expect(accountButton(page)).toHaveAccessibleName("Account: signed in with Google");
+    await page.route("**/api/profile/favorite", (route) => route.fulfill({ status: 503 }));
+    await queueUnsent(page, "tag-a");
+    await signOut(page);
+    const menu = page.locator("#profile-menu");
+    await expectMessage(menu, "Some changes are not saved to your account yet.");
+
+    const sync = () => page.evaluate(() => window.dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true })));
+    if (ends) {
+      profile.signedIn = false;
+      await sync();
+      await expect(menu).toContainText("Continue with Google");
+      // Nothing was agreed about what the ended session left, and it is kept.
+      await expect(menu.getByRole("button", { name: "Sign out" })).toHaveCount(0);
+      await expect(menu).not.toContainText("sign out again");
+      expect((await storedLists(page))[LEFT_KEY]).toContain(target.icao24);
+      profile.signedIn = true;
+    }
+    profile.account = "tag-b";
+    await sync();
+    await expect.poll(() => page.evaluate(() => localStorage.getItem("flighttracker:profileAccount"))).toBe("tag-b");
+    await expect(menu).toContainText("Signed in with Google");
+    await expect(menu).not.toContainText("sign out again to lose them");
+
+    await queueUnsent(page, "tag-b");
+    await menu.getByRole("button", { name: "Sign out" }).click();
+    await expectMessage(menu, "Some changes are not saved to your account yet.");
+    expect(profile.signedIn).toBe(true);
+    expect((await storedLists(page))[QUEUE_KEY]).toContain("unsent-tag-b");
+  });
+}
 
 test("a favourite added in another tab survives a change in this one", async ({ page, context }) => {
   const profile = await mockSignIn(page, LISTS);
