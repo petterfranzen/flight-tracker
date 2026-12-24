@@ -26,7 +26,8 @@ import org.springframework.web.bind.annotation.RestController;
  * on — hence the {@link ObjectProvider}: with the flag off there is no reader
  * bean and this answers the 503 above, without ever asking for one.
  *
- * <p>Only the provider id and the profile's own lists are returned: no email,
+ * <p>Only the provider id, the {@link com.flighttracker.profile.AccountTag} and the
+ * profile's own lists are returned: no email,
  * no name, no avatar (§1.3), and no profile id or subject (§3).
  */
 @RestController

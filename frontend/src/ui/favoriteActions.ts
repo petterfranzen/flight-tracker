@@ -5,7 +5,8 @@ import type { FavoriteAircraft, FavoriteRoute } from "../favorites";
  * The four favorites actions `boot()` wires into the store: favorite the
  * selected aircraft / route, and remove either from the list. Each writes the
  * store key, which is what persists the change (../favorites) and refreshes
- * whatever shows it (the panel subscribes to those keys).
+ * whatever shows it (the panel subscribes to those keys). Signed out, the two
+ * toggles ask to sign in instead.
  *
  * Inert at construction: the returned actions do nothing until the store
  * (and the lists) are wired up. The list reducers arrive through deps, so this
@@ -26,6 +27,7 @@ export interface FavoriteActions {
 
 export function createFavoriteActions({ store, toggleFavoriteAircraft, toggleFavoriteRoute }: FavoriteActionsDeps): FavoriteActions {
   function toggleAircraftFavorite(): void {
+    if (store.get("profileState") !== "signedIn") return store.get("requestSignIn")();
     const selectedPos = store.get("selectedPos");
     if (!selectedPos) return;
     const dossier = store.get("dossier");
@@ -39,6 +41,7 @@ export function createFavoriteActions({ store, toggleFavoriteAircraft, toggleFav
     );
   }
   function toggleRouteFavorite(): void {
+    if (store.get("profileState") !== "signedIn") return store.get("requestSignIn")();
     const dossier = store.get("dossier");
     if (!dossier?.originAirport || !dossier?.destinationAirport) return;
     store.set(

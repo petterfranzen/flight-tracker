@@ -433,7 +433,7 @@ function wireStoreActions(store: AppStore, actions: SelectionActions, feeds: Fee
 }
 
 // ---- UI modules ----
-function mountUi(shell: Shell, store: AppStore, map: FlightMap, traffic: TrafficState, actions: SelectionActions): void {
+function mountUi(shell: Shell, store: AppStore, map: FlightMap, traffic: TrafficState, actions: SelectionActions, watchFollow: WatchFollow): void {
   const { leftOverlayStack } = shell;
   scaleBar.mount(map);
   import("./ui/defaultAirports").then((mod) => mod.mount(map, actions.handleSelectAirport));
@@ -454,11 +454,15 @@ function mountUi(shell: Shell, store: AppStore, map: FlightMap, traffic: Traffic
   // there and marks it with a GL dot. Nothing leaves the page.
   locate.mount(leftOverlayStack, map);
   // Optional sign-in (section9-hq #261 step 7): asks GET /api/auth/providers; renders nothing when the flag is off.
-  void profileMenu.mount(leftOverlayStack, shell.appHeader, () => {
-    store.set("favoriteRoutes", loadFavoriteRoutes());
-    store.set("favoriteAircraft", loadFavoriteAircraft());
-    store.set("watchedFlights", loadWatched());
+  // Favourites and watched flights exist only while signed in (section9-hq #575).
+  const requestSignIn = profileMenu.mount(leftOverlayStack, shell.appHeader, (state) => {
+    const signedIn = state === "signedIn";
+    store.set("favoriteRoutes", signedIn ? loadFavoriteRoutes() : []);
+    store.set("favoriteAircraft", signedIn ? loadFavoriteAircraft() : []);
+    watchFollow.setWatched(signedIn ? loadWatched() : []);
+    store.set("profileState", state);
   });
+  store.set("requestSignIn", requestSignIn);
   bootScreen.mount(shell.bootScreenRoot, store);
   resumeDialog.mount(shell.resumeDialogRoot, store);
   dossierPanel.mount(shell.dossierRoot, store);
@@ -588,7 +592,7 @@ function boot(): void {
   const { map } = scene;
 
   wireStoreActions(store, actions, feeds);
-  mountUi(shell, store, map, traffic, actions);
+  mountUi(shell, store, map, traffic, actions, feeds.watchFollow);
   wireFollowSelected(store, scene.followSelected, scene.gate);
   wireStackClip(store);
   wireSelection(store, scene);

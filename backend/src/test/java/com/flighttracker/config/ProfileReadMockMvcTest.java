@@ -2,6 +2,7 @@ package com.flighttracker.config;
 
 import com.flighttracker.controller.ProfileController;
 import com.flighttracker.profile.ProfileProperties;
+import com.flighttracker.profile.AccountTag;
 import com.flighttracker.profile.ProfileReader;
 import com.flighttracker.profile.ProfileResolver;
 import com.flighttracker.profile.ProfileSessions;
@@ -38,12 +39,15 @@ import java.time.ZoneOffset;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.oidcLogin;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.hamcrest.Matchers.containsString;
+import static org.hamcrest.Matchers.not;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 /**
  * Design section9-hq #84, step 5a-2 (D4): {@code GET /api/profile} returns
- * {@code {provider, favorites, watched}} for the signed-in user, the lists read
+ * {@code {provider, account, favorites, watched}} for the signed-in user, the lists read
  * back from the profile's own rows.
  *
  * <p>Unlike the chain tests, this one wires the <b>real</b> read: a throwaway
@@ -182,6 +186,20 @@ class ProfileReadMockMvcTest {
                 .andExpect(jsonPath("$.watched[0].airport").value("ESSA"))
                 .andExpect(jsonPath("$.watched[0].label").value("to Gothenburg"))
                 .andExpect(jsonPath("$.watched[0].profileId").doesNotExist());
+    }
+
+    @Test
+    void theAccountTagIsStableForAProfileAndIsNotItsId() throws Exception {
+        String id = profileIdAfter(signedInRead());
+        String tag = AccountTag.of(profiles.findByProviderAndSubjectHash("google", subjectHash.of("google", SUBJECT))
+                .orElseThrow());
+
+        assertThat(tag).hasSize(16).doesNotContain(id);
+        for (int i = 0; i < 2; i++) {
+            mvc.perform(signedInRead())
+                    .andExpect(jsonPath("$.account").value(tag))
+                    .andExpect(content().string(not(containsString(id))));
+        }
     }
 
     /** Runs a signed-in read (which resolves the profile) and returns its id. */

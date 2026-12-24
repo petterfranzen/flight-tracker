@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { findMarkerNear, freezeClock, LIVE_FIXTURE, mockFlightApi, seedWatched, setMapView, waitForMapReady, waitForPlanes, withMap } from "./helpers";
+import { findMarkerNear, freezeClock, LIVE_FIXTURE, mockFlightApi, mockSignIn, seedWatched, setMapView, waitForMapReady, waitForPlanes, withMap } from "./helpers";
 
 /**
  * Phone accessibility pass (section9-hq#182): accessible names and roles, the
@@ -101,12 +101,7 @@ async function waitForChrome(page: Page): Promise<void> {
 }
 
 async function seedFavorites(page: Page): Promise<void> {
-  await page.addInitScript(() => {
-    localStorage.setItem(
-      "flighttracker:favoriteAircraft",
-      JSON.stringify([{ icao24: "4aad15", registration: "TC-RSC", callsign: "WZZ1" }]),
-    );
-  });
+  await mockSignIn(page, { aircraft: [{ icao24: "4aad15", registration: "TC-RSC", callsign: "WZZ1" }] });
 }
 
 /**
@@ -152,6 +147,7 @@ test.describe("phone accessibility", () => {
   test("every control reached by keyboard is named and shows the token focus ring", async ({ page }) => {
     await page.setViewportSize(PHONE);
     await mockFlightApi(page);
+    await mockSignIn(page);
     await page.goto("/");
     await waitForMapReady(page, 60_000);
     await waitForChrome(page);
@@ -182,6 +178,7 @@ test.describe("phone accessibility", () => {
   test("the phone overlays are modal dialogs: focus moves in, Tab is trapped, Escape closes and returns focus", async ({ page }) => {
     await page.setViewportSize(PHONE);
     await mockFlightApi(page);
+    await mockSignIn(page);
     await page.goto("/");
     await waitForMapReady(page, 60_000);
     await waitForChrome(page);

@@ -20,7 +20,7 @@ import { hasAirportNear, loadAirports } from "./nearAirport";
  * try/catch; a browser that refuses storage just never remembers a view.
  */
 
-/** The storage key; browser-local, like favorites and the watch list. */
+/** The storage key; browser-local. */
 export const SAVED_VIEW_KEY = "flighttracker:lastView:2";
 
 /** Views under this key may be out at sea (saved while following a plane): forgotten on sight. */

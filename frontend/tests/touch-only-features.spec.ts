@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { LIVE_FIXTURE, mockFlightApi, waitForMapReady } from "./helpers";
+import { LIVE_FIXTURE, mockFlightApi, mockSignIn, waitForMapReady } from "./helpers";
 
 // Features for a handheld (ui/touchDevice.ts): "Point at a plane", the install
 // banner and "Tap" wording follow the primary pointer, not the window's size.
@@ -7,9 +7,7 @@ import { LIVE_FIXTURE, mockFlightApi, waitForMapReady } from "./helpers";
 const live = LIVE_FIXTURE.find((p) => p.icao24 === "4aad15")!;
 
 async function boot(page: Page): Promise<void> {
-  await page.addInitScript((icao24) => {
-    localStorage.setItem("flighttracker:favoriteAircraft", JSON.stringify([{ icao24, registration: null, callsign: "WZZ1" }]));
-  }, live.icao24);
+  await mockSignIn(page, { aircraft: [{ icao24: live.icao24, registration: null, callsign: "WZZ1" }] });
   await mockFlightApi(page);
   await page.goto("/");
   await waitForMapReady(page, 60_000);

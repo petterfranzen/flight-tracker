@@ -75,18 +75,40 @@ away (`coarseFix` in `map/openingView.ts`). It stays in the browser.
 
 ## Favorites and watched flights
 
-Favorites (routes and aircraft) and the Watch list are stored in the browser
-only — nothing about them reaches the server. Each list is kept in
-`localStorage` (`frontend/src/persist.ts`), which browsers may clear: Safari
-does after seven days without a visit. Earlier versions also copied each list
+Favorites (routes and aircraft) and the Watch list belong to a signed-in
+profile on the server (see "Optional sign-in"); there are no browser-only
+lists:
+
+- **Signed in:** they work, and each change is sent to the server. A change
+  that cannot be sent waits in the browser and goes later; a failing server
+  never hides a list.
+- **Signed out:** the favorite and Watch buttons stay, but open the sign-in
+  menu and save nothing.
+- **Sign-in off, or unreachable with no known session:** the buttons and panels
+  are hidden.
+
+Lists a browser saved before sign-in was needed stay in it, unseen, and are
+merged into the profile at its first sign-in. Signing out (or deleting the
+account) removes the account's lists from the browser, after sending what was
+still waiting. If some of it could not be sent, a confirm view replaces the menu,
+with staying signed in first; only its button named for the loss drops anything.
+Deleting the account asks in the same view. What the account never got when its
+session ended (unsent additions after it expired, or was ended elsewhere, or lists
+that never merged) is set aside, unseen. The next person to sign in there may be
+someone else, so they are asked whether to add it to their account or remove it.
+If the account cannot take it (a size cap, say), it stays set aside.
+
+While signed in, the browser keeps a cache of the lists in `localStorage`
+(`frontend/src/persist.ts`), which browsers may clear: Safari does after seven
+days without a visit. The next load gets the lists from the server again.
+Earlier versions also copied each list
 into a cookie (`ft_…`). Cookies go along on every request, so the page now
 removes those at start, after saving a list only the cookie still holds.
 `server.max-http-request-header-size` is 24 KB so that a browser with three
 full ones can still load the page that removes them.
 
-The optional login API (see the comment above the `profile` table in
-`schema.sql`) keeps the same lists server-side once it ships, and caps what a
-signed-in profile may store. These are the caps in
+The login API (see the comment above the `profile` table in `schema.sql`) caps
+what a profile may store. These are the caps in
 `backend/.../profile/ProfileLimits.java`, checked in the repositories before
 anything is written (nothing is truncated):
 
@@ -99,17 +121,15 @@ anything is written (nothing is truncated):
   count **UTF-16 chars** (`String.length()`, so one emoji counts as two),
   unlike `data`'s byte count.
 
-To clear them: remove the site's cookies and site data in the browser
-(a "clear browsing data" for the origin, or DevTools > Application > Storage
-> Clear site data). Favorites have their own ✕ controls in the Favorites
-panel; watched flights, in the search panel's "Watched flights" list.
+Favorites have their own ✕ controls in the Favorites panel; watched flights, in
+the search panel's "Watched flights" list.
 
 ## Optional sign-in
 
 Off by default. With `FLIGHTTRACKER_PROFILE_ENABLED` unset or `false` no
-profile endpoint is wired and the app behaves exactly as before. Turned on, a
-visitor can sign in with Google or GitHub to keep favorites and watched
-flights across devices. Anonymous use is unchanged.
+profile endpoint is wired, and favorites and watched flights are hidden. Turned
+on, a visitor can sign in with Google or GitHub to use them, on every device.
+Everything else works without signing in.
 
 **What is stored:** the provider, a keyed hash (HMAC-SHA256 with
 `FLIGHTTRACKER_SUBJECT_PEPPER`) of the provider's subject id, and the two
@@ -133,13 +153,13 @@ a restart has to be started again. To sign everyone out, delete every row of
 |---|---|
 | `GET /api/auth/providers` | `{"enabled":false}` when the flag is off, else `{"enabled":true,"providers":["google","github"]}` (only configured ones); always 200, public, cached 5 min |
 | `GET /oauth2/authorization/{google,github}` | start sign-in (302 to the provider); the provider returns to `/login/oauth2/code/{google,github}`, which redirects to `/` (`/?error` on failure) |
-| `GET /api/profile` | provider, favorites, watched (503 when the flag is off, 401 when signed out) |
+| `GET /api/profile` | provider, account (an opaque tag, the same for one account always), favorites, watched (503 when the flag is off, 401 when signed out) |
 | `PUT`/`DELETE /api/profile/favorite` | add or remove a favorite (PUT 200, DELETE 204) |
 | `PUT`/`DELETE /api/profile/watched` | add or remove a watched flight (PUT 200, DELETE 204) |
 | `POST /api/profile/merge` | first-sign-in union of the browser lists and the server lists |
 | `GET /api/profile/export` | download everything stored, as JSON |
 | `DELETE /api/profile` | delete the profile and end the session (204) |
-| `POST /api/auth/logout` | sign out (204) |
+| `POST /api/auth/logout` | sign out (204; 412 when `X-Profile-Account` names another account than the session's) |
 
 With the flag off only `GET /api/auth/providers` and `GET /api/profile` (503)
 exist; every other path above is absent.
@@ -151,6 +171,10 @@ SameSite=Lax, 10 min; plain `FT_OAUTH_BIND`, only on the callback path, with
 that started it, and is cleared when the callback is consumed). Writes under
 `/api/profile` and `POST /api/auth/logout` need the CSRF token (403 without
 it); a signed-out call is 401.
+They also say which account they are for (`X-Profile-Account`, the `account` tag
+from `GET /api/profile`): in another account's session, as when somebody else has
+signed in from a second tab, they are 412 and change nothing. Without the header
+they apply to the session's own account.
 
 **Limits:** 200 favorites, 50 watched flights, 2048 bytes per favorite (see
 above); 120 writes per minute per profile (every PUT, DELETE of a favorite or

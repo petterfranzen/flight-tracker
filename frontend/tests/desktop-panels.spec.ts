@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { findMarkerNear, LIVE_FIXTURE, mockFlightApi, seedWatched, setMapView, waitForMapReady, waitForPlanes, withMap } from "./helpers";
+import { findMarkerNear, LIVE_FIXTURE, mockFlightApi, mockSignIn, seedWatched, setMapView, waitForMapReady, waitForPlanes, withMap } from "./helpers";
 
 // Desktop: the column's cards are the controls. There is no icon row over the
 // scale bar, and Favourites and the Legend stay open until their own header
@@ -17,6 +17,7 @@ const PHONES = [
 
 async function boot(page: Page): Promise<void> {
   await mockFlightApi(page);
+  await mockSignIn(page);
   await page.goto("/");
   await waitForMapReady(page, 60_000);
   await expect(page.locator(".boot-screen")).toHaveCount(0, { timeout: 45_000 });
@@ -78,33 +79,30 @@ for (const d of DESKTOPS) {
 }
 
 async function seedFavorites(page: Page, count: number): Promise<void> {
-  await page.addInitScript((n: number) => {
-    const aircraft = Array.from({ length: n }, (_, i) => ({ icao24: `abc${100 + i}`, callsign: `SAS${100 + i}`, registration: null }));
-    try {
-      localStorage.setItem("flighttracker:favoriteAircraft", JSON.stringify(aircraft));
-    } catch {
-      // best-effort, like the app
-    }
-  }, count);
+  await mockSignIn(page, { aircraft: Array.from({ length: count }, (_, i) => ({ icao24: `abc${100 + i}`, callsign: `SAS${100 + i}`, registration: null })) });
 }
 
 /** What is wrong with the column: cards over each other or over the scale bar, headers that a click would miss. */
 function columnFaults(page: Page): Promise<string[]> {
   return page.evaluate(() => {
     const faults: string[] = [];
-    const cards = [".app-header", ".flight-search-panel", ".favorites-panel-toggle", ".favorites-panel-content", ".map-legend-toggle", ".map-legend-list", ".map-locate-button", ".scale-bar"];
+    const cards = [".app-header", ".profile-menu--open", ".flight-search-panel", ".favorites-panel-toggle", ".favorites-panel-content", ".map-legend-toggle", ".map-legend-list", ".map-locate-button", ".scale-bar"];
     let above: { name: string; bottom: number } | null = null;
     for (const name of cards) {
       const el = document.querySelector(name);
       if (!el) continue;
+      // In a low window the search card steps aside for the open account menu.
+      if (name === ".flight-search-panel" && innerHeight < 860 && document.querySelector(".profile-menu--open")) continue;
       const box = el.getBoundingClientRect();
       if (box.height < 30) faults.push(`${name} is ${box.height}px high`);
       if (above && box.top < above.bottom - 0.5) faults.push(`${name} overlaps ${above.name} by ${above.bottom - box.top}px`);
       above = { name, bottom: box.bottom };
       if (!name.endsWith("-toggle")) continue;
+      // While the account menu asks before losing something, it alone takes presses: also those on the other cards.
+      const target = document.querySelector(".profile-menu--confirm") ?? el;
       for (const at of [0.2, 0.5, 0.8]) {
         const hit = document.elementFromPoint(box.left + box.width / 2, box.top + box.height * at);
-        if (!hit || !el.contains(hit)) faults.push(`${name} is covered at ${at}`);
+        if (!hit || !target.contains(hit)) faults.push(`a press on ${name} at ${at} misses ${target.className}`);
       }
     }
     return faults;
@@ -113,6 +111,7 @@ function columnFaults(page: Page): Promise<string[]> {
 
 const WINDOWS = [
   { width: 769, height: 501 },
+  { width: 1024, height: 540 },
   { width: 1024, height: 600 },
   { width: 1024, height: 700 },
   { width: 1366, height: 657 },
@@ -139,6 +138,29 @@ for (const viewport of WINDOWS) {
       await expect(page.locator(".map-legend-body")).not.toHaveClass(isOpen);
     });
   }
+}
+
+for (const viewport of WINDOWS) {
+  test(`the account menu open at ${viewport.width}x${viewport.height}: nothing overlaps and its last button can be reached`, async ({ page }) => {
+    await seedFavorites(page, 3);
+    await page.setViewportSize(viewport);
+    await boot(page);
+    await page.locator(".profile-header-button").click();
+    await expect(page.locator(".profile-menu--open")).toBeVisible();
+    await expect.poll(() => columnFaults(page)).toEqual([]);
+    await page.locator(".profile-menu-item--danger").click();
+    await expect(page.locator("#profile-confirm-text")).toBeVisible();
+    await expect.poll(() => columnFaults(page)).toEqual([]);
+    await page.locator(".profile-menu-item", { hasText: "Cancel" }).click();
+    await expect.poll(() => columnFaults(page)).toEqual([]);
+    await page.locator(".profile-menu-close").click();
+    await expect(page.locator(".flight-search-panel")).toBeVisible();
+    await expect.poll(() => columnFaults(page)).toEqual([]);
+    await page.locator(".profile-header-button").click();
+    await page.locator(".favorites-panel-toggle").click();
+    await page.locator(".map-legend-toggle").click();
+    await expect.poll(() => columnFaults(page)).toEqual([]);
+  });
 }
 
 const TABLET_PORTRAIT = { width: 744, height: 1133 };

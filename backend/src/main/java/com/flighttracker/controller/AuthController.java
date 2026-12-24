@@ -1,12 +1,17 @@
 package com.flighttracker.controller;
 
+import com.flighttracker.profile.AccountTag;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
+
+import java.util.Map;
 
 /**
  * Signing out (design: section9-hq #84, step 3b-1).
@@ -23,6 +28,10 @@ import org.springframework.web.bind.annotation.RestController;
  *
  * <p>The session handling itself is {@link SessionSignOut}, shared with the account
  * delete ({@code DELETE /api/profile}, step 5c-2).
+ *
+ * <p>Like a profile write, it may name the account it is meant for
+ * ({@link AccountTag#HEADER}). In another account's session that is a {@code 412}
+ * and nobody is signed out. Without the header, or with no session, it is done as asked.
  *
  * <p>Spring Security's own {@code LogoutFilter} and its generated {@code GET
  * /logout} page stay disabled — this endpoint is the app's whole sign-out story.
@@ -42,7 +51,17 @@ public class AuthController {
     }
 
     @PostMapping("/logout")
-    public ResponseEntity<Void> logout(HttpServletRequest request, HttpServletResponse response) {
+    public ResponseEntity<Map<String, String>> logout(
+            @RequestHeader(name = AccountTag.HEADER, required = false) String account,
+            HttpServletRequest request,
+            HttpServletResponse response) {
+        boolean another = account != null && signOut.profile(request)
+                .filter(profile -> !account.equals(AccountTag.of(profile)))
+                .isPresent();
+        if (another) {
+            HttpStatus status = HttpStatus.PRECONDITION_FAILED;
+            return ResponseEntity.status(status).body(Map.of("error", status.getReasonPhrase()));
+        }
         signOut.signOut(request, response);
         return ResponseEntity.noContent().build();
     }

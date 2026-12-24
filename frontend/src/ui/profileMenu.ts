@@ -1,15 +1,34 @@
 import { h, clear } from "./h";
 import { activateModal, closeOnEscape, isPhone, type ModalHandle } from "./a11y";
-import { deleteAccount, fetchProviders, initProfile, signedInProvider, signOutRemote } from "../profile";
+import { closeControlPanels } from "./controlStack";
+import type { AppStore, ProfileState } from "../state/appState";
+import {
+  deleteAccount,
+  fetchProviders,
+  hasMerged,
+  hasSession,
+  hasUnmerged,
+  initProfile,
+  isSignedIn,
+  leftoverCount,
+  onProfileChange,
+  resumeSession,
+  signedInProvider,
+  shownAccount,
+  signOutRemote,
+  suspendSession,
+  takeLeftovers,
+} from "../profile";
 import "../components/ProfileMenu.css";
 
 /**
  * Optional sign-in, the UI (section9-hq #261 step 7, design #84 §6).
  *
  * mount() asks GET /api/auth/providers first. With the profile flag off it
- * answers {"enabled":false}: nothing renders and nothing else is sent, so the
- * app looks and behaves exactly as before. With providers listed it runs
- * initProfile() (GET /api/profile) and renders the control.
+ * answers {"enabled":false}: nothing renders and nothing else is sent, and the
+ * favourite and watch controls stay hidden (section9-hq #575). With providers
+ * listed it runs initProfile() (GET /api/profile) and renders the control. The
+ * same menu is the prompt a favourite or watch control opens when signed out.
  *
  * - ≥ 768 px: a "Sign in" button in the header card; it opens the menu as a
  *   card right under the header.
@@ -43,18 +62,35 @@ function personIcon(): SVGElement {
   return svg;
 }
 
+/** The "Sign in" button inside a panel that needs a profile. */
+export function signInButton(store: AppStore): HTMLElement {
+  return h("button", { type: "button", className: "profile-sign-in", onClick: () => store.get("requestSignIn")() }, "Sign in");
+}
+
+/** What the confirm view asks about, and whose it is (shownAccount()): nothing agreed for one account counts for another. */
+interface Confirming {
+  what: "delete" | "unsaved";
+  account: string | null;
+}
+
 /**
  * `header` is the .app-header card (hidden in the compact layout), `stack` the
- * control column. `onSignedIn` runs after a sign-in replaced the local lists,
- * so the app can reload them into its store.
+ * control column. `onState` runs whenever the state changed or the stored
+ * lists were replaced, so the app can reload them into its store. Returns the
+ * action that opens the sign-in menu for another control.
  */
-export async function mount(stack: HTMLElement, header: HTMLElement, onSignedIn: () => void): Promise<void> {
-  const configured = await fetchProviders();
-  if (configured.length === 0) return;
-  if (await initProfile()) onSignedIn();
-
+export function mount(stack: HTMLElement, header: HTMLElement, onState: (state: ProfileState) => void): () => void {
+  // null until the server has said which providers it has.
+  let configured: string[] | null = null;
   let open = false;
-  let confirming = false;
+  // Set while the confirm view stands in for the menu.
+  let confirming: Confirming | null = null;
+  // A sign-out or an account deletion is waiting for its answer.
+  let leaving = false;
+  // Sent back from a sign-in that failed, and not said so yet.
+  let signInFailed = false;
+  // Whether this visit has asked about what an ended session left (it stays in the menu).
+  let askedLeftovers = false;
   // One live region, kept across renders so a change of its text is announced.
   const status = h("p", { className: "profile-menu-status", role: "status" });
   let trap: ModalHandle | null = null;
@@ -81,10 +117,83 @@ export async function mount(stack: HTMLElement, header: HTMLElement, onSignedIn:
   );
   const menu = h("div", { id: "profile-menu", className: "profile-menu", role: "dialog", "aria-labelledby": "profile-menu-title" });
   menu.hidden = true;
+  // One press is one answer: the rest of a double-click or of a held Enter must not reach what the first one opened.
+  for (const type of ["mousedown", "click"] as const) {
+    menu.addEventListener(type, (e) => {
+      if (e.detail < 2) return;
+      e.preventDefault();
+      e.stopPropagation();
+    }, true);
+  }
+  menu.addEventListener("keydown", (e) => {
+    if (e.repeat && e.key === "Enter") e.preventDefault();
+  });
 
-  header.appendChild(headerButton);
-  header.after(menu);
-  stack.appendChild(fab);
+  function profileState(): ProfileState {
+    if (configured?.length === 0) return "unavailable";
+    if (isSignedIn()) return "signedIn";
+    return configured ? "signedOut" : "unavailable";
+  }
+
+  /** Shows what the session now is. */
+  function sync(): void {
+    const state = profileState();
+    if (confirming && confirming.account !== shownAccount()) {
+      confirming = null;
+      menu.scrollTop = 0;
+    }
+    if (state === "unavailable") {
+      close();
+      for (const el of [headerButton, menu, fab]) el.remove();
+    } else {
+      if (!fab.isConnected) {
+        header.appendChild(headerButton);
+        header.after(menu);
+        stack.appendChild(fab);
+      }
+      render();
+    }
+    onState(state);
+    if (signInFailed && state !== "unavailable") {
+      signInFailed = false;
+      if (state === "signedOut") {
+        if (!open) toggle(isPhone() ? fab : headerButton);
+        say("Sign-in did not finish. Please try again.");
+      }
+    }
+    if (state === "signedIn" && !askedLeftovers && leftoverCount() > 0) {
+      askedLeftovers = true;
+      if (!open) openMenu();
+    }
+  }
+
+  async function connect(): Promise<void> {
+    configured ??= await fetchProviders();
+    if (configured?.length === 0) suspendSession();
+    // With no answer and no session known there is nothing to ask for. initProfile() ends in onProfileChange().
+    else if (configured || hasSession()) return void (await initProfile());
+    sync();
+  }
+
+  function requestSignIn(): void {
+    if (profileState() === "signedOut") openMenu();
+  }
+
+  /** Opens the menu for something other than its own button. */
+  function openMenu(): void {
+    // The phone's panels are modal: only one at a time. Closing hands focus to its button.
+    if (isPhone()) closeControlPanels();
+    close();
+    opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    setOpen(true);
+  }
+
+  /** The control the menu was opened from, looked up again if its panel was rebuilt; else the menu's own button. */
+  function returnTarget(): HTMLElement {
+    const label = opener?.getAttribute("aria-label");
+    const again = opener?.isConnected ? opener : label ? document.querySelector<HTMLElement>(`[aria-label="${CSS.escape(label)}"]`) : null;
+    return again && again !== document.body ? again : isPhone() ? fab : headerButton;
+  }
 
   function onPointerDown(e: PointerEvent): void {
     const target = e.target as Node | null;
@@ -109,17 +218,21 @@ export async function mount(stack: HTMLElement, header: HTMLElement, onSignedIn:
     // Read before render() empties the menu and focus falls to the body.
     const focusInside = menu.contains(document.activeElement);
     open = next;
-    confirming = false;
-    status.textContent = "";
+    confirming = null;
     render();
+    status.textContent =
+      next && hasUnmerged()
+        ? "Some favourites or watched flights here are not saved to your account yet. They stay in this browser and are tried again the next time you open the app."
+        : "";
     if (next) {
       document.addEventListener("pointerdown", onPointerDown, true);
-      const first = menu.querySelector<HTMLElement>(".profile-menu-item");
+      const first = menu.querySelector<HTMLElement>(asking() ? ".profile-menu-close" : ".profile-menu-item");
       if (isPhone()) {
         menu.setAttribute("aria-modal", "true");
         trap = activateModal(menu, { onEscape: close, returnTo: opener, initial: first });
       } else {
-        detachEscape = closeOnEscape(close);
+        // On window: the menu can be opened over the dossier, which has its own Escape.
+        detachEscape = closeOnEscape(close, window);
         first?.focus();
       }
     } else {
@@ -130,77 +243,144 @@ export async function mount(stack: HTMLElement, header: HTMLElement, onSignedIn:
       if (trap) {
         trap.release();
         trap = null;
-      } else if (focusInside && opener?.isConnected) {
-        opener.focus();
+        if (document.activeElement === document.body) returnTarget().focus();
+      } else if (focusInside) {
+        returnTarget().focus();
       }
     }
   }
 
-  async function run(action: () => Promise<boolean>, failure: string): Promise<void> {
-    if (await action()) {
+  /** Swaps the menu for the confirm view, or back (null), from the top. */
+  function confirm(what: Confirming["what"] | null): void {
+    confirming = what && { what, account: shownAccount() };
+    status.textContent = "";
+    render();
+    menu.scrollTop = 0;
+    menu.querySelector<HTMLElement>(what ? ".profile-menu-item" : ".profile-menu-close")?.focus();
+  }
+
+  /** Signs out or deletes the account. What would be lost is dropped only from the confirm view. */
+  async function leave(what: "signOut" | Confirming["what"]): Promise<void> {
+    if (leaving) return;
+    leaving = true;
+    const stale = confirming !== null && confirming.account !== shownAccount();
+    const result = stale ? "changed" : await (what === "delete" ? deleteAccount() : signOutRemote(what === "unsaved"));
+    leaving = false;
+    if (result === "done") {
       close();
       render();
       (isPhone() ? fab : headerButton).focus();
+    } else if (!open) {
+      return;
+    } else if (result === "unsaved") {
+      if (!confirming) confirm("unsaved");
+    } else if (result === "changed") {
+      confirm(null);
+      say("Somebody else has signed in here since, so nothing was done. This page now shows their account.");
     } else {
-      status.textContent = failure;
+      say(what === "delete" ? "Could not delete the account. Try again." : "Could not sign out. Try again.");
     }
   }
 
-  function signedInItems(provider: string | null): HTMLElement[] {
-    if (confirming) {
-      return [
-        h(
-          "p",
-          { className: "profile-menu-confirm", id: "profile-confirm-text" },
-          "Delete your account and the favourites synced to it? This cannot be undone. Your favourites saved in this browser stay.",
-        ),
-        h(
-          "button",
-          {
-            type: "button",
-            className: "profile-menu-item profile-menu-item--danger",
-            "aria-describedby": "profile-confirm-text",
-            onClick: () => void run(deleteAccount, "Could not delete the account. Try again."),
-          },
-          "Yes, delete my account",
-        ),
-        h("button", { type: "button", className: "profile-menu-item", onClick: () => { confirming = false; render(); } }, "Cancel"),
-      ];
-    }
+  /** Whether the menu asks about what an earlier session left. */
+  function asking(): boolean {
+    return isSignedIn() && leftoverCount() > 0;
+  }
+
+  /** Shows a message under the menu's title, and scrolls the menu up to it: its buttons may be further down. */
+  function say(text: string): void {
+    status.textContent = text;
+    menu.scrollTop = 0;
+  }
+
+  /** Closes the menu at once, and opens it again only to say that the account did not take them. */
+  async function answerLeftovers(add: boolean): Promise<void> {
+    const answered = takeLeftovers(add);
+    close();
+    if (await answered) return;
+    openMenu();
+    say(
+      isSignedIn()
+        ? "They could not be added to your account: it may be full, or the server did not answer. They stay in this browser, and you can try again."
+        : "Your session had ended. Sign in to add what is kept here.",
+    );
+  }
+
+  /**
+   * Two answers side by side. The one that loses something is always in the
+   * right half, and the buttons that lead to it or back from it are in the
+   * left half, so a second tap in the same place cannot reach it at any size
+   * (a touch screen may report two taps as two single clicks).
+   */
+  function answers(keep: HTMLElement, lose: HTMLElement): HTMLElement {
+    return h("div", { className: "profile-menu-answers" }, keep, lose);
+  }
+
+  function leftoverItems(): HTMLElement[] {
+    const left = leftoverCount();
+    const one = left === 1;
     return [
-      h("p", { className: "profile-menu-sub" }, `Synced to your ${providerName(provider)} account.`),
-      h("a", { className: "profile-menu-item", href: "/api/profile/export", download: "flight-tracker-profile.json" }, "Export my data"),
       h(
-        "button",
-        { type: "button", className: "profile-menu-item", onClick: () => void run(signOutRemote, "Could not sign out. Try again.") },
-        "Sign out",
+        "p",
+        { className: "profile-menu-confirm" },
+        `This browser has ${left} ${one ? "favourite or watched flight" : "favourites or watched flights"} left from an earlier sign-in, never saved to an account. ${one ? "It" : "They"} may be someone else's. Add ${one ? "it" : "them"} to this account?`,
       ),
+      answers(
+        h("button", { type: "button", className: "profile-menu-item", onClick: () => void answerLeftovers(true) }, "Add to this account"),
+        h("button", { type: "button", className: "profile-menu-item", onClick: () => void answerLeftovers(false) }, "No, remove from this browser"),
+      ),
+    ];
+  }
+
+  function signedInItems(provider: string | null): HTMLElement[] {
+    return [
+      ...(asking() ? leftoverItems() : []),
+      ...(hasMerged() ? [h("p", { className: "profile-menu-sub" }, `Synced to your ${providerName(provider)} account.`)] : []),
+      h("a", { className: "profile-menu-item", href: "/api/profile/export", download: "flight-tracker-profile.json" }, "Export my data"),
+      h("button", { type: "button", className: "profile-menu-item profile-menu-item--left", onClick: () => void leave("signOut") }, "Sign out"),
       h(
         "button",
-        {
-          type: "button",
-          className: "profile-menu-item profile-menu-item--danger",
-          onClick: () => {
-            confirming = true;
-            render();
-            menu.querySelector<HTMLElement>(".profile-menu-item--danger")?.focus();
-          },
-        },
+        { type: "button", className: "profile-menu-item profile-menu-item--left profile-menu-item--danger", onClick: () => confirm("delete") },
         "Delete account",
       ),
     ];
   }
 
+  function providerLinks(): HTMLElement[] {
+    return PROVIDERS.filter((p) => configured?.includes(p.id)).map((p) =>
+      h("a", { className: "profile-menu-item", href: `/oauth2/authorization/${p.id}` }, `Continue with ${p.name}`),
+    );
+  }
+
   function signedOutItems(): HTMLElement[] {
     return [
-      h("p", { className: "profile-menu-sub" }, "Keep your favourites and watched flights across devices. Optional: the map works without it."),
-      ...PROVIDERS.filter((p) => configured.includes(p.id)).map((p) => h("a", { className: "profile-menu-item", href: `/oauth2/authorization/${p.id}` }, `Continue with ${p.name}`)),
+      h("p", { className: "profile-menu-sub" }, "Sign in to save favourites and watch flights, on all your devices. The map works without it."),
+      ...providerLinks(),
+    ];
+  }
+
+  /** The confirm view, in place of the menu: the safe ways out first, then the button that loses something. */
+  function confirmItems({ what }: Confirming): HTMLElement[] {
+    const ended = what === "unsaved" && !isSignedIn();
+    const [question, cancel, lose] =
+      what === "delete"
+        ? ["Delete your account and the favourites and watched flights saved in it? This cannot be undone.", "Cancel", "Yes, delete my account"]
+        : ended
+          ? ["Session ended, some changes not saved. Sign in to keep them?", "Cancel", "Lose changes"]
+          : ["Some changes are not saved to your account yet. Sign out and lose them?", "Stay signed in", "Sign out and lose changes"];
+    return [
+      h("p", { className: "profile-menu-confirm", id: "profile-confirm-text" }, question),
+      ...(ended ? providerLinks() : []),
+      answers(
+        h("button", { type: "button", className: "profile-menu-item", "aria-describedby": "profile-confirm-text", onClick: () => confirm(null) }, cancel),
+        h("button", { type: "button", className: "profile-menu-item profile-menu-item--danger", "aria-describedby": "profile-confirm-text", onClick: () => void leave(what) }, lose),
+      ),
     ];
   }
 
   function render(): void {
     const provider = signedInProvider();
-    const signedIn = provider !== null;
+    const signedIn = isSignedIn();
     const label = signedIn ? providerName(provider) : "Sign in";
     headerButton.textContent = label;
     headerButton.setAttribute("aria-label", signedIn ? `Account: signed in with ${label}` : "Sign in");
@@ -211,26 +391,49 @@ export async function mount(stack: HTMLElement, header: HTMLElement, onSignedIn:
 
     menu.hidden = !open;
     menu.classList.toggle("profile-menu--open", open);
+    menu.classList.toggle("profile-menu--confirm", confirming !== null);
+    // Rebuilding the menu drops the focus to the body: it goes back to the same control, or the close button.
+    const focused = open && menu.contains(document.activeElement) ? document.activeElement : null;
+    const scrolled = menu.scrollTop;
     clear(menu);
     if (!open) return;
+    const title = confirming ? (confirming.what === "delete" ? "Delete account?" : "Unsaved changes") : signedIn ? `Signed in with ${label}` : "Sign in";
     menu.append(
       h(
         "div",
         { className: "profile-menu-head" },
-        h("h2", { id: "profile-menu-title", className: "profile-menu-title" }, signedIn ? `Signed in with ${label}` : "Sign in"),
+        h("h2", { id: "profile-menu-title", className: "profile-menu-title" }, title),
         h("button", { type: "button", className: "profile-menu-close", "aria-label": "Close", onClick: close }, "✕"),
       ),
-      ...(signedIn ? signedInItems(provider) : signedOutItems()),
       status,
-      h("p", { className: "profile-menu-note" }, PRIVACY_NOTE, signedIn ? "Signing out here does not sign you out of the provider. " : "", h("a", { href: "/privacy" }, "Privacy")),
+      ...(confirming
+        ? confirmItems(confirming)
+        : [
+            ...(signedIn ? signedInItems(provider) : signedOutItems()),
+            h("p", { className: "profile-menu-note" }, PRIVACY_NOTE, signedIn ? "Signing out here does not sign you out of the provider. " : "", h("a", { href: "/privacy" }, "Privacy")),
+          ]),
     );
+    menu.scrollTop = scrolled;
+    if (focused) {
+      const same = [...menu.querySelectorAll<HTMLElement>("a, button")].find((el) => el.textContent === focused.textContent);
+      // The same control is where it was: scrolling to it could take a message out of view.
+      (same ?? menu.querySelector<HTMLElement>(".profile-menu-close"))?.focus({ preventScroll: same !== undefined });
+    }
   }
 
-  render();
-  if (takeSignInError() && signedInProvider() === null) {
-    toggle(isPhone() ? fab : headerButton);
-    status.textContent = "Sign-in did not finish. Please try again.";
-  }
+  onProfileChange(() => {
+    // The session ended before the providers were ever known: ask again, to offer the way back in.
+    if (configured === null && !isSignedIn()) void connect();
+    sync();
+  });
+  window.addEventListener("online", () => {
+    if (configured === null) void connect();
+  });
+  signInFailed = takeSignInError();
+  resumeSession();
+  sync();
+  void connect();
+  return requestSignIn;
 }
 
 /** Whether the server sent the browser back from a failed sign-in (`/?error`). Drops the mark, so a reload is quiet. */

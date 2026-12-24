@@ -1,5 +1,6 @@
 package com.flighttracker.controller;
 
+import com.flighttracker.profile.AccountTag;
 import com.flighttracker.profile.ProfileExport;
 import com.flighttracker.profile.ProfileLimitException;
 import com.flighttracker.profile.ProfileLimits;
@@ -22,9 +23,11 @@ import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.ModelAttribute;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
@@ -69,6 +72,10 @@ import java.util.Map;
  * chain's job, not this controller's: a write with no token is a {@code 403},
  * an anonymous one a {@code 401}.
  *
+ * <p>A request may name the account it is meant for ({@link AccountTag#HEADER}).
+ * One that arrives in another account's session is a {@code 412} and does nothing:
+ * the page that sent it was still showing the previous person's lists.
+ *
  * <p>Every write — the four {@code PUT}/{@code DELETE}s and the merge — counts
  * against {@link ProfileWriteRateLimiter} (5c-3) once the profile is resolved:
  * past 120 in a minute it is a {@code 429} with the generic error body, and
@@ -108,6 +115,21 @@ public class ProfileDataController {
         this.json = json;
         this.signOut = signOut;
         this.writeLimiter = writeLimiter;
+    }
+
+    /** Runs before every handler here: refuses a request meant for an account other than the session's. */
+    @ModelAttribute
+    void requireSameAccount(@RequestHeader(name = AccountTag.HEADER, required = false) String account,
+                            Authentication authentication) {
+        if (account == null) {
+            return;
+        }
+        boolean same = resolver.find(authentication)
+                .filter(profile -> account.equals(AccountTag.of(profile)))
+                .isPresent();
+        if (!same) {
+            throw new OtherAccountException();
+        }
     }
 
     /**
@@ -336,6 +358,13 @@ public class ProfileDataController {
         return ResponseEntity.status(status).body(Map.of("error", status.getReasonPhrase()));
     }
 
+    /** The session belongs to another account than the request names. */
+    @ExceptionHandler(OtherAccountException.class)
+    public ResponseEntity<Map<String, String>> onOtherAccount() {
+        HttpStatus status = HttpStatus.PRECONDITION_FAILED;
+        return ResponseEntity.status(status).body(Map.of("error", status.getReasonPhrase()));
+    }
+
     /** The account was deleted while this write was on its way: the caller is signed out. */
     @ExceptionHandler(ProfileGoneException.class)
     public ResponseEntity<Map<String, String>> onProfileGone() {
@@ -346,6 +375,13 @@ public class ProfileDataController {
     /** Thrown when a write is over the per-profile rate limit; carries nothing about the profile. */
     static final class WriteRateLimitedException extends RuntimeException {
         WriteRateLimitedException() {
+            super(null, null, false, false);
+        }
+    }
+
+    /** Thrown when a request names another account than its session's; carries nothing about either. */
+    static final class OtherAccountException extends RuntimeException {
+        OtherAccountException() {
             super(null, null, false, false);
         }
     }

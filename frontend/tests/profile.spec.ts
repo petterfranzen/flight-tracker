@@ -10,6 +10,7 @@ const AIRCRAFT_KEY = "flighttracker:favoriteAircraft";
 const WATCHED_KEY = "flighttracker:watchedFlights";
 const MERGED_KEY = "flighttracker:profileMerged";
 const QUEUE_KEY = "flighttracker:profileQueue";
+const LEFT_KEY = "flighttracker:profileLeft";
 
 const LOCAL_AIRCRAFT = { icao24: "4aad15", registration: "SE-ABC", callsign: "SAS123" };
 const SERVER_AIRCRAFT = { icao24: "4ca7b5", registration: "EI-DEF", callsign: "RYR1" };
@@ -75,14 +76,15 @@ test("flag off: the app asks GET /api/auth/providers and nothing else", async ({
 });
 
 for (const status of [401, 404, 503]) {
-  test(`GET /api/profile ${status}: signed out, local lists untouched, toggles stay local`, async ({ page }) => {
+  test(`GET /api/profile ${status}: signed out${status === 401 ? ", the account's lists gone" : ", lists untouched"}`, async ({ page }) => {
     const seen = profileRequests(page);
     await page.route("**/api/profile**", (route) => route.fulfill({ status }));
     await openModules(page, { [AIRCRAFT_KEY]: [LOCAL_AIRCRAFT], [MERGED_KEY]: "1" });
 
     expect(await initProfile(page)).toBe(false);
     expect(seen.map((r) => `${r.method()} ${new URL(r.url()).pathname}`)).toEqual(["GET /api/profile"]);
-    expect(await stored(page, AIRCRAFT_KEY)).toEqual([LOCAL_AIRCRAFT]);
+    // Merged before, so the lists here are the account's: they go with its session.
+    expect(await stored(page, AIRCRAFT_KEY)).toEqual(status === 401 ? [] : [LOCAL_AIRCRAFT]);
     // A 401 means "no session": the next sign-in merges again.
     expect(await stored(page, MERGED_KEY)).toBe(status === 401 ? null : 1);
 
@@ -96,6 +98,27 @@ for (const status of [401, 404, 503]) {
     expect(await stored(page, ROUTES_KEY)).toEqual([ROUTE]);
   });
 }
+
+test("GET /api/profile 401 before any merge: this browser's own lists stay for the first sign-in", async ({ page }) => {
+  await page.route("**/api/profile", (route) => route.fulfill({ status: 401 }));
+  await openModules(page, { [AIRCRAFT_KEY]: [LOCAL_AIRCRAFT] });
+  expect(await initProfile(page)).toBe(false);
+  expect(await stored(page, AIRCRAFT_KEY)).toEqual([LOCAL_AIRCRAFT]);
+});
+
+test("the merge failing (503) keeps the session and the lists, and merges again next time", async ({ page }) => {
+  let status = 503;
+  await page.route("**/api/profile", (route) => route.fulfill({ json: { provider: "google", favorites: [], watched: [] } }));
+  await page.route("**/api/profile/merge", (route) => route.fulfill({ status, json: { favorites: route.request().postDataJSON().favorites, watched: [] } }));
+  await openModules(page, { [AIRCRAFT_KEY]: [LOCAL_AIRCRAFT] });
+  expect(await initProfile(page)).toBe(true);
+  expect(await stored(page, AIRCRAFT_KEY)).toEqual([LOCAL_AIRCRAFT]);
+  expect(await stored(page, MERGED_KEY)).toBeNull();
+  status = 200;
+  expect(await initProfile(page)).toBe(true);
+  expect(await stored(page, AIRCRAFT_KEY)).toEqual([LOCAL_AIRCRAFT]);
+  expect(await stored(page, MERGED_KEY)).toBe(1);
+});
 
 test("first sign-in: the local lists are union-merged with the profile", async ({ page, baseURL }) => {
   const seen = profileRequests(page);
@@ -297,7 +320,7 @@ test("a 5xx keeps the write queued; the next initProfile replays it", async ({ p
   await expect.poll(() => stored(page, QUEUE_KEY)).toBeNull();
 });
 
-test("a 4xx other than 401 drops that op and sends the next", async ({ page }) => {
+test("a 4xx other than 401 or 429 drops that op and sends the next", async ({ page }) => {
   const warnings: string[] = [];
   page.on("console", (m) => {
     if (m.type() === "warning") warnings.push(m.text());
@@ -327,8 +350,103 @@ test("a 401 while replaying signs out and clears the queue", async ({ page }) =>
   expect(await stored(page, QUEUE_KEY)).toBeNull();
   expect(await stored(page, MERGED_KEY)).toBeNull();
   expect(writes).toEqual([FAVORITE_PUT]); // the 401 ends the replay
-  expect(await stored(page, ROUTES_KEY)).toEqual([ROUTE]);
+  // The unsent adds are set aside, not left among the lists the next sign-in merges.
+  expect(await stored(page, ROUTES_KEY)).toEqual([]);
+  expect(await stored(page, AIRCRAFT_KEY)).toEqual([]);
+  expect(await stored(page, LEFT_KEY)).toMatchObject({ favorites: [{ itemKey: "4aad15" }, { itemKey: "ESNQ|ESSA" }] });
 });
+
+test("a 429 keeps the write queued and sends nothing for a minute, then everything", async ({ page }) => {
+  await page.clock.install();
+  let status = 429;
+  const { writes } = await signedIn(page, () => status);
+  await toggleAircraft(page, LOCAL_AIRCRAFT);
+  await expect.poll(() => writes).toEqual([FAVORITE_PUT]);
+  status = 200;
+
+  // Neither another change nor coming back online sends anything meanwhile.
+  await toggleRoute(page);
+  await page.evaluate(() => window.dispatchEvent(new Event("online")));
+  await page.waitForTimeout(300);
+  expect(writes).toHaveLength(1);
+  expect(await queued(page)).toEqual([FAVORITE_PUT, FAVORITE_PUT]);
+
+  await page.clock.fastForward(60_000);
+  await expect.poll(() => writes).toHaveLength(3);
+  await expect.poll(() => stored(page, QUEUE_KEY)).toBeNull();
+});
+
+test("a write answered 401 because the account is being deleted leaves nothing of it behind", async ({ page }) => {
+  let answer = 503;
+  const { writes } = await signedIn(page, () => answer);
+  await toggleAircraft(page, LOCAL_AIRCRAFT);
+  await expect.poll(() => writes).toHaveLength(1);
+  await expect.poll(() => queued(page)).toEqual([FAVORITE_PUT]);
+  let release = () => {};
+  const held = new Promise<void>((resolve) => (release = resolve));
+  let deletes = 0;
+  await page.route("**/api/profile", async (route) => {
+    if (route.request().method() !== "DELETE") return route.fallback();
+    deletes++;
+    await held;
+    return route.fulfill({ status: 204 });
+  });
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const done = page.evaluate(() => (window as any).__t.profile.deleteAccount());
+  await expect.poll(() => deletes).toBe(1);
+  // The account is gone, its answer still on the way: the unsent add is tried again and refused.
+  answer = 401;
+  const refused = page.waitForResponse("**/api/profile/favorite");
+  await page.evaluate(() => window.dispatchEvent(new Event("online")));
+  await refused;
+  await page.waitForTimeout(200); // long enough for a wrong reaction to the 401
+  release();
+  expect(await done).toBe("done");
+  for (const key of [LEFT_KEY, QUEUE_KEY, MERGED_KEY]) expect(await stored(page, key)).toBeNull();
+  expect(await stored(page, AIRCRAFT_KEY)).toEqual([]);
+});
+
+test("a change made while the sign-out is on its way is set aside, not lost", async ({ page }) => {
+  await signedIn(page, () => 503);
+  let release = () => {};
+  const held = new Promise<void>((resolve) => (release = resolve));
+  let logouts = 0;
+  await page.route("**/api/auth/logout", async (route) => {
+    logouts++;
+    await held;
+    return route.fulfill({ status: 204 });
+  });
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const done = page.evaluate(() => (window as any).__t.profile.signOutRemote());
+  await expect.poll(() => logouts).toBe(1);
+  await toggleAircraft(page, LOCAL_AIRCRAFT);
+  release();
+  expect(await done).toBe("done");
+  expect(await stored(page, AIRCRAFT_KEY)).toEqual([]);
+  expect(await stored(page, LEFT_KEY)).toMatchObject({ favorites: [{ itemKey: "4aad15" }] });
+});
+
+for (const [name, call] of [["signing out", "signOutRemote"], ["deleting the account", "deleteAccount"]]) {
+  test(`${name} before the first merge went through leaves nothing the account has`, async ({ page }) => {
+    await page.route("**/api/profile", (route) =>
+      route.fulfill({ json: { provider: "google", favorites: [{ kind: "aircraft", itemKey: SERVER_AIRCRAFT.icao24, data: SERVER_AIRCRAFT }], watched: [] } }),
+    );
+    await page.route("**/api/profile/merge", (route) => route.fulfill({ status: 409 }));
+    await page.route(/\/api\/(profile\/favorite|auth\/logout)/, (route) => route.fulfill({ status: 200 }));
+    // This browser's own list also holds an aircraft the account has.
+    await openModules(page, { [AIRCRAFT_KEY]: [LOCAL_AIRCRAFT, SERVER_AIRCRAFT] });
+    expect(await initProfile(page)).toBe(true);
+    await toggleRoute(page); // saved to the account
+    await expect.poll(() => stored(page, QUEUE_KEY)).toBeNull();
+
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    await page.evaluate((fn) => (window as any).__t.profile[fn](), call);
+    expect(await stored(page, ROUTES_KEY)).toEqual([]);
+    expect(await stored(page, AIRCRAFT_KEY)).toEqual([]);
+    // What no account ever got is not lost.
+    expect(await stored(page, LEFT_KEY)).toEqual({ favorites: [{ kind: "aircraft", itemKey: "4aad15", data: LOCAL_AIRCRAFT }], watched: [] });
+  });
+}
 
 test("GET /api/profile 401 clears a queue left from an earlier session", async ({ page }) => {
   await page.route("**/api/profile", (route) => route.fulfill({ status: 401 }));

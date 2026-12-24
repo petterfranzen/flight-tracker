@@ -1,9 +1,12 @@
 import type { AppState } from "./appState";
 import { loadFavoriteAircraft, loadFavoriteRoutes } from "../favorites";
+import { hasSession } from "../profile";
 import { loadWatched } from "../watchlist";
 
 /** The initial shared AppState, before boot() replaces the placeholder actions. */
 export function createInitialState(): AppState {
+  // A known session shows its cached lists at once; ui/profileMenu.ts settles the state once the server answers.
+  const signedIn = hasSession();
   return {
     zoom: 6,
     trackedCount: 0,
@@ -26,10 +29,11 @@ export function createInitialState(): AppState {
     airportDossier: null,
     airportInfo: null,
 
-    favoriteRoutes: loadFavoriteRoutes(),
-    favoriteAircraft: loadFavoriteAircraft(),
+    profileState: signedIn ? "signedIn" : "unavailable",
+    favoriteRoutes: signedIn ? loadFavoriteRoutes() : [],
+    favoriteAircraft: signedIn ? loadFavoriteAircraft() : [],
 
-    watchedFlights: loadWatched(),
+    watchedFlights: signedIn ? loadWatched() : [],
     watchedStatus: {},
     watchedDetails: {},
     departureToast: null,
@@ -49,6 +53,7 @@ export function createInitialState(): AppState {
     toggleRouteFavorite: () => {},
     removeFavoriteAircraft: () => {},
     removeFavoriteRoute: () => {},
+    requestSignIn: () => {},
     resumeTracking: () => {},
     dismissResumeDialog: () => {},
 

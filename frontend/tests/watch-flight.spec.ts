@@ -1,12 +1,12 @@
 import { expect, test } from "@playwright/test";
-import { LIVE_FIXTURE, mockFlightApi, renderedPlanes, seedWatched, waitForMapReady } from "./helpers";
+import { LIVE_FIXTURE, mockFlightApi, mockSignIn, renderedPlanes, seedWatched, waitForMapReady } from "./helpers";
 
 // The app boots MapLibre under software WebGL: a couple of map views and a
 // background poll per test need more than the default test budget on a busy box.
 test.setTimeout(60_000);
 
-// Search a flight before it flies -> Watch -> "not airborne yet" (stored locally,
-// survives a reload) -> the background poll matches it to a live aircraft -> the
+// Signed in: search a flight before it flies -> Watch -> "not airborne yet" (saved
+// to the profile) -> the background poll matches it to a live aircraft -> the
 // watch list offers Go to -> it is selected on the map.
 
 const plane = LIVE_FIXTURE.find((p) => p.callsign === "SAS2112")!; // airborne in the fixture
@@ -29,8 +29,9 @@ const row = (airborne: boolean) => ({
 });
 const WATCHED = [{ flightNumber: "SK2112", date: "2026-11-02", airport: "ARN", label: "LHR → ARN" }];
 
-test("search, watch, not airborne, stored locally", async ({ page }) => {
+test("search, watch, not airborne, saved to the profile", async ({ page }) => {
   await mockFlightApi(page);
+  const profile = await mockSignIn(page);
   const queries: string[] = [];
   await page.route("**/api/schedule/search*", (route) => {
     queries.push(new URL(route.request().url()).search);
@@ -56,7 +57,8 @@ test("search, watch, not airborne, stored locally", async ({ page }) => {
   await expect(item.locator(".flight-search-ground")).toHaveText("not airborne yet");
   await expect(item.locator(".flight-search-goto")).toHaveCount(0);
 
-  // Stored locally, like favorites (a browser-local list, no server round trip).
+  // Saved to the profile, and cached in the browser.
+  await expect.poll(() => [...profile.watched.keys()]).toEqual(["SK2112|2026-11-02|ARN"]);
   const stored = await page.evaluate(() => localStorage.getItem("flighttracker:watchedFlights"));
   expect(stored).toContain("SK2112");
 });
@@ -86,6 +88,7 @@ test("the panel offers Go to once the background poll finds it airborne", async 
 test("on a phone the new watch entry is visible without scrolling the panel, and its stop-watching button clears the tap-target minimum", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await mockFlightApi(page);
+  await mockSignIn(page);
   await page.route("**/api/schedule/search*", (route) => route.fulfill({ json: [row(false)] }));
   await page.goto("/");
   await waitForMapReady(page);

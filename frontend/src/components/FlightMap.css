@@ -587,6 +587,8 @@ html.standalone .app-shell {
   .left-overlay-stack .map-legend:has(.control-panel--open) {
     min-height: 90px;
   }
+  /* No sign-in on this server: no favourites card (favoritesPanel.ts). */
+  .left-overlay-stack .favorites-panel[hidden] { display: none; }
   .left-overlay-stack .favorites-panel-toggle,
   .left-overlay-stack .map-legend-toggle { flex-shrink: 0; }
   .left-overlay-stack .favorites-panel-content,
@@ -595,6 +597,12 @@ html.standalone .app-shell {
     overflow-y: auto;
     overscroll-behavior: contain;
   }
+}
+
+/* In the lowest windows the account button takes the subtitle's place: the
+   column has no room there for one more row. */
+@media (min-width: 769px) and (min-height: 501px) and (max-height: 599px) {
+  .app-header:has(.profile-header-button) .app-header-subtitle { display: none; }
 }
 
 .left-overlay-stack:has(.control-panel--open) {

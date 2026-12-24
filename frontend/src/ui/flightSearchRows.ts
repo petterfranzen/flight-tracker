@@ -74,6 +74,8 @@ const BELL_SVG =
   '<svg viewBox="0 0 24 24"><path d="M12 22a2.2 2.2 0 0 0 2.2-2.2h-4.4A2.2 2.2 0 0 0 12 22zm7-5.2V11a7 7 0 0 0-5.2-6.8V3.5a1.8 1.8 0 0 0-3.6 0v.7A7 7 0 0 0 5 11v5.8L3.5 18v1h17v-1z"/></svg>';
 
 export interface HitsOptions {
+  /** False when sign-in is not available: no Watch buttons. */
+  canWatch: boolean;
   /** Schedule rows (the Swedavia boards), each with Watch and, once airborne, Go to. */
   rows: ScheduledFlight[];
   /** Live aircraft whose callsign matched and that no schedule row already lists. */
@@ -98,7 +100,9 @@ function scheduleHit(f: ScheduledFlight, watching: boolean, o: HitsOptions): HTM
     h("span", { className: "flight-search-name" }, `${f.flightNumber} ${routeOf(f)}`),
     h("span", { className: "flight-search-detail" }, describe(f)),
     h("div", { className: "flight-search-actions" },
-      h("button", { type: "button", className: "flight-search-watch", disabled: watching, onClick: () => o.onWatch(f) }, watching ? "Watching" : "Watch"),
+      o.canWatch
+        ? h("button", { type: "button", className: "flight-search-watch", disabled: watching, onClick: () => o.onWatch(f) }, watching ? "Watching" : "Watch")
+        : null,
       isAirborne(f) ? gotoButton(f.flightNumber, () => o.onGotoRow(f)) : null,
     ),
   );
