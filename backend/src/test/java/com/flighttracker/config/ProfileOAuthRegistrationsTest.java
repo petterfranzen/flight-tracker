@@ -1,6 +1,8 @@
 package com.flighttracker.config;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.context.ApplicationContextInitializer;
 import org.springframework.context.ConfigurableApplicationContext;
 import org.springframework.core.env.MapPropertySource;
@@ -37,7 +39,9 @@ class ProfileOAuthRegistrationsTest {
     private final ApplicationContextRunner runner = new ApplicationContextRunner()
             .withInitializer(new ConfigDataApplicationContextInitializer())
             .withUserConfiguration(OAuthClientConfig.class)
-            .withPropertyValues("flighttracker.profile.enabled=true");
+            // Http development; the cases with secure cookies turn them on themselves.
+            .withPropertyValues("flighttracker.profile.enabled=true",
+                    "server.servlet.session.cookie.secure=false");
 
     @Test
     void noProviderIsRegisteredWhenNoSecretIsSupplied() {
@@ -167,6 +171,58 @@ class ProfileOAuthRegistrationsTest {
     @Test
     void theRedirectUriFallsBackToSpringsPlaceholderWithNoPublicBaseUrl() {
         assertGoogleRedirectUriWithPublicBaseUrl("", "{baseUrl}/login/oauth2/code/{registrationId}");
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"", "http://flight.example.com", "flight.example.com", "https://", "https:flight", "not a url"})
+    void withSecureCookiesSignInNeedsAnHttpsBaseUrl(String publicBaseUrl) {
+        for (String provider : new String[] {"google", "github"}) {
+            runner.withPropertyValues(
+                            "server.servlet.session.cookie.secure=true",
+                            "flighttracker.oauth." + provider + ".client-id=an-id",
+                            "flighttracker.oauth." + provider + ".client-secret=a-secret",
+                            "flighttracker.profile.public-base-url=" + publicBaseUrl)
+                    .run(context -> assertThat(context).getFailure().rootCause()
+                            .isInstanceOf(IllegalStateException.class)
+                            .hasMessageContaining("FLIGHTTRACKER_PUBLIC_BASE_URL")
+                            .hasMessageNotContaining("a-secret"));
+        }
+    }
+
+    @Test
+    void withSecureCookiesAndAnHttpsBaseUrlTheAppStarts() {
+        runner.withPropertyValues(
+                        "server.servlet.session.cookie.secure=true",
+                        "flighttracker.oauth.google.client-id=google-id",
+                        "flighttracker.oauth.google.client-secret=google-secret",
+                        "flighttracker.profile.public-base-url=https://flight.example.com")
+                .run(context -> assertThat(context).hasNotFailed()
+                        .hasSingleBean(ClientRegistrationRepository.class));
+    }
+
+    @Test
+    void secureCookiesNeedNoBaseUrlWhileNoProviderIsConfigured() {
+        runner.withPropertyValues(
+                        "server.servlet.session.cookie.secure=true",
+                        "flighttracker.oauth.google.client-id=",
+                        "flighttracker.oauth.google.client-secret=",
+                        "flighttracker.oauth.github.client-id=",
+                        "flighttracker.oauth.github.client-secret=",
+                        "flighttracker.profile.public-base-url=")
+                .run(context -> assertThat(context).hasNotFailed()
+                        .doesNotHaveBean(ClientRegistrationRepository.class));
+    }
+
+    @Test
+    void secureCookiesNeedNoBaseUrlWhileTheFlagIsOff() {
+        runner.withPropertyValues(
+                        "flighttracker.profile.enabled=false",
+                        "server.servlet.session.cookie.secure=true",
+                        "flighttracker.oauth.google.client-id=google-id",
+                        "flighttracker.oauth.google.client-secret=google-secret",
+                        "flighttracker.profile.public-base-url=")
+                .run(context -> assertThat(context).hasNotFailed()
+                        .doesNotHaveBean(ClientRegistrationRepository.class));
     }
 
     /** With only Google configured and the given public base URL, Google's redirect URI is {@code expected}. */

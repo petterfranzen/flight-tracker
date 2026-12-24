@@ -25,7 +25,9 @@ public record ProfileProperties(
          * which the provider rejects. The OAuth2 redirect URI is built from this value
          * instead (see {@code config/OAuthClientConfig}). Empty means "not configured":
          * the redirect URI then falls back to Spring's {@code {baseUrl}} placeholder,
-         * which is only correct for local development behind no proxy.
+         * which is only correct for local development behind no proxy. With a provider
+         * configured and secure cookies on, the app refuses to start unless this is an
+         * https address.
          */
         @DefaultValue("") String publicBaseUrl) {
 }
