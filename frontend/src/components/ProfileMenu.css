@@ -101,7 +101,6 @@
 }
 
 .profile-menu-status {
-  flex-shrink: 0;
   color: var(--color-warn);
 }
 
@@ -134,6 +133,33 @@
   border-color: var(--color-warn);
 }
 
+/* What opens the confirm view is in the left half, what loses something in it
+   in the right half (answers() in ui/profileMenu.ts). */
+.profile-menu-item--left,
+.profile-menu-answers > .profile-menu-item {
+  width: calc(50% - 4px);
+  padding-inline: 8px;
+}
+
+.profile-menu-answers {
+  display: flex;
+  justify-content: space-between;
+}
+
+/* The confirm view is shorter than the menu it replaces: nothing around it can
+   be pressed, so a second press there neither closes it nor reaches the page. */
+.profile-menu--confirm {
+  position: relative;
+  z-index: 1001;
+}
+
+.profile-menu--confirm::before {
+  content: "";
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+}
+
 /* Above the stack's other cards, and above MapLibre's controls when the sheet is up. */
 .left-overlay-stack:has(.profile-menu--open) {
   z-index: 1001;
@@ -156,6 +182,7 @@
 @media (min-width: 769px) and (min-height: 501px) and (max-height: 859px) {
   .left-overlay-stack:has(.profile-menu--open) .flight-search { display: none; }
   .left-overlay-stack .profile-menu { gap: 5px; padding: 8px 12px; }
+  .left-overlay-stack .profile-menu-answers > .profile-menu-item { padding-block: 4px; }
 }
 
 @media (max-width: 768px), (max-height: 500px) {

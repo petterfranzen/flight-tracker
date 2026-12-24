@@ -159,10 +159,12 @@ test("signed in: delete account asks to confirm, then sends DELETE /api/profile 
   const sheet = page.getByRole("dialog", { name: "Signed in with Google" });
 
   await sheet.getByRole("button", { name: "Delete account" }).click();
-  await expect(sheet).toContainText("Delete your account and the favourites and watched flights saved in it? This cannot be undone.");
-  const confirm = sheet.getByRole("button", { name: "Yes, delete my account" });
-  await expect(confirm).toBeFocused();
-  await sheet.getByRole("button", { name: "Cancel" }).click();
+  const view = page.getByRole("dialog", { name: "Delete account?" });
+  await expect(view).toContainText("Delete your account and the favourites and watched flights saved in it? This cannot be undone.");
+  const confirm = view.getByRole("button", { name: "Yes, delete my account" });
+  await expect(view.getByRole("button", { name: "Cancel" })).toBeFocused();
+  await view.getByRole("button", { name: "Cancel" }).click();
+  await expect(sheet.getByRole("button", { name: "Close" })).toBeFocused();
   // Asserting that something did not happen: a short fixed wait is the right tool.
   await page.waitForTimeout(300);
   expect(described(seen).filter((r) => r.startsWith("DELETE"))).toEqual([]);
@@ -170,7 +172,7 @@ test("signed in: delete account asks to confirm, then sends DELETE /api/profile 
   await sheet.getByRole("button", { name: "Delete account" }).click();
   await confirm.click();
   await expect(fab).toHaveAccessibleName("Sign in");
-  await expect(sheet).toBeHidden();
+  await expect(page.locator("#profile-menu")).toBeHidden();
   const del = seen.find((r) => r.method() === "DELETE");
   expect(new URL(del!.url()).pathname).toBe("/api/profile");
   expect(del?.headers()["x-xsrf-token"]).toBe(TOKEN);

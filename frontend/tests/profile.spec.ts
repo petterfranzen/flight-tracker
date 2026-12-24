@@ -401,7 +401,7 @@ test("a write answered 401 because the account is being deleted leaves nothing o
   await refused;
   await page.waitForTimeout(200); // long enough for a wrong reaction to the 401
   release();
-  expect(await done).toBe(true);
+  expect(await done).toBe("done");
   for (const key of [LEFT_KEY, QUEUE_KEY, MERGED_KEY]) expect(await stored(page, key)).toBeNull();
   expect(await stored(page, AIRCRAFT_KEY)).toEqual([]);
 });

@@ -90,7 +90,9 @@ lists:
 Lists a browser saved before sign-in was needed stay in it, unseen, and are
 merged into the profile at its first sign-in. Signing out (or deleting the
 account) removes the account's lists from the browser, after sending what was
-still waiting, or asking before dropping it. What the account never got when its
+still waiting. If some of it could not be sent, a confirm view replaces the menu,
+with staying signed in first; only its button named for the loss drops anything.
+Deleting the account asks in the same view. What the account never got when its
 session ended (unsent additions after it expired, or was ended elsewhere, or lists
 that never merged) is set aside, unseen. The next person to sign in there may be
 someone else, so they are asked whether to add it to their account or remove it.

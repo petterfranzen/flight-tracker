@@ -273,7 +273,7 @@ test("deleting the account from a tab that still shows A does not delete B's", a
   await server.route(context);
   const page = await openTab(context);
   server.session = "b";
-  expect(await page.evaluate(() => (window as any).__t.profile.deleteAccount())).toBe(false);
+  expect(await page.evaluate(() => (window as any).__t.profile.deleteAccount())).toBe("changed");
   await expectOnlyB(server, page);
 });
 

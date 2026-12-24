@@ -69,6 +69,8 @@ async function openDossier(page: Page): Promise<void> {
 
 const favoriteToggle = (page: Page) => page.getByRole("button", { name: "Favorite this aircraft", exact: true });
 const signInMenu = (page: Page) => page.getByRole("dialog", { name: "Sign in" });
+/** What replaces the account menu before anything is lost. */
+const unsavedView = (page: Page) => page.getByRole("dialog", { name: "Unsaved changes" });
 const favoritesButton = (page: Page) => page.locator(isPhone(page) ? ".favorites-panel-fab" : ".favorites-panel-toggle");
 const accountButton = (page: Page) => page.locator(isPhone(page) ? ".profile-fab" : ".profile-header-button");
 
@@ -259,7 +261,7 @@ test("signed in with the server failing on load: the lists stay, and a change is
   await expect(favoritesButton(page)).toHaveText("★ Favorites (2) ▼");
 });
 
-test("signing out with an unsent change warns first; the second try drops it", async ({ page }) => {
+test("signing out with an unsent change asks first; only the named button drops it", async ({ page }) => {
   const profile = await mockSignIn(page, LISTS);
   await boot(page, DESKTOP);
   await expect(accountButton(page)).toHaveAccessibleName("Account: signed in with Google");
@@ -268,16 +270,16 @@ test("signing out with an unsent change warns first; the second try drops it", a
   await favoriteToggle(page).click();
 
   await signOut(page);
-  const menu = page.getByRole("dialog", { name: "Signed in with Google" });
-  await expect(menu).toContainText("Some changes are not saved to your account yet.");
+  await expect(unsavedView(page)).toContainText("Some changes are not saved to your account yet. Sign out and lose them?");
+  await expect(unsavedView(page).getByRole("button", { name: "Stay signed in" })).toBeFocused();
   expect(profile.signedIn).toBe(true);
-  await menu.getByRole("button", { name: "Sign out" }).click();
+  await unsavedView(page).getByRole("button", { name: "Sign out and lose changes" }).click();
   await expect(accountButton(page)).toHaveAccessibleName("Sign in");
   expect(profile.signedIn).toBe(false);
   expect(await storedLists(page)).toEqual({});
 });
 
-test("signing out when the session is already dead warns too; the second try drops the change", async ({ page }) => {
+test("signing out when the session is already dead asks too; only the named button drops the change", async ({ page }) => {
   const profile = await mockSignIn(page, LISTS);
   await boot(page, DESKTOP);
   await expect(accountButton(page)).toHaveAccessibleName("Account: signed in with Google");
@@ -292,12 +294,25 @@ test("signing out when the session is already dead warns too; the second try dro
   profile.signedIn = false;
 
   await signOut(page);
-  const menu = signInMenu(page);
-  await expect(menu).toContainText("Your session had ended before some changes were saved.");
+  const view = unsavedView(page);
+  await expect(view).toContainText("Session ended, some changes not saved.");
   expect((await storedLists(page))[LEFT_KEY]).toContain(target.icao24);
-  await expect(menu.getByRole("button", { name: "Sign out" })).toBeFocused();
-  await menu.getByRole("button", { name: "Sign out" }).click();
-  await expect(menu).toBeHidden();
+  await expect(view.getByRole("link", { name: "Continue with Google" })).toBeFocused();
+  // Backing out agrees to nothing: the changes are kept for the next sign-in.
+  await view.getByRole("button", { name: "Cancel" }).click();
+  await expect(signInMenu(page).getByRole("button", { name: "Close" })).toBeFocused();
+  await expect(signInMenu(page).getByRole("button")).toHaveCount(1);
+  expect((await storedLists(page))[LEFT_KEY]).toContain(target.icao24);
+
+  profile.signedIn = true;
+  await page.reload();
+  await ready(page);
+  await page.getByRole("button", { name: "No, remove from this browser" }).click();
+  await queueUnsent(page, profile.account);
+  profile.signedIn = false;
+  await signOut(page);
+  await view.getByRole("button", { name: "Lose changes" }).click();
+  await expect(page.locator("#profile-menu")).toBeHidden();
   expect(await storedLists(page)).toEqual({});
 });
 
@@ -422,7 +437,7 @@ for (const answer of ["a 409", "no answer"]) test(`leftovers that get ${answer} 
   await expect.poll(async () => (await storedLists(page))[LEFT_KEY]).toBeUndefined();
   await accountButton(page).click();
   await expect(menu).toContainText("Synced to your Google account");
-  await expect(menu.locator(".profile-menu-status")).toHaveText(["", ""]);
+  await expect(menu.locator(".profile-menu-status")).toBeEmpty();
 });
 
 test("adding leftovers does not bring back what was removed on another device", async ({ page }) => {
@@ -459,7 +474,7 @@ for (const viewport of [DESKTOP, PHONE]) {
   });
 }
 
-test("signing out twice after the session died keeps what an earlier person left", async ({ page }) => {
+test("dropping changes after the session died keeps what an earlier person left", async ({ page }) => {
   const { profile, menu } = await askedAboutLeftover(page, DESKTOP);
   await menu.getByRole("button", { name: "Close" }).click();
   let writes = 0;
@@ -473,10 +488,10 @@ test("signing out twice after the session died keeps what an earlier person left
   profile.signedIn = false;
 
   await signOut(page);
-  await expect(signInMenu(page)).toContainText("Your session had ended before some changes were saved.");
+  await expect(unsavedView(page)).toContainText("Session ended, some changes not saved.");
   expect((await storedLists(page))[LEFT_KEY]).toContain(target.icao24);
-  await signInMenu(page).getByRole("button", { name: "Sign out" }).click();
-  await expect(signInMenu(page)).toBeHidden();
+  await unsavedView(page).getByRole("button", { name: "Lose changes" }).click();
+  await expect(page.locator("#profile-menu")).toBeHidden();
   const lists = await storedLists(page);
   expect(Object.keys(lists)).toEqual([LEFT_KEY]);
   expect(lists[LEFT_KEY]).toContain(LEFT_AIRCRAFT.icao24);
@@ -523,83 +538,131 @@ for (const viewport of [PHONE, { width: 1280, height: 600 }, DESKTOP, { width: 1
     await menu.getByRole("button", { name: "Add to this account" }).click();
     await expectMessage(menu, "could not be added to your account");
     await shot("not-added");
+    await page.unroute("**/api/profile/merge");
 
     await page.route("**/api/auth/logout", failing);
     await menu.getByRole("button", { name: "Sign out" }).click();
     await expectMessage(menu, "Could not sign out. Try again.");
     await page.unroute("**/api/auth/logout");
 
+    // Somebody else signs in while the question is showing: the answer counts for nobody.
     await page.route("**/api/profile/favorite", failing);
     await queueUnsent(page, profile.account);
     await menu.getByRole("button", { name: "Sign out" }).click();
-    await expectMessage(menu, "Some changes are not saved to your account yet.");
-    await shot("unsent");
-    // Still there after a sync has rebuilt the menu.
-    await menu.getByRole("button", { name: "Sign out" }).evaluate((el) => el.setAttribute("data-old", ""));
-    await page.evaluate(() => window.dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true })));
-    await expect(menu.locator("[data-old]")).toHaveCount(0);
-    await expectMessage(menu, "Some changes are not saved to your account yet.");
-
     profile.account = "tag-b";
-    await menu.getByRole("button", { name: "Sign out" }).click();
+    await unsavedView(page).getByRole("button", { name: "Sign out and lose changes" }).click();
     await expectMessage(menu, "Somebody else has signed in here");
+    await shot("changed");
+    await expect.poll(() => page.evaluate(() => localStorage.getItem("flighttracker:profileAccount"))).toBe("tag-b");
+    await expect(menu).toContainText("Synced to your Google account");
+    await expectMessage(menu, "Somebody else has signed in here");
+    expect(profile.signedIn).toBe(true);
 
     await page.route("**/api/profile", (route) => (route.request().method() === "DELETE" ? failing(route) : route.fallback()));
     await menu.getByRole("button", { name: "Delete account" }).click();
-    await menu.getByRole("button", { name: "Yes, delete my account" }).click();
-    await expectMessage(menu, "Could not delete the account. Try again.");
+    const view = page.getByRole("dialog", { name: "Delete account?" });
+    await expect(view.locator(".profile-menu-status")).toBeEmpty();
+    await view.getByRole("button", { name: "Yes, delete my account" }).click();
+    await expectMessage(view, "Could not delete the account. Try again.");
   });
 
-  for (const [left, ends] of [[true, "unsent"], [false, "unsent"], [true, "ended"], [false, "ended"], [true, "changed"], [true, "failed"]] as const) {
-    test(`a second press where Sign out was drops nothing at ${size} (${ends}${left ? ", leftovers asked about" : ""})`, async ({ page }) => {
-      const answer = {
-        unsent: "Some changes are not saved to your account yet.",
-        ended: "Your session had ended before some changes were saved.",
-        changed: "Somebody else has signed in here",
-        failed: "Could not sign out. Try again.",
-      }[ends];
+  for (const flow of ["delete", "unsent", "ended"] as const) for (const left of [true, false]) {
+    test(`the press that opens the confirm view confirms nothing at ${size} (${flow}${left ? ", leftovers asked about" : ""})`, async ({ browser, baseURL }) => {
+      const context = await browser.newContext({ baseURL, hasTouch: true });
+      const page = await context.newPage();
       const { profile, menu: asked } = await askedAboutLeftover(page, viewport);
       if (!left) {
         await asked.getByRole("button", { name: "No, remove from this browser" }).click();
         await expect(asked).toBeHidden();
       }
+      const earlier = (await storedLists(page))[LEFT_KEY] ?? "";
+      const sent: string[] = [];
+      page.on("request", (r) => {
+        if (r.method() === "DELETE" || r.url().endsWith("/api/auth/logout")) sent.push(`${r.method()} ${new URL(r.url()).pathname}`);
+      });
       await page.route("**/api/profile/favorite", (route) => route.fulfill({ status: profile.signedIn ? 503 : 401 }));
-      await page.route("**/api/auth/logout", (route) => (ends === "failed" ? route.fulfill({ status: 503 }) : route.fallback()));
       const menu = page.locator("#profile-menu");
-      const button = menu.getByRole("button", { name: "Sign out" });
+      const opening = menu.getByRole("button", { name: flow === "delete" ? "Delete account" : "Sign out" });
+      const view = flow === "delete" ? page.getByRole("dialog", { name: "Delete account?" }) : unsavedView(page);
+      const safe = flow === "ended" ? view.getByRole("link", { name: "Continue with Google" }) : view.getByRole("button", { name: flow === "delete" ? "Cancel" : "Stay signed in" });
+      const lose = view.getByRole("button", { name: { delete: "Yes, delete my account", unsent: "Sign out and lose changes", ended: "Lose changes" }[flow] });
+      const kept = async () => (await storedLists(page))[flow === "ended" && !profile.signedIn ? LEFT_KEY : QUEUE_KEY] ?? "";
 
-      for (const part of [0, 0.5, 1]) {
+      /** The menu as it is before the press, with a change the server has not taken. */
+      const prepare = async () => {
         profile.signedIn = true;
-        profile.account = "tag-a";
+        // Only what was left at the start is an earlier person's.
+        await page.evaluate(([key, value]) => (value ? localStorage.setItem(key, value) : localStorage.removeItem(key)), [LEFT_KEY, earlier]);
         await page.reload();
         await ready(page);
         await expect(accountButton(page)).toHaveAccessibleName("Account: signed in with Google");
         if (!(await menu.isVisible())) await accountButton(page).click();
         await expect(menu).toContainText("Synced to your Google account");
-        if (ends === "unsent" || ends === "ended") await queueUnsent(page, "tag-a");
-        await button.scrollIntoViewIfNeeded();
-        const box = (await button.boundingBox())!;
-        const point = { x: box.x + 40, y: box.y + 1 + part * (box.height - 2) };
-        if (ends === "ended") profile.signedIn = false;
-        if (ends === "changed") profile.account = "tag-b";
-        await page.mouse.click(point.x, point.y);
-        await expectMessage(menu, answer);
-        if (part === 0) await page.screenshot({ path: test.info().outputPath(`press-${ends}-${left}-${size}.png`) });
-        const hit = await page.evaluate(({ x, y }) => document.elementFromPoint(x, y)?.closest("a, button, [role=status]")?.textContent ?? "", point);
-        expect(hit).toContain(answer);
-        // The other account's lists are still on their way: they must not move the answer either.
-        if (ends === "changed") {
-          await expect.poll(() => page.evaluate(() => localStorage.getItem("flighttracker:profileAccount"))).toBe("tag-b");
-          await expect(menu).toContainText("Synced to your Google account");
-          expect(await page.evaluate(({ x, y }) => document.elementFromPoint(x, y)?.textContent, point)).toContain(answer);
-        }
-        const before = await storedLists(page);
-        await page.mouse.click(point.x, point.y);
-        await page.waitForTimeout(200);
-        await expectMessage(menu, answer);
-        expect(await storedLists(page)).toEqual(before);
-        expect(profile.signedIn).toBe(ends !== "ended");
+        await queueUnsent(page, profile.account);
+        await opening.scrollIntoViewIfNeeded();
+        if (flow === "ended") profile.signedIn = false;
+      };
+      const expectNothingLost = async () => {
+        await page.waitForTimeout(200); // long enough for a wrong answer to be acted on
+        expect(sent.filter((r) => flow === "delete" || !r.startsWith("DELETE"))).toEqual([]);
+        expect(await kept()).toContain(target.icao24);
+        await expect(menu).toBeVisible();
+      };
+
+      for (const press of ["double-click", "double tap", "tap, then tap the view", "held Enter"]) {
+        await test.step(press, async () => {
+          await prepare();
+          const box = (await opening.boundingBox())!;
+          // The corner nearest to the button that loses something.
+          const x = box.x + box.width - 2;
+          const y = box.y + box.height - 3;
+          if (press === "double-click") await page.mouse.dblclick(x, y);
+          else if (press === "held Enter") {
+            await opening.focus();
+            for (let i = 0; i < 15; i++) {
+              await page.keyboard.down("Enter");
+              await page.waitForTimeout(30); // the rate a held key repeats at
+            }
+            await page.keyboard.up("Enter");
+          } else {
+            await page.touchscreen.tap(x, y);
+            if (press !== "double tap") {
+              await expect(view).toBeVisible();
+              // Nowhere on the button pressed is the one that loses something.
+              const loseBox = (await lose.boundingBox())!;
+              expect(loseBox.x).toBeGreaterThan(box.x + box.width);
+            }
+            await page.touchscreen.tap(x, y);
+          }
+          await expectNothingLost();
+          if (press === "double-click" || press === "held Enter") {
+            await expect(safe).toBeFocused();
+            await expect(lose).toBeInViewport({ ratio: 1 });
+            await expect(view.getByRole("heading")).toBeInViewport({ ratio: 1 });
+            expect(await menu.evaluate((el) => el.scrollTop)).toBe(0);
+            if (press === "held Enter") await page.screenshot({ path: test.info().outputPath(`confirm-${flow}-${size}.png`) });
+          }
+        });
       }
+
+      // Backing out goes to the top of the menu, with nothing agreed to.
+      if (flow !== "ended") {
+        await safe.click();
+        await expect(menu.getByRole("button", { name: "Close" })).toBeFocused();
+        await expect(menu.getByRole("button", { name: "Close" })).toBeInViewport({ ratio: 1 });
+        await expectNothingLost();
+        await opening.click();
+      }
+      await expect(lose).toBeVisible();
+      await expectNothingLost();
+      await lose.click();
+      await expect(menu).toBeHidden();
+      expect(profile.signedIn).toBe(false);
+      expect(sent.filter((r) => !r.includes("/favorite"))).toEqual({ delete: ["DELETE /api/profile"], unsent: ["POST /api/auth/logout"], ended: [] }[flow]);
+      const lists = await storedLists(page);
+      expect(Object.keys(lists)).toEqual(left ? [LEFT_KEY] : []);
+      expect(lists[LEFT_KEY] ?? "").not.toContain(target.icao24);
+      await context.close();
     });
   }
 
@@ -629,7 +692,7 @@ for (const viewport of [PHONE, { width: 1280, height: 600 }, DESKTOP, { width: 1
     await expect(menu).toContainText("Synced to your Google account");
     await menu.getByRole("button", { name: "Close" }).click();
     await accountButton(page).click();
-    await expect(menu.locator(".profile-menu-status")).toHaveText(["", ""]);
+    await expect(menu.locator(".profile-menu-status")).toBeEmpty();
   });
 }
 
@@ -641,17 +704,17 @@ test("after somebody else turned out to be signed in, signing out asks again bef
   await queueUnsent(page, "tag-a");
   await signOut(page);
   const menu = page.getByRole("dialog", { name: "Signed in with Google" });
-  await expectMessage(menu, "Some changes are not saved to your account yet.");
+  await expect(unsavedView(page)).toContainText("Some changes are not saved to your account yet.");
 
   profile.account = "tag-b";
-  await menu.getByRole("button", { name: "Sign out" }).click();
+  await unsavedView(page).getByRole("button", { name: "Sign out and lose changes" }).click();
   await expectMessage(menu, "Somebody else has signed in here");
   // The page shows B's session, and so does a change made in it.
   await expect.poll(() => page.evaluate(() => localStorage.getItem("flighttracker:profileAccount"))).toBe("tag-b");
   await expect(menu).toContainText("left from an earlier sign-in");
   await queueUnsent(page, "tag-b");
   await menu.getByRole("button", { name: "Sign out" }).click();
-  await expectMessage(menu, "Some changes are not saved to your account yet.");
+  await expect(unsavedView(page)).toContainText("Some changes are not saved to your account yet.");
   expect(profile.signedIn).toBe(true);
   expect((await storedLists(page))[QUEUE_KEY]).toContain("unsent-tag-b");
 });
@@ -665,7 +728,7 @@ for (const [then, ends] of [["somebody else signs in", false], ["the session end
     await queueUnsent(page, "tag-a");
     await signOut(page);
     const menu = page.locator("#profile-menu");
-    await expectMessage(menu, "Some changes are not saved to your account yet.");
+    await expect(unsavedView(page)).toBeVisible();
 
     const sync = () => page.evaluate(() => window.dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true })));
     if (ends) {
@@ -673,8 +736,8 @@ for (const [then, ends] of [["somebody else signs in", false], ["the session end
       await sync();
       await expect(menu).toContainText("Continue with Google");
       // Nothing was agreed about what the ended session left, and it is kept.
-      await expect(menu.getByRole("button", { name: "Sign out" })).toHaveCount(0);
-      await expect(menu).not.toContainText("sign out again");
+      await expect(signInMenu(page)).toBeVisible();
+      await expect(menu.getByRole("button", { name: /Sign out|Lose/ })).toHaveCount(0);
       expect((await storedLists(page))[LEFT_KEY]).toContain(target.icao24);
       profile.signedIn = true;
     }
@@ -682,13 +745,33 @@ for (const [then, ends] of [["somebody else signs in", false], ["the session end
     await sync();
     await expect.poll(() => page.evaluate(() => localStorage.getItem("flighttracker:profileAccount"))).toBe("tag-b");
     await expect(menu).toContainText("Signed in with Google");
-    await expect(menu).not.toContainText("sign out again to lose them");
+    await expect(menu.getByRole("button", { name: "Close" })).toBeFocused();
+    await expect(menu.getByRole("button", { name: "Sign out and lose changes" })).toHaveCount(0);
 
     await queueUnsent(page, "tag-b");
     await menu.getByRole("button", { name: "Sign out" }).click();
-    await expectMessage(menu, "Some changes are not saved to your account yet.");
+    await expect(unsavedView(page)).toBeVisible();
     expect(profile.signedIn).toBe(true);
     expect((await storedLists(page))[QUEUE_KEY]).toContain("unsent-tag-b");
+  });
+}
+
+for (const ends of [false, true]) {
+  test(`the question about deleting the account goes away when a background sync finds ${ends ? "the session ended" : "somebody else signed in"}`, async ({ page }) => {
+    const profile = await mockSignIn(page, LISTS);
+    await boot(page, DESKTOP);
+    await expect(accountButton(page)).toHaveAccessibleName("Account: signed in with Google");
+    await accountButton(page).click();
+    await page.getByRole("button", { name: "Delete account" }).click();
+    const view = page.getByRole("dialog", { name: "Delete account?" });
+    await expect(view).toBeVisible();
+    if (ends) profile.signedIn = false;
+    else profile.account = "tag-b";
+    await page.evaluate(() => window.dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true })));
+    const menu = page.getByRole("dialog", { name: ends ? "Sign in" : "Signed in with Google" });
+    await expect(menu).toBeVisible();
+    await expect(menu.getByRole("button", { name: "Close" })).toBeFocused();
+    await expect(menu.getByRole("button", { name: "Yes, delete my account" })).toHaveCount(0);
   });
 }
 

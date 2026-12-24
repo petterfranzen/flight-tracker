@@ -67,6 +67,12 @@ export function signInButton(store: AppStore): HTMLElement {
   return h("button", { type: "button", className: "profile-sign-in", onClick: () => store.get("requestSignIn")() }, "Sign in");
 }
 
+/** What the confirm view asks about, and whose it is (shownAccount()): nothing agreed for one account counts for another. */
+interface Confirming {
+  what: "delete" | "unsaved";
+  account: string | null;
+}
+
 /**
  * `header` is the .app-header card (hidden in the compact layout), `stack` the
  * control column. `onState` runs whenever the state changed or the stored
@@ -77,17 +83,16 @@ export function mount(stack: HTMLElement, header: HTMLElement, onState: (state: 
   // null until the server has said which providers it has.
   let configured: string[] | null = null;
   let open = false;
-  let confirming = false;
-  // Signing out was stopped by unsent changes: the next try drops them, as long as the same account (null: an ended session) is shown.
-  let discardUnsent: { account: string | null } | null = null;
+  // Set while the confirm view stands in for the menu.
+  let confirming: Confirming | null = null;
+  // A sign-out or an account deletion is waiting for its answer.
+  let leaving = false;
   // Sent back from a sign-in that failed, and not said so yet.
   let signInFailed = false;
   // Whether this visit has asked about what an ended session left (it stays in the menu).
   let askedLeftovers = false;
   // One live region, kept across renders so a change of its text is announced.
   const status = h("p", { className: "profile-menu-status", role: "status" });
-  // The same for what "Sign out" answered, shown where the button was.
-  const answer = h("p", { className: "profile-menu-status", role: "status" });
   let trap: ModalHandle | null = null;
   let detachEscape: (() => void) | null = null;
   let opener: HTMLElement | null = null;
@@ -112,6 +117,17 @@ export function mount(stack: HTMLElement, header: HTMLElement, onState: (state: 
   );
   const menu = h("div", { id: "profile-menu", className: "profile-menu", role: "dialog", "aria-labelledby": "profile-menu-title" });
   menu.hidden = true;
+  // One press is one answer: the rest of a double-click or of a held Enter must not reach what the first one opened.
+  for (const type of ["mousedown", "click"] as const) {
+    menu.addEventListener(type, (e) => {
+      if (e.detail < 2) return;
+      e.preventDefault();
+      e.stopPropagation();
+    }, true);
+  }
+  menu.addEventListener("keydown", (e) => {
+    if (e.repeat && e.key === "Enter") e.preventDefault();
+  });
 
   function profileState(): ProfileState {
     if (configured?.length === 0) return "unavailable";
@@ -122,9 +138,9 @@ export function mount(stack: HTMLElement, header: HTMLElement, onState: (state: 
   /** Shows what the session now is. */
   function sync(): void {
     const state = profileState();
-    if (discardUnsent && discardUnsent.account !== shownAccount()) {
-      discardUnsent = null;
-      clearAnswer();
+    if (confirming && confirming.account !== shownAccount()) {
+      confirming = null;
+      menu.scrollTop = 0;
     }
     if (state === "unavailable") {
       close();
@@ -202,9 +218,7 @@ export function mount(stack: HTMLElement, header: HTMLElement, onState: (state: 
     // Read before render() empties the menu and focus falls to the body.
     const focusInside = menu.contains(document.activeElement);
     open = next;
-    confirming = false;
-    discardUnsent = null;
-    clearAnswer();
+    confirming = null;
     render();
     status.textContent =
       next && hasUnmerged()
@@ -236,79 +250,36 @@ export function mount(stack: HTMLElement, header: HTMLElement, onState: (state: 
     }
   }
 
-  async function run(action: () => Promise<boolean>, failure: string): Promise<void> {
-    if (await action()) {
-      close();
-      render();
-      (isPhone() ? fab : headerButton).focus();
-    } else {
-      say(failure);
-    }
+  /** Swaps the menu for the confirm view, or back (null), from the top. */
+  function confirm(what: Confirming["what"] | null): void {
+    confirming = what && { what, account: shownAccount() };
+    status.textContent = "";
+    render();
+    menu.scrollTop = 0;
+    menu.querySelector<HTMLElement>(what ? ".profile-menu-item" : ".profile-menu-close")?.focus();
   }
 
-  async function signOut(): Promise<void> {
-    const pressed = menu.querySelector(".profile-menu-sign-out")?.getBoundingClientRect();
-    const height = menu.offsetHeight;
-    const result = await signOutRemote(discardUnsent !== null && discardUnsent.account === shownAccount());
+  /** Signs out or deletes the account. What would be lost is dropped only from the confirm view. */
+  async function leave(what: "signOut" | Confirming["what"]): Promise<void> {
+    if (leaving) return;
+    leaving = true;
+    const stale = confirming !== null && confirming.account !== shownAccount();
+    const result = stale ? "changed" : await (what === "delete" ? deleteAccount() : signOutRemote(what === "unsaved"));
+    leaving = false;
     if (result === "done") {
       close();
       render();
       (isPhone() ? fab : headerButton).focus();
+    } else if (!open) {
       return;
+    } else if (result === "unsaved") {
+      if (!confirming) confirm("unsaved");
+    } else if (result === "changed") {
+      confirm(null);
+      say("Somebody else has signed in here since, so nothing was done. This page now shows their account.");
+    } else {
+      say(what === "delete" ? "Could not delete the account. Try again." : "Could not sign out. Try again.");
     }
-    // What was agreed to be dropped was the other account's.
-    if (result === "changed") discardUnsent = null;
-    if (result === "unsaved") {
-      discardUnsent = { account: shownAccount() };
-      render();
-      menu.querySelector<HTMLElement>(".profile-menu-sign-out")?.focus({ preventScroll: true });
-    }
-    const text = {
-      changed: "Somebody else has signed in here since, so nobody was signed out. This page now shows their account.",
-      failed: "Could not sign out. Try again.",
-      unsaved: isSignedIn()
-        ? "Some changes are not saved to your account yet. Try again later, or sign out again to lose them."
-        : "Your session had ended before some changes were saved. Sign in to add what is kept here, or sign out again to lose it.",
-    }[result];
-    if (open && pressed) answerAt(pressed, height, text);
-  }
-
-  /**
-   * Shows what "Sign out" answered exactly where the button was pressed, so a
-   * quick second press lands on the text and not on a button that drops
-   * something. The menu keeps its height meanwhile: what does not fit scrolls.
-   */
-  function answerAt(pressed: DOMRect, height: number, text: string): void {
-    clearAnswer();
-    status.textContent = "";
-    answer.textContent = text;
-    answer.style.minHeight = `${pressed.height}px`;
-    menu.style.height = `${height}px`;
-    // Higher up if its last lines would be cut off: it still covers the button's place.
-    const lowest = menu.getBoundingClientRect().bottom - answer.offsetHeight - 1;
-    keepAnswerAt(Math.min(pressed.top, lowest));
-  }
-
-  /** Scrolls the menu until the answer is at `top` in the window, with space added where there is too little to scroll. */
-  function keepAnswerAt(top: number): void {
-    answer.style.marginTop = menu.style.paddingBottom = "";
-    const missing = () => top - answer.getBoundingClientRect().top;
-    menu.scrollTop -= missing();
-    if (missing() < -1) {
-      menu.style.paddingBottom = `${parseFloat(getComputedStyle(menu).paddingBottom) - missing()}px`;
-      menu.scrollTop -= missing();
-    }
-    answer.style.marginTop = `${Math.max(0, missing())}px`;
-  }
-
-  function clearAnswer(): void {
-    answer.textContent = "";
-    answer.removeAttribute("style");
-    menu.removeAttribute("style");
-  }
-
-  function signOutButton(): HTMLElement {
-    return h("button", { type: "button", className: "profile-menu-item profile-menu-sign-out", onClick: () => void signOut() }, "Sign out");
   }
 
   /** Whether the menu asks about what an earlier session left. */
@@ -318,7 +289,6 @@ export function mount(stack: HTMLElement, header: HTMLElement, onState: (state: 
 
   /** Shows a message under the menu's title, and scrolls the menu up to it: its buttons may be further down. */
   function say(text: string): void {
-    clearAnswer();
     status.textContent = text;
     menu.scrollTop = 0;
   }
@@ -336,6 +306,16 @@ export function mount(stack: HTMLElement, header: HTMLElement, onState: (state: 
     );
   }
 
+  /**
+   * Two answers side by side. The one that loses something is always in the
+   * right half, and the buttons that lead to it or back from it are in the
+   * left half, so a second tap in the same place cannot reach it at any size
+   * (a touch screen may report two taps as two single clicks).
+   */
+  function answers(keep: HTMLElement, lose: HTMLElement): HTMLElement {
+    return h("div", { className: "profile-menu-answers" }, keep, lose);
+  }
+
   function leftoverItems(): HTMLElement[] {
     const left = leftoverCount();
     const one = left === 1;
@@ -345,62 +325,56 @@ export function mount(stack: HTMLElement, header: HTMLElement, onState: (state: 
         { className: "profile-menu-confirm" },
         `This browser has ${left} ${one ? "favourite or watched flight" : "favourites or watched flights"} left from an earlier sign-in, never saved to an account. ${one ? "It" : "They"} may be someone else's. Add ${one ? "it" : "them"} to this account?`,
       ),
-      h("button", { type: "button", className: "profile-menu-item", onClick: () => void answerLeftovers(true) }, "Add to this account"),
-      h("button", { type: "button", className: "profile-menu-item", onClick: () => void answerLeftovers(false) }, "No, remove from this browser"),
+      answers(
+        h("button", { type: "button", className: "profile-menu-item", onClick: () => void answerLeftovers(true) }, "Add to this account"),
+        h("button", { type: "button", className: "profile-menu-item", onClick: () => void answerLeftovers(false) }, "No, remove from this browser"),
+      ),
     ];
   }
 
   function signedInItems(provider: string | null): HTMLElement[] {
-    if (confirming) {
-      return [
-        answer,
-        h(
-          "p",
-          { className: "profile-menu-confirm", id: "profile-confirm-text" },
-          "Delete your account and the favourites and watched flights saved in it? This cannot be undone.",
-        ),
-        h(
-          "button",
-          {
-            type: "button",
-            className: "profile-menu-item profile-menu-item--danger",
-            "aria-describedby": "profile-confirm-text",
-            onClick: () => void run(deleteAccount, "Could not delete the account. Try again."),
-          },
-          "Yes, delete my account",
-        ),
-        h("button", { type: "button", className: "profile-menu-item", onClick: () => { confirming = false; render(); } }, "Cancel"),
-      ];
-    }
     return [
       ...(asking() ? leftoverItems() : []),
       ...(hasMerged() ? [h("p", { className: "profile-menu-sub" }, `Synced to your ${providerName(provider)} account.`)] : []),
       h("a", { className: "profile-menu-item", href: "/api/profile/export", download: "flight-tracker-profile.json" }, "Export my data"),
-      answer,
-      signOutButton(),
+      h("button", { type: "button", className: "profile-menu-item profile-menu-item--left", onClick: () => void leave("signOut") }, "Sign out"),
       h(
         "button",
-        {
-          type: "button",
-          className: "profile-menu-item profile-menu-item--danger",
-          onClick: () => {
-            confirming = true;
-            render();
-            menu.querySelector<HTMLElement>(".profile-menu-item--danger")?.focus();
-          },
-        },
+        { type: "button", className: "profile-menu-item profile-menu-item--left profile-menu-item--danger", onClick: () => confirm("delete") },
         "Delete account",
       ),
     ];
   }
 
+  function providerLinks(): HTMLElement[] {
+    return PROVIDERS.filter((p) => configured?.includes(p.id)).map((p) =>
+      h("a", { className: "profile-menu-item", href: `/oauth2/authorization/${p.id}` }, `Continue with ${p.name}`),
+    );
+  }
+
   function signedOutItems(): HTMLElement[] {
     return [
       h("p", { className: "profile-menu-sub" }, "Sign in to save favourites and watch flights, on all your devices. The map works without it."),
-      ...PROVIDERS.filter((p) => configured?.includes(p.id)).map((p) => h("a", { className: "profile-menu-item", href: `/oauth2/authorization/${p.id}` }, `Continue with ${p.name}`)),
-      // The session had ended before "Sign out" could send everything.
-      answer,
-      ...(discardUnsent ? [signOutButton()] : []),
+      ...providerLinks(),
+    ];
+  }
+
+  /** The confirm view, in place of the menu: the safe ways out first, then the button that loses something. */
+  function confirmItems({ what }: Confirming): HTMLElement[] {
+    const ended = what === "unsaved" && !isSignedIn();
+    const [question, cancel, lose] =
+      what === "delete"
+        ? ["Delete your account and the favourites and watched flights saved in it? This cannot be undone.", "Cancel", "Yes, delete my account"]
+        : ended
+          ? ["Session ended, some changes not saved. Sign in to keep them?", "Cancel", "Lose changes"]
+          : ["Some changes are not saved to your account yet. Sign out and lose them?", "Stay signed in", "Sign out and lose changes"];
+    return [
+      h("p", { className: "profile-menu-confirm", id: "profile-confirm-text" }, question),
+      ...(ended ? providerLinks() : []),
+      answers(
+        h("button", { type: "button", className: "profile-menu-item", "aria-describedby": "profile-confirm-text", onClick: () => confirm(null) }, cancel),
+        h("button", { type: "button", className: "profile-menu-item profile-menu-item--danger", "aria-describedby": "profile-confirm-text", onClick: () => void leave(what) }, lose),
+      ),
     ];
   }
 
@@ -417,29 +391,33 @@ export function mount(stack: HTMLElement, header: HTMLElement, onState: (state: 
 
     menu.hidden = !open;
     menu.classList.toggle("profile-menu--open", open);
+    menu.classList.toggle("profile-menu--confirm", confirming !== null);
     // Rebuilding the menu drops the focus to the body: it goes back to the same control, or the close button.
     const focused = open && menu.contains(document.activeElement) ? document.activeElement : null;
     const scrolled = menu.scrollTop;
-    const answered = open && answer.isConnected && answer.textContent ? answer.getBoundingClientRect().top : null;
     clear(menu);
     if (!open) return;
+    const title = confirming ? (confirming.what === "delete" ? "Delete account?" : "Unsaved changes") : signedIn ? `Signed in with ${label}` : "Sign in";
     menu.append(
       h(
         "div",
         { className: "profile-menu-head" },
-        h("h2", { id: "profile-menu-title", className: "profile-menu-title" }, signedIn ? `Signed in with ${label}` : "Sign in"),
+        h("h2", { id: "profile-menu-title", className: "profile-menu-title" }, title),
         h("button", { type: "button", className: "profile-menu-close", "aria-label": "Close", onClick: close }, "✕"),
       ),
       status,
-      ...(signedIn ? signedInItems(provider) : signedOutItems()),
-      h("p", { className: "profile-menu-note" }, PRIVACY_NOTE, signedIn ? "Signing out here does not sign you out of the provider. " : "", h("a", { href: "/privacy" }, "Privacy")),
+      ...(confirming
+        ? confirmItems(confirming)
+        : [
+            ...(signedIn ? signedInItems(provider) : signedOutItems()),
+            h("p", { className: "profile-menu-note" }, PRIVACY_NOTE, signedIn ? "Signing out here does not sign you out of the provider. " : "", h("a", { href: "/privacy" }, "Privacy")),
+          ]),
     );
     menu.scrollTop = scrolled;
-    if (answered !== null) keepAnswerAt(answered);
     if (focused) {
       const same = [...menu.querySelectorAll<HTMLElement>("a, button")].find((el) => el.textContent === focused.textContent);
       // The same control is where it was: scrolling to it could take a message out of view.
-      (same ?? menu.querySelector<HTMLElement>(".profile-menu-close"))?.focus({ preventScroll: same !== undefined || answered !== null });
+      (same ?? menu.querySelector<HTMLElement>(".profile-menu-close"))?.focus({ preventScroll: same !== undefined });
     }
   }
 

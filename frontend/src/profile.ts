@@ -215,24 +215,26 @@ export async function signOutRemote(discard = false): Promise<"done" | "unsaved"
     }
     return "done";
   }
-  return endSession("POST", "/api/auth/logout");
+  return endSession("POST", "/api/auth/logout", account);
 }
 
-/** DELETE /api/profile: the server rows go, and the account's lists here with them. */
-export async function deleteAccount(): Promise<boolean> {
+/** DELETE /api/profile: the server rows go, and the account's lists here with them. Answers as signOutRemote() does. */
+export async function deleteAccount(): Promise<"done" | "changed" | "failed"> {
+  // The account shown now, whoever a running sync finds signed in.
+  const who = account;
   await syncing;
-  return (await endSession("DELETE", "/api/profile")) === "done";
+  return endSession("DELETE", "/api/profile", who);
 }
 
 /** Ends the session on request: what is queued by now is dropped, and a change made while the server answers is set aside. */
-async function endSession(method: "POST" | "DELETE", url: string): Promise<"done" | "changed" | "failed"> {
+async function endSession(method: "POST" | "DELETE", url: string, who: string | null): Promise<"done" | "changed" | "failed"> {
   const dropped = new Set(loadQueue().map((w) => w.id));
   const asked = moment();
   // A merge that was never answered may still have been done: ask what the account has.
   if (!hasMerged()) noteAccountItems(await snapshotOf(await send("GET", "/api/profile", undefined, false)));
   // The session may be gone before this is answered: a write's 401 is then this one's to handle.
   ending = true;
-  const res = await send(method, url, undefined, false, account);
+  const res = await send(method, url, undefined, false, who);
   ending = false;
   // Somebody else has signed in here since, in another tab: what is stored is theirs.
   if (res?.status === 412 || (storedTag() !== null && outdated(asked))) {
