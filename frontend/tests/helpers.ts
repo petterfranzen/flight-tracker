@@ -472,7 +472,7 @@ export async function mockSignIn(page: Page, lists: ProfileLists = {}, signedIn 
     const method = request.method();
     const { pathname, searchParams: q } = new URL(request.url());
     const meantFor = request.headers()["x-profile-account"];
-    if (pathname !== "/api/auth/logout" && meantFor && meantFor !== profile.account) return route.fulfill({ status: 412 });
+    if (meantFor && meantFor !== profile.account) return route.fulfill({ status: 412 });
     if (pathname === "/api/auth/logout" || (pathname === "/api/profile" && method === "DELETE")) {
       profile.signedIn = false;
       return route.fulfill({ status: 204 });

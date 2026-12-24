@@ -94,6 +94,7 @@ still waiting, or asking before dropping it. What the account never got when its
 session ended (unsent additions after it expired, or was ended elsewhere, or lists
 that never merged) is set aside, unseen. The next person to sign in there may be
 someone else, so they are asked whether to add it to their account or remove it.
+If the account cannot take it (a size cap, say), it stays set aside.
 
 While signed in, the browser keeps a cache of the lists in `localStorage`
 (`frontend/src/persist.ts`), which browsers may clear: Safari does after seven
@@ -156,7 +157,7 @@ a restart has to be started again. To sign everyone out, delete every row of
 | `POST /api/profile/merge` | first-sign-in union of the browser lists and the server lists |
 | `GET /api/profile/export` | download everything stored, as JSON |
 | `DELETE /api/profile` | delete the profile and end the session (204) |
-| `POST /api/auth/logout` | sign out (204) |
+| `POST /api/auth/logout` | sign out (204; 412 when `X-Profile-Account` names another account than the session's) |
 
 With the flag off only `GET /api/auth/providers` and `GET /api/profile` (503)
 exist; every other path above is absent.
@@ -170,7 +171,8 @@ that started it, and is cleared when the callback is consumed). Writes under
 it); a signed-out call is 401.
 They also say which account they are for (`X-Profile-Account`, the `account` tag
 from `GET /api/profile`): in another account's session, as when somebody else has
-signed in from a second tab, they are 412 and change nothing.
+signed in from a second tab, they are 412 and change nothing. Without the header
+they apply to the session's own account.
 
 **Limits:** 200 favorites, 50 watched flights, 2048 bytes per favorite (see
 above); 120 writes per minute per profile (every PUT, DELETE of a favorite or

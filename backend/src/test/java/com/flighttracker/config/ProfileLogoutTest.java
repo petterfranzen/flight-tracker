@@ -3,6 +3,7 @@ package com.flighttracker.config;
 import com.flighttracker.controller.AuthController;
 import com.flighttracker.controller.SessionSignOut;
 import com.flighttracker.controller.ProfileController;
+import com.flighttracker.profile.AccountTag;
 import com.flighttracker.profile.ProfileProperties;
 import com.flighttracker.profile.ProfileResolver;
 import com.flighttracker.profile.ProfileSessions;
@@ -116,5 +117,39 @@ class ProfileLogoutTest {
 
         // A rejected logout must not touch the session.
         mvc.perform(get("/api/profile").cookie(session)).andExpect(status().isOk());
+    }
+
+    @Test
+    void aLogoutMeantForAnotherAccountIsA412AndLeavesTheSession() throws Exception {
+        Cookie token = csrfToken(mvc);
+        Cookie session = signedIn();
+        String other = AccountTag.of(profiles.resolve("google", "logout-test-other"));
+
+        MvcResult result = mvc.perform(post("/api/auth/logout")
+                        .cookie(session, token)
+                        .header("X-XSRF-TOKEN", token.getValue())
+                        .header(AccountTag.HEADER, other))
+                .andExpect(status().isPreconditionFailed())
+                .andReturn();
+
+        assertThat(result.getResponse().getHeaders("Set-Cookie")).noneMatch(cookie -> cookie.startsWith("FT_SESSION="));
+        mvc.perform(get("/api/profile").cookie(session)).andExpect(status().isOk());
+    }
+
+    @Test
+    void aLogoutNamingTheSessionsOwnAccountEndsIt() throws Exception {
+        Cookie token = csrfToken(mvc);
+        Cookie session = signedIn();
+        String own = AccountTag.of(profiles.resolve("google", "logout-test-subject"));
+
+        // The second time there is no session left, which is what was asked for.
+        for (int i = 0; i < 2; i++) {
+            mvc.perform(post("/api/auth/logout")
+                            .cookie(session, token)
+                            .header("X-XSRF-TOKEN", token.getValue())
+                            .header(AccountTag.HEADER, own))
+                    .andExpect(status().isNoContent());
+        }
+        mvc.perform(get("/api/profile").cookie(session)).andExpect(status().isUnauthorized());
     }
 }

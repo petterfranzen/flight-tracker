@@ -63,12 +63,12 @@ class Server {
     if (this.down) return status(503);
     const user = this.session;
     if (!user) return status(401);
+    const meantFor = request.headers()["x-profile-account"];
+    if (meantFor && meantFor !== `tag-${user}`) return status(412);
     if (pathname === "/api/auth/logout") {
       this.session = null;
       return status(204);
     }
-    const meantFor = request.headers()["x-profile-account"];
-    if (meantFor && meantFor !== `tag-${user}`) return status(412);
     const mine = this.favorites[user];
     if (method === "DELETE" && pathname === "/api/profile") {
       mine.clear();
@@ -276,6 +276,30 @@ test("deleting the account from a tab that still shows A does not delete B's", a
   expect(await page.evaluate(() => (window as any).__t.profile.deleteAccount())).toBe(false);
   await expectOnlyB(server, page);
 });
+
+for (const unsent of [false, true]) {
+  test(`signing out in a tab that still shows A does not sign B out${unsent ? ", with a change of A's unsent" : ""}`, async ({ context }) => {
+    const server = new Server();
+    await server.route(context);
+    const page = await openTab(context);
+    if (unsent) {
+      server.down = true;
+      await toggle(page, PLANE.new);
+      await expect.poll(() => stored(page, QUEUE_KEY)).toContain("cccccc");
+      server.down = false;
+    }
+    server.session = "b";
+    expect(await signOut(page)).toBe("changed");
+    expect(server.session).toBe("b");
+    await expect.poll(() => shown(page)).toEqual(["bbbbbb"]);
+    expect(await stored(page, AIRCRAFT_KEY)).not.toMatch(/aaaaaa|cccccc/);
+    expect(server.keys("b")).toEqual(["bbbbbb"]);
+    if (unsent) expect(await stored(page, LEFT_KEY)).toContain("cccccc");
+    // Now that it shows B, it signs B out.
+    expect(await signOut(page)).toBe("done");
+    expect(server.session).toBeNull();
+  });
+}
 
 test("a page of A's restored from the back/forward cache shows B's lists", async ({ context }) => {
   const server = new Server();

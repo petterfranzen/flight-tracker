@@ -249,6 +249,10 @@ export function mount(stack: HTMLElement, header: HTMLElement, onState: (state: 
         : "Your session had ended before some changes were saved. Sign in to add what is kept here, or sign out again to lose it.";
       return;
     }
+    if (result === "changed") {
+      status.textContent = "Somebody else has signed in here since, so nobody was signed out. This page now shows their account.";
+      return;
+    }
     await run(async () => result === "done", "Could not sign out. Try again.");
   }
 
@@ -267,7 +271,9 @@ export function mount(stack: HTMLElement, header: HTMLElement, onState: (state: 
     close();
     if (await answered) return;
     openMenu();
-    if (!isSignedIn()) status.textContent = "Your session had ended. Sign in to add what is kept here.";
+    status.textContent = isSignedIn()
+      ? "They could not be added to your account: it may be full, or the server did not answer. They stay in this browser, and you can try again."
+      : "Your session had ended. Sign in to add what is kept here.";
   }
 
   function leftoverItems(): HTMLElement[] {
@@ -348,6 +354,8 @@ export function mount(stack: HTMLElement, header: HTMLElement, onState: (state: 
 
     menu.hidden = !open;
     menu.classList.toggle("profile-menu--open", open);
+    // Rebuilding the menu drops the focus to the body: it goes back to the same control, or the close button.
+    const focused = open && menu.contains(document.activeElement) ? document.activeElement : null;
     clear(menu);
     if (!open) return;
     menu.append(
@@ -361,6 +369,10 @@ export function mount(stack: HTMLElement, header: HTMLElement, onState: (state: 
       status,
       h("p", { className: "profile-menu-note" }, PRIVACY_NOTE, signedIn ? "Signing out here does not sign you out of the provider. " : "", h("a", { href: "/privacy" }, "Privacy")),
     );
+    if (focused) {
+      const same = [...menu.querySelectorAll<HTMLElement>("a, button")].find((el) => el.textContent === focused.textContent);
+      (same ?? menu.querySelector<HTMLElement>(".profile-menu-close"))?.focus();
+    }
   }
 
   onProfileChange(() => {

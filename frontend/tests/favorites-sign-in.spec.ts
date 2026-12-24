@@ -336,7 +336,8 @@ for (const viewport of [DESKTOP, PHONE]) {
 
       await menu.getByRole("button", { name: answer }).click();
       await expect(menu).toBeHidden();
-      expect(await page.evaluate((key) => localStorage.getItem(key), LEFT_KEY)).toBeNull();
+      // Set aside until the account has them.
+      await expect.poll(() => page.evaluate((key) => localStorage.getItem(key), LEFT_KEY)).toBeNull();
       await expect.poll(() => [...profile.favorites.keys()]).toEqual(answer.startsWith("Add") ? [`aircraft|${target.icao24}`] : []);
       await favoritesButton(page).click();
       await expect(page.locator(".favorites-panel-item")).toHaveCount(profile.favorites.size);
@@ -394,27 +395,107 @@ for (const viewport of [DESKTOP, PHONE]) {
   });
 }
 
-test("leftovers the account refuses stay in the browser, and the menu says so", async ({ page }) => {
+for (const answer of ["a 409", "no answer"]) test(`leftovers that get ${answer} from the account stay set aside, the menu says so, and the server's lists still load`, async ({ page }) => {
   const { profile, menu } = await askedAboutLeftover(page, DESKTOP);
-  await page.route("**/api/profile/merge", (route) => route.fulfill({ status: 409 }));
+  await page.route("**/api/profile/merge", (route) => (answer === "a 409" ? route.fulfill({ status: 409 }) : route.abort()));
   await menu.getByRole("button", { name: "Add to this account" }).click();
-  const status = menu.getByRole("status");
-  await expect(status).toContainText("not saved to your account yet");
-  await expect(menu).not.toContainText("Synced to your Google account");
+  await expect(menu.getByRole("status")).toContainText("could not be added to your account");
+  // Still there to be answered, and not among the account's own.
+  await expect(menu).toContainText("2 favourites or watched flights left");
   expect(profile.favorites.size).toBe(1);
-  expect((await storedLists(page))[LIST_KEYS[0]]).toContain(LEFT_AIRCRAFT.icao24);
-  // It says so whenever the menu is opened, until they are saved.
-  await page.keyboard.press("Escape");
-  await accountButton(page).click();
-  await expect(status).toContainText("not saved to your account yet");
+  const lists = await storedLists(page);
+  expect(lists[LEFT_KEY]).toContain(LEFT_AIRCRAFT.icao24);
+  expect(lists[LIST_KEYS[0]]).not.toContain(LEFT_AIRCRAFT.icao24);
 
-  await page.unroute("**/api/profile/merge");
+  // Another device changes the account; the next load here shows it.
+  profile.favorites.clear();
+  profile.favorites.set(`aircraft|${target.icao24}`, { kind: "aircraft", itemKey: target.icao24, data: { ...AIRCRAFT, icao24: target.icao24 } });
   await page.reload();
   await ready(page);
-  await expect.poll(() => profile.favorites.size).toBe(2);
+  await expect(menu).toContainText("2 favourites or watched flights left");
+  await expect.poll(async () => (await storedLists(page))[LIST_KEYS[0]]).toContain(target.icao24);
+  expect((await storedLists(page))[LIST_KEYS[0]]).not.toContain(AIRCRAFT.icao24);
+
+  await page.unroute("**/api/profile/merge");
+  await menu.getByRole("button", { name: "Add to this account" }).click();
+  await expect.poll(() => [...profile.favorites.keys()].sort()).toEqual([target, LEFT_AIRCRAFT].map((a) => `aircraft|${a.icao24}`).sort());
+  await expect.poll(async () => (await storedLists(page))[LEFT_KEY]).toBeUndefined();
   await accountButton(page).click();
   await expect(menu).toContainText("Synced to your Google account");
   await expect(menu.locator(".profile-menu-status")).toBeEmpty();
+});
+
+test("adding leftovers does not bring back what was removed on another device", async ({ page }) => {
+  const { profile, menu } = await askedAboutLeftover(page, DESKTOP);
+  profile.favorites.clear();
+  profile.watched.clear();
+  await menu.getByRole("button", { name: "Add to this account" }).click();
+  await expect.poll(() => profile.favorites.size).toBeGreaterThan(0);
+  expect([...profile.favorites.keys()]).toEqual([`aircraft|${LEFT_AIRCRAFT.icao24}`]);
+  expect([...profile.watched.keys()].map((key) => key.split("|")[0])).toEqual(["SK1"]);
+  await expect(favoritesButton(page)).toHaveText("★ Favorites (1) ▼");
+  expect((await storedLists(page))[LIST_KEYS[0]]).not.toContain(AIRCRAFT.icao24);
+});
+
+for (const viewport of [DESKTOP, PHONE]) {
+  test(`a sync finishing while the account menu is open at ${viewport.width}px leaves the focus where it was`, async ({ page }) => {
+    const { menu } = await askedAboutLeftover(page, viewport);
+    const button = menu.getByRole("button", { name: "No, remove from this browser" });
+    await button.focus();
+    // Marks the elements, so that the check cannot pass before the menu was rebuilt.
+    const rebuilt = async () => {
+      await button.evaluate((el) => el.setAttribute("data-old", ""));
+      await page.evaluate(() => window.dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true })));
+      await expect(menu.locator("[data-old]")).toHaveCount(0);
+    };
+    await rebuilt();
+    await expect(button).toBeFocused();
+
+    // The control with the focus is gone after this one: the close button has it instead.
+    await page.evaluate((key) => localStorage.removeItem(key), LEFT_KEY);
+    await rebuilt();
+    await expect(button).toHaveCount(0);
+    await expect(menu.getByRole("button", { name: "Close" })).toBeFocused();
+  });
+}
+
+test("signing out twice after the session died keeps what an earlier person left", async ({ page }) => {
+  const { profile, menu } = await askedAboutLeftover(page, DESKTOP);
+  await menu.getByRole("button", { name: "Close" }).click();
+  let writes = 0;
+  await page.route("**/api/profile/favorite*", (route) => {
+    writes++;
+    return route.fulfill({ status: profile.signedIn ? 503 : 401 });
+  });
+  await openDossier(page);
+  await favoriteToggle(page).click();
+  await expect.poll(() => writes).toBe(1);
+  profile.signedIn = false;
+
+  await signOut(page);
+  await expect(signInMenu(page)).toContainText("Your session had ended before some changes were saved.");
+  expect((await storedLists(page))[LEFT_KEY]).toContain(target.icao24);
+  await signInMenu(page).getByRole("button", { name: "Sign out" }).click();
+  await expect(signInMenu(page)).toBeHidden();
+  const lists = await storedLists(page);
+  expect(Object.keys(lists)).toEqual([LEFT_KEY]);
+  expect(lists[LEFT_KEY]).toContain(LEFT_AIRCRAFT.icao24);
+  expect(lists[LEFT_KEY]).toContain("SK1");
+  expect(lists[LEFT_KEY]).not.toContain(target.icao24);
+});
+
+test("signing out when somebody else has signed in since says so, and signs nobody out", async ({ page }) => {
+  const profile = await mockSignIn(page, LISTS);
+  await boot(page, DESKTOP);
+  await expect(accountButton(page)).toHaveAccessibleName("Account: signed in with Google");
+  profile.account = "tag-b";
+  profile.favorites.clear();
+  profile.watched.clear();
+  await signOut(page);
+  const menu = page.getByRole("dialog", { name: "Signed in with Google" });
+  await expect(menu.getByRole("status")).toContainText("Somebody else has signed in here");
+  expect(profile.signedIn).toBe(true);
+  await expect(favoritesButton(page)).toHaveText("★ Favorites ▼");
 });
 
 test("a favourite added in another tab survives a change in this one", async ({ page, context }) => {

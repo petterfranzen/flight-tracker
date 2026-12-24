@@ -35,8 +35,8 @@
  *   what is queued first, and drops it only when told to.
  * - Two people may use this browser, one after the other, with several tabs
  *   open. The server names each account by an opaque tag (TAG_KEY). An answer
- *   to a request made before the account here changed is not used, a write says
- *   which account it is for (the server refuses it, 412, in another's session),
+ *   to a request made before the account here changed is not used, a write or a
+ *   sign-out says which account it is for (the server refuses it, 412, in another's session),
  *   and a tag other than the stored one ends the old account's session here
  *   before the new one starts.
  */
@@ -120,6 +120,10 @@ let mismatch = false;
 let confirmed = false;
 /** A sign-out or an account deletion is waiting for its answer. */
 let ending = false;
+/** Leftovers the person signed in to `account` wants in it: the running sync() merges them. */
+let adding: { account: string | null; items: ProfileSnapshot; taken: boolean } | null = null;
+/** The leftovers from before the last signOutRemote(): not that person's to discard. */
+let earlierLeftovers: ProfileSnapshot = { favorites: [], watched: [] };
 /** The running initProfile(). No write is sent during it: one accepted after its GET would be missing from the lists it adopts. */
 let syncing: Promise<boolean> | null = null;
 let onChange: () => void = () => {};
@@ -179,33 +183,44 @@ export function signedInProvider(): string | null {
 /**
  * Sends the queued writes, then POST /api/auth/logout. "done" once the session
  * is gone here (a 401 counts); "unsaved" when some writes could not be sent and
- * `discard` does not say to drop them. The session may turn out to have ended
- * already: isSignedIn() tells.
+ * `discard` does not say to drop them; "changed" when somebody else turns out
+ * to have signed in here since, and nobody was signed out. The session may turn
+ * out to have ended already: isSignedIn() tells.
  */
-export async function signOutRemote(discard = false): Promise<"done" | "unsaved" | "failed"> {
+export async function signOutRemote(discard = false): Promise<"done" | "unsaved" | "changed" | "failed"> {
+  const who = account;
+  const changedHands = () => who !== null && signedIn && account !== who;
+  if (!discard) earlierLeftovers = leftovers();
   await syncing;
+  if (changedHands()) return "changed";
   if (!discard) {
     const queued = loadQueue().length > 0;
     await flush();
+    // A write refused as another account's: the sync it started finds out whose session this is.
+    if (mismatch) await syncing;
+    if (changedHands()) return "changed";
     // The per-flight notification settings name the account's flights.
     if (!signedIn) saveNotifyState({});
     if (loadQueue().length > 0 || (queued && !signedIn)) return "unsaved";
   }
   if (!signedIn) {
-    if (discard) write(LEFT_KEY, null);
+    if (discard) {
+      const earlier = itemIds(earlierLeftovers);
+      saveLeftovers(filterItems(leftovers(), (id) => earlier.has(id)));
+    }
     return "done";
   }
-  return (await endSession("POST", "/api/auth/logout")) ? "done" : "failed";
+  return endSession("POST", "/api/auth/logout");
 }
 
 /** DELETE /api/profile: the server rows go, and the account's lists here with them. */
 export async function deleteAccount(): Promise<boolean> {
   await syncing;
-  return endSession("DELETE", "/api/profile");
+  return (await endSession("DELETE", "/api/profile")) === "done";
 }
 
 /** Ends the session on request: what is queued by now is dropped, and a change made while the server answers is set aside. */
-async function endSession(method: "POST" | "DELETE", url: string): Promise<boolean> {
+async function endSession(method: "POST" | "DELETE", url: string): Promise<"done" | "changed" | "failed"> {
   const dropped = new Set(loadQueue().map((w) => w.id));
   const asked = moment();
   // A merge that was never answered may still have been done: ask what the account has.
@@ -217,15 +232,16 @@ async function endSession(method: "POST" | "DELETE", url: string): Promise<boole
   // Somebody else has signed in here since, in another tab: what is stored is theirs.
   if (res?.status === 412 || (storedTag() !== null && outdated(asked))) {
     void initProfile();
-    return method === "POST" && res?.ok === true;
+    if (method === "POST" && res?.ok) return "done";
+    return res?.status === 412 || storedTag() !== asked.tag ? "changed" : "failed";
   }
   // Signed out already will do for a sign-out, but nothing was deleted.
   if (res?.status === 401 && method === "DELETE") signOut();
-  if (!res || (!res.ok && (res.status !== 401 || method === "DELETE"))) return false;
+  if (!res || (!res.ok && (res.status !== 401 || method === "DELETE"))) return "failed";
   saveQueue(loadQueue().filter((w) => !dropped.has(w.id)));
   saveNotifyState({});
   signOut();
-  return true;
+  return "done";
 }
 
 /** How many favourites and watched flights an ended session left in this browser that no account has. */
@@ -239,28 +255,24 @@ export function hasUnmerged(): boolean {
   return signedIn && !syncing && !hasMerged() && localSnapshot().favorites.length + localSnapshot().watched.length > 0;
 }
 
-/** The signed-in person's answer about the leftovers: into this account, or gone. False when the account did not take them. */
+/**
+ * The signed-in person's answer about the leftovers: into this account, or
+ * gone. False when the account did not take them; they then stay set aside.
+ */
 export async function takeLeftovers(add: boolean): Promise<boolean> {
   await syncing;
   if (!signedIn) return !add;
-  const left = leftovers();
-  write(LEFT_KEY, null);
   if (!add) {
+    write(LEFT_KEY, null);
     onChange();
     return true;
   }
-  // As at a first sign-in: put them in the lists here, and merge those.
-  if (hasMerged()) noteAccountItems(localSnapshot());
-  setSaveListener(null);
-  adopt(union(localSnapshot(), left));
-  setSaveListener(writeThrough);
-  writeMarker(false);
-  const synced = initProfile();
-  // Now, not when that is answered: a change made meanwhile is written from
-  // the app's own copy of the lists, which has to hold these.
-  onChange();
-  await synced;
-  return hasMerged();
+  if (leftoverCount() === 0) return true;
+  const asked = { account, items: leftovers(), taken: false };
+  adding = asked;
+  await initProfile();
+  adding = null;
+  return asked.taken;
 }
 
 /**
@@ -323,6 +335,20 @@ async function syncOnce(): Promise<boolean | null> {
     }
     // Else signed in, but the server did not take the local lists (a 409 is a
     // size cap) or did not answer: keep them as the cache and merge again next load.
+  }
+  // Only the leftovers: the lists here may hold what was removed elsewhere since.
+  // Refused or unanswered, they stay set aside, and the server's lists are used all the same.
+  if (adding && adding.account === tag && hasMerged()) {
+    asked = moment();
+    const res = await send("POST", "/api/profile/merge", adding.items, true, tag);
+    const merged = await snapshotOf(res);
+    if (res?.status === 401 || res?.status === 412 || outdated(asked, tag)) return null;
+    if (merged) {
+      const added = itemIds(adding.items);
+      saveLeftovers(filterItems(leftovers(), (id) => !added.has(id)));
+      adding.taken = true;
+      lists = merged;
+    }
   }
   // Writes still queued (offline, or a 5xx, before this load) are newer than
   // the server's lists: apply them on top so the cache keeps them until replayed.
@@ -423,8 +449,7 @@ function signOut(): void {
   setSignedOut();
   if (hadSession) {
     const unsaved = withQueued(merged ? NOTHING : withoutAccountItems(localSnapshot()), loadQueue());
-    const left = union(leftovers(), unsaved);
-    write(LEFT_KEY, left.favorites.length + left.watched.length > 0 ? JSON.stringify(left) : null);
+    saveLeftovers(union(leftovers(), unsaved));
     adopt(NOTHING);
     // The per-flight notification settings name the account's flights.
     saveNotifyState({});
@@ -447,9 +472,13 @@ function filterItems(s: ProfileSnapshot, keep: (id: string) => boolean): Profile
   return { favorites: s.favorites.filter((f) => keep(favoriteId(f))), watched: s.watched.filter((w) => keep(watchedId(w))) };
 }
 
+function itemIds(s: ProfileSnapshot): Set<string> {
+  return new Set([...s.favorites.map(favoriteId), ...s.watched.map(watchedId)]);
+}
+
 /** `a`, then what only `b` has. */
 function union(a: ProfileSnapshot, b: ProfileSnapshot): ProfileSnapshot {
-  const has = new Set([...a.favorites.map(favoriteId), ...a.watched.map(watchedId)]);
+  const has = itemIds(a);
   const more = filterItems(b, (id) => !has.has(id));
   return { favorites: [...a.favorites, ...more.favorites], watched: [...a.watched, ...more.watched] };
 }
@@ -457,6 +486,10 @@ function union(a: ProfileSnapshot, b: ProfileSnapshot): ProfileSnapshot {
 function leftovers(): ProfileSnapshot {
   const left = read<ProfileSnapshot>(LEFT_KEY);
   return Array.isArray(left?.favorites) && Array.isArray(left?.watched) ? left : NOTHING;
+}
+
+function saveLeftovers(left: ProfileSnapshot): void {
+  write(LEFT_KEY, left.favorites.length + left.watched.length > 0 ? JSON.stringify(left) : null);
 }
 
 function accountItems(): string[] {
