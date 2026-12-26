@@ -102,8 +102,8 @@ async function open(page: import("@playwright/test").Page, clusters: ReturnType<
 }
 
 // The boot screen waves itself away on its own timers (bootScreen.ts), which
-// a frozen clock holds. Its dismiss timer is only scheduled once the first
-// data and the basemap are in, which can land after a single runFor on a
+// a frozen clock holds. Its fade only starts once the first data and the
+// basemap are in, which can land after a single runFor on a
 // busy machine, so keep running the clock until the screen is gone.
 async function dismissBootScreen(page: Page) {
   await expect(async () => {

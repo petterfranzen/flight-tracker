@@ -43,6 +43,7 @@ import * as pointPick from "./ui/pointPick";
 import * as profileMenu from "./ui/profileMenu";
 import * as installPrompt from "./ui/installPrompt";
 import * as dossierPanel from "./ui/dossierPanel";
+import * as panelHistory from "./ui/panelHistory";
 import * as bootScreen from "./ui/bootScreen";
 import * as resumeDialog from "./ui/resumeDialog";
 import * as webglNotice from "./ui/webglNotice";
@@ -462,6 +463,7 @@ function mountUi(shell: Shell, store: AppStore, map: FlightMap, traffic: Traffic
   bootScreen.mount(shell.bootScreenRoot, store);
   resumeDialog.mount(shell.resumeDialogRoot, store);
   dossierPanel.mount(shell.dossierRoot, store);
+  panelHistory.mount(store); // Back closes the open panel
   watchToast.mount(shell.watchToastRoot, store);
 
   // Tracked-chip: inline (not a separate component in the original either).

@@ -3,7 +3,7 @@ import { clickLocate, locateToastText, mapCentre, mockFlightApi, renderedUserLoc
 
 /**
  * "Go to my location" (section9-hq#263): the control-stack button asks the
- * browser for the position, flies the map there (app zoom ~11) and marks it
+ * browser for the position, flies the map there (app zoom ~8) and marks it
  * with a GL dot — read through the adapter (renderedUserLocation/mapCentre),
  * never a DOM selector, like the plane and airport specs.
  *
@@ -32,13 +32,13 @@ test("the button centres the map on the mocked position and draws the dot", asyn
 
   await clickLocate(page);
 
-  // The camera lands on the position at a nearby-traffic zoom, and the dot is
+  // The camera lands on the position at a regional zoom, not down in an empty map, and the dot is
   // on screen there.
   await expect.poll(async () => (await mapCentre(page)).lat, { timeout: 60_000, message: "map centred on the user" }).toBeCloseTo(MADRID.latitude, 1);
   const centre = await mapCentre(page);
   expect(centre.lon).toBeCloseTo(MADRID.longitude, 1);
-  expect(centre.zoom).toBeGreaterThanOrEqual(10);
-  expect(centre.zoom).toBeLessThanOrEqual(12);
+  expect(centre.zoom).toBeGreaterThanOrEqual(7.5);
+  expect(centre.zoom).toBeLessThanOrEqual(8.5);
 
   const dot = await renderedUserLocation(page);
   expect(dot, "the you-are-here dot is drawn").not.toBeNull();
