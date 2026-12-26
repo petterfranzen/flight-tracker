@@ -1,56 +1,77 @@
 import type { AppStore } from "../state/appState";
+import { closeTopModal, modalCount, onModalsChange } from "./a11y";
 
-/** Marks the history entry that stands for an open panel. */
-const MARK = "panelOpen";
+/** On a history entry: how many layers were open above the map when it was made. */
+const DEPTH = "openLayers";
 
-function onPanelEntry(): boolean {
-  return (history.state as Record<string, unknown> | null)?.[MARK] === true;
+function entryDepth(): number {
+  const depth = (history.state as Record<string, unknown> | null)?.[DEPTH];
+  return typeof depth === "number" ? depth : 0;
 }
 
 /**
- * The browser's (or phone's) Back closes the open aircraft or airport panel
- * instead of leaving the app. While a panel is open there is one extra history
- * entry, however many selections replace each other in it; Back pops it, and
- * closing the panel any other way pops it too, so no dead step is left behind.
+ * The browser's (or phone's) Back closes what lies on top instead of leaving
+ * the app: first a modal (a phone drawer, the resume dialog), then the open
+ * aircraft or airport panel. There is one extra history entry per open layer,
+ * however many selections replace each other in the panel; Back pops one, and
+ * closing a layer any other way pops it too, so no dead step is left behind.
  *
  * `sync` makes the two agree, whichever changed. It also clears an entry with
- * no panel: a reload with a panel open, or Forward after Back closed one.
+ * no layer: a reload with a panel open, or Forward after Back closed one.
  */
 export function mount(store: AppStore): void {
-  // history.back() lands later, as a popstate; until then history.state is still the old entry's.
+  // history.go() lands later, as a popstate; until then history.state is still the old entry's.
   let goingBack = false;
   let queued = false;
 
   const panelOpen = (): boolean => store.get("selectedId") !== null || store.get("airportDossier") !== null;
+  const layers = (): number => modalCount() + (panelOpen() ? 1 : 0);
+
+  /** Modals lie over the panel, so the panel is on top only once they are gone. */
+  function closeTopLayer(): void {
+    if (modalCount() > 0) {
+      closeTopModal();
+      return;
+    }
+    if (store.get("selectedId") !== null) store.get("closeAircraftPanel")();
+    if (store.get("airportDossier") !== null) store.get("closeAirportPanel")();
+  }
+
+  function closeDownTo(depth: number): void {
+    for (let open = layers(); open > depth; open = layers()) {
+      closeTopLayer();
+      if (layers() >= open) return; // a layer that won't close: sync puts its entry back
+    }
+  }
 
   function sync(): void {
     queued = false;
     if (goingBack) return;
-    const open = panelOpen();
-    if (open === onPanelEntry()) return;
-    if (open) {
-      history.pushState({ ...history.state, [MARK]: true }, "");
-    } else {
+    const open = layers();
+    for (let depth = entryDepth() + 1; depth <= open; depth++) {
+      history.pushState({ ...history.state, [DEPTH]: depth }, "");
+    }
+    if (entryDepth() > open) {
       goingBack = true;
-      history.back();
+      history.go(open - entryDepth());
     }
   }
 
-  // Going from an airport to an aircraft (or back) clears one slot before it
-  // sets the other: look only once both are in.
-  store.subscribeMany(["selectedId", "airportDossier"], () => {
+  // One change can close a layer and open another (a drawer for another
+  // drawer, a search hit for its panel, an airport for an aircraft): look only
+  // once it is done.
+  function queueSync(): void {
     if (queued) return;
     queued = true;
     queueMicrotask(sync);
-  });
+  }
+  store.subscribeMany(["selectedId", "airportDossier"], queueSync);
+  onModalsChange(queueSync);
 
   window.addEventListener("popstate", () => {
     const ownBack = goingBack;
     goingBack = false;
-    if (!ownBack && !onPanelEntry()) {
-      if (store.get("selectedId") !== null) store.get("closeAircraftPanel")();
-      if (store.get("airportDossier") !== null) store.get("closeAirportPanel")();
-    }
+    if (!ownBack) closeDownTo(entryDepth());
     sync();
   });
 
