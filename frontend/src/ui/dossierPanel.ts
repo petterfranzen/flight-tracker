@@ -266,6 +266,12 @@ function favoriteHint(route: RouteInfo): string {
 const favoriteToggleClass = (active: boolean): string =>
   `details-panel-favorite-toggle${active ? " details-panel-favorite-toggle--active" : ""}`;
 
+/** The collapsed phone sheet's route line, when both ends are known; the full Origin/Destination fields replace it elsewhere (FlightMap.css). */
+function routeLine(route: RouteInfo): HTMLElement | null {
+  if (!route.known) return null;
+  return h("p", { className: "details-panel-route" }, h("span", { className: "visually-hidden" }, "Route "), route.label);
+}
+
 function favoriteToggles(store: AppStore, selectedPos: SelectedPosition, route: RouteInfo): HTMLElement {
   const aircraftFavorited = isAircraftFavorited(store.get("favoriteAircraft"), selectedPos.icao24);
   const aircraftToggle = h(
@@ -315,6 +321,7 @@ function renderAircraftPanel(store: AppStore): { panel: HTMLElement; updatedLine
     eyebrow: "Aircraft Details",
     body: [
       heading(selectedPos.callsign?.trim() || selectedPos.icao24.toUpperCase()),
+      routeLine(route),
       focusButton,
       favoriteToggles(store, selectedPos, route),
       h("p", { className: "details-panel-favorite-hint" }, favoriteHint(route)),

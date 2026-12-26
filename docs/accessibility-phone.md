@@ -22,6 +22,8 @@ an `aria-label`; the gaps were behaviour, not naming:
   stands down while a modal panel is open, so one keypress never closes two
   things. The search box already closed its own dropdown on Escape, and still
   does.
+- Back (the phone's button or gesture, or the browser's) closes the open aircraft
+  or airport panel before it leaves the app (`ui/panelHistory.ts`).
 - The focus ring was only drawn for `a` and `button`; it now covers `input`,
   `select`, `textarea` and anything with a `tabindex` as well. Tokens only
   (`--color-focus`), no new colours.

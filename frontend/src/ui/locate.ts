@@ -15,8 +15,8 @@ import "../components/Locate.css";
  * logged or stored.
  */
 
-/** App zoom units (see map/map.ts): near enough that the traffic around the user is on screen. */
-const LOCATE_ZOOM = 11;
+/** App zoom units (see map/map.ts): the region around the user. Closer in (11 before), the map there was often empty. */
+const LOCATE_ZOOM = 8;
 const GEO_TIMEOUT_MS = 10_000;
 const TOAST_MS = 6_000;
 

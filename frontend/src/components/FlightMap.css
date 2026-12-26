@@ -790,6 +790,10 @@ html.standalone .app-shell {
   font-size: 20px;
 }
 
+/* The collapsed phone sheet only (see the media query below): everywhere else
+   the Origin and Destination fields are on show. */
+.details-panel-route { display: none; }
+
 /* Only ever rendered while the tracked aircraft is actually off-screen
    (see FlightMap.tsx) — an accent color (not the muted favorite-toggle
    style right below) since, unlike those, it's asking to be noticed:
@@ -1029,7 +1033,7 @@ html.standalone .app-shell {
      converted to a bottom sheet instead — same content and
      functionality, just repositioned. Two states (collapsed/expanded,
      see .details-panel--expanded). Collapsed is a short peek sized to its
-     few lines (callsign, last update), so the map keeps most of the
+     few lines (callsign, route, last update), so the map keeps most of the
      screen for the plane and its trail; capped at a third in case those
      lines ever wrap. */
   .details-panel {
@@ -1155,12 +1159,20 @@ html.standalone .app-shell {
     min-height: 44px;
   }
 
-  /* The collapsed peek: the expand handle, the callsign and how fresh its
-     position is (plus "Focus plane" when it's off screen). The rest —
+  /* The collapsed peek: the expand handle, the callsign, the route when it is
+     known and how fresh the position is (plus "Focus plane" when it's off screen). The rest —
      the eyebrow, the favourite buttons and the ICAO line — comes with the
      expanded sheet. */
   .details-panel:not(.details-panel--expanded) :is(.details-panel-eyebrow, .details-panel-favorite-toggles, .details-panel-favorite-hint, .details-panel-meta--secondary) {
     display: none;
+  }
+
+  .details-panel:not(.details-panel--expanded) .details-panel-route {
+    display: block;
+    margin: 0 0 6px;
+    font-size: 15px;
+    font-weight: 600;
+    color: var(--color-text);
   }
 
   /* Replaces the desktop bottom Close button on mobile — top-right ✕ is
