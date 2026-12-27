@@ -1,4 +1,5 @@
 import type { FlightMap } from "../map/map";
+import { noteDeviceFix } from "../map/savedView";
 import { createUserLocationLayer } from "../map/userLocation";
 import { h } from "./h";
 import "../components/Locate.css";
@@ -12,7 +13,8 @@ import "../components/Locate.css";
  * (watchPosition) until a third tap or any pan of the map stops it.
  *
  * The position stays in the browser: it is never sent to the backend,
- * logged or stored.
+ * logged or stored, and the map view around it is not saved either
+ * (map/savedView.ts noteDeviceFix).
  */
 
 /** App zoom units (see map/map.ts): the region around the user. Closer in (11 before), the map there was often empty. */
@@ -103,6 +105,7 @@ export function mount(root: HTMLElement, map: FlightMap): () => void {
 
   function applyPosition(lat: number, lon: number, move: boolean): void {
     position = { lat, lon };
+    noteDeviceFix(position); // so the view around it is never saved
     layer.set(position);
     if (move) map.setView([lat, lon], LOCATE_ZOOM, { animate: true });
   }

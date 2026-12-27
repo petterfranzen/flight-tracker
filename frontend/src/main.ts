@@ -38,6 +38,8 @@ import * as scaleBar from "./ui/scaleBar";
 import * as flightSearch from "./ui/flightSearch";
 import * as favoritesPanel from "./ui/favoritesPanel";
 import * as watchToast from "./ui/watchToast";
+import * as flightResume from "./ui/flightResume";
+import { mountLastFlight } from "./selection/lastFlight";
 import * as legend from "./ui/legend";
 import * as locate from "./ui/locate";
 import * as pointPick from "./ui/pointPick";
@@ -475,7 +477,7 @@ function mountUi(shell: Shell, store: AppStore, map: FlightMap, traffic: Traffic
     () => (traffic.zoom >= CLUSTER_FETCH_MAX_ZOOM ? traffic.bounds : null), // zoomed out, the overview is thinned
   );
   favoritesPanel.mount(leftOverlayStack, store);
-  legend.mount(leftOverlayStack); // no store slots — its open/closed state is purely local (see ui/legend.ts)
+  legend.mount(leftOverlayStack, store);
   // "Go to my location" (section9-hq#263): asks the browser, flies the map
   // there and marks it with a GL dot. Nothing leaves the page.
   locate.mount(leftOverlayStack, map);
@@ -490,6 +492,8 @@ function mountUi(shell: Shell, store: AppStore, map: FlightMap, traffic: Traffic
   dossierPanel.mount(shell.dossierRoot, store);
   panelHistory.mount(store); // Back closes the open panel
   watchToast.mount(shell.watchToastRoot, store);
+  flightResume.mount(shell.watchToastRoot, store); // offers the flight open at the last visit
+  mountLastFlight(store); // after flightResume has read the stored one
 
   // Tracked-chip: inline (not a separate component in the original either).
   const trackedChip = createTrackedChip({ root: shell.trackedChipRoot, store });

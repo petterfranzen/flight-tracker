@@ -164,13 +164,20 @@ function returnFocus(container: HTMLElement, back: HTMLElement | null): void {
   if (!container.contains(back)) back.focus();
 }
 
+/** The field's listbox is in the document only while it is open (searchBox.ts). */
+function hasOpenList(field: EventTarget | null): boolean {
+  const listId = field instanceof HTMLInputElement ? field.getAttribute("aria-controls") : null;
+  return listId !== null && document.getElementById(listId) !== null;
+}
+
 /**
  * Escape closes a non-modal panel (a desktop side card). Returns a function
- * that detaches the listener.
+ * that detaches the listener. While the focused field has its list of options
+ * open, the key is the field's: it closes the list first.
  */
 export function closeOnEscape(onEscape: () => void): () => void {
   function onKeydown(e: KeyboardEvent): void {
-    if (e.key !== "Escape") return;
+    if (e.key !== "Escape" || hasOpenList(e.target)) return;
     consume(e);
     onEscape();
   }

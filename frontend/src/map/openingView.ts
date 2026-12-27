@@ -4,7 +4,7 @@ import { distanceM } from "./gatePlacement";
 import { looksDeserted, pickInitialView } from "./initialView";
 import { DEFAULT_VIEW, type FlightMap, type LatLon } from "./map";
 import { hasAirportNear, loadAirports } from "./nearAirport";
-import { clampInitialZoom, loadSavedView } from "./savedView";
+import { clampInitialZoom, loadSavedView, noteDeviceFix } from "./savedView";
 
 // Opening view (see applyOpeningView): how long boot waits for the world
 // summary, and the grid it asks for (coarse: a few hundred cells at most).
@@ -51,6 +51,7 @@ export function applyOpeningView(map: FlightMap, mapRoot: HTMLElement): Promise<
 
   const choose = async (): Promise<void> => {
     const fix = await fixRequest;
+    if (fix) noteDeviceFix(fix); // this visit still opens at the view read above
     if (movedSince(map, startCenter, startZoom)) return;
     if (saved) {
       if (fix) {

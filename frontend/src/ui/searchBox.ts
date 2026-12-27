@@ -15,6 +15,12 @@ export interface SearchBoxConfig {
   attach: (list: HTMLElement) => void;
   onChoose: (p: FlightPosition) => void;
   onEscape: () => void;
+  /**
+   * The input is a form field that also works on its own: the list only
+   * suggests. Nothing is preselected (Enter submits the form unless the arrow
+   * keys picked a row), and it is shown only when there is something in it.
+   */
+  suggestOnly?: boolean;
 }
 
 const ARROW_STEP: ReadonlyMap<string, number> = new Map([
@@ -44,8 +50,8 @@ function statusRow(text: string): HTMLElement {
 /**
  * One combobox of the flight-search panel: a text input, its debounced
  * query, and the results listbox with keyboard navigation. The airport box
- * is one; the flight-number field is a form instead (it searches the
- * schedule on submit, see flightSearch.ts).
+ * is one; the flight-number field is another, as suggestions only: its form
+ * searches the schedule on submit (see flightSearch.ts).
  */
 export class SearchBox {
   readonly input: HTMLInputElement;
@@ -84,6 +90,22 @@ export class SearchBox {
     this.activeIndex = -1;
   }
 
+  /** Closes the list and drops a query still on its way; the text stays. */
+  close(): void {
+    if (this.debounceTimer) clearTimeout(this.debounceTimer);
+    this.requestSeq++;
+    this.loading = false;
+    this.results = [];
+    this.open = false;
+    this.activeIndex = -1;
+    this.render();
+  }
+
+  /** The list is on screen. */
+  get showing(): boolean {
+    return this.open && this.query.trim().length > 0 && (!this.config.suggestOnly || this.results.length > 0);
+  }
+
   /** Writes the query back to the input if something else changed it. */
   syncInput(): void {
     if (this.input.value !== this.query) this.input.value = this.query;
@@ -94,20 +116,27 @@ export class SearchBox {
   }
 
   render(): void {
-    const showDropdown = this.open && this.query.trim().length > 0;
+    const showDropdown = this.showing;
     clear(this.list);
     if (showDropdown) this.fillList();
     else this.list.remove();
     this.syncStatus(showDropdown);
-    this.input.setAttribute("aria-expanded", String(showDropdown));
+    // aria-expanded belongs to a combobox; a plain text field has none.
+    if (!this.config.suggestOnly) this.input.setAttribute("aria-expanded", String(showDropdown));
     if (this.activeIndex >= 0 && showDropdown) this.input.setAttribute("aria-activedescendant", this.optionId(this.activeIndex));
     else this.input.removeAttribute("aria-activedescendant");
   }
 
   /** The hidden live region (#421): only its text changes, so it is announced. Empty while the dropdown is closed. */
   private syncStatus(showDropdown: boolean): void {
-    const statusText = (showDropdown && this.statusText()) || "";
+    const statusText = (showDropdown && (this.statusText() ?? this.suggestionCount())) || "";
     if (this.status.textContent !== statusText) this.status.textContent = statusText;
+  }
+
+  /** Suggestions come unasked beside a plain text field, so their arrival is announced. */
+  private suggestionCount(): string {
+    if (!this.config.suggestOnly) return "";
+    return this.results.length === 1 ? "1 suggestion" : `${this.results.length} suggestions`;
   }
 
   private optionId(i: number): string {
@@ -120,6 +149,8 @@ export class SearchBox {
     const seq = ++this.requestSeq;
     this.loading = trimmed.length > 0;
     if (!this.loading) this.results = [];
+    // Rows of the previous text stay until the new ones arrive, but none stays picked.
+    if (this.config.suggestOnly) this.activeIndex = -1;
     this.render();
     if (this.loading) this.debounceTimer = setTimeout(() => this.fetchResults(trimmed, seq), DEBOUNCE_MS);
   }
@@ -139,7 +170,7 @@ export class SearchBox {
   private setResults(seq: number, list: FlightPosition[]): void {
     if (seq !== this.requestSeq) return;
     this.results = list;
-    this.activeIndex = list.length > 0 ? 0 : -1;
+    this.activeIndex = list.length > 0 && !this.config.suggestOnly ? 0 : -1;
   }
 
   private onKeydown(e: KeyboardEvent): void {
@@ -149,6 +180,7 @@ export class SearchBox {
     }
     if (!this.open || this.results.length === 0) return;
     if (e.key === "Enter") {
+      if (this.config.suggestOnly && this.activeIndex < 0) return; // the form's submit
       e.preventDefault();
       this.config.onChoose(this.results[this.activeIndex] ?? this.results[0]);
       return;
@@ -156,7 +188,8 @@ export class SearchBox {
     const step = ARROW_STEP.get(e.key);
     if (step === undefined) return;
     e.preventDefault();
-    this.activeIndex = (this.activeIndex + step + this.results.length) % this.results.length;
+    const from = this.activeIndex < 0 && step < 0 ? 0 : this.activeIndex; // up from no row: the last one
+    this.activeIndex = (from + step + this.results.length) % this.results.length;
     this.render();
   }
 

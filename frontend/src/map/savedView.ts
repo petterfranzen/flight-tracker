@@ -1,7 +1,8 @@
 import { getMockPlaneCount } from "../api/mockFleet";
 import { ValueStore } from "../persist";
 import { INITIAL_ZOOM } from "./initialView";
-import type { FlightMap } from "./map";
+import { distanceM } from "./gatePlacement";
+import type { FlightMap, LatLon } from "./map";
 import { hasAirportNear, loadAirports } from "./nearAirport";
 
 /**
@@ -11,9 +12,11 @@ import { hasAirportNear, loadAirports } from "./nearAirport";
  * beat the Stockholm default). The order the opening view is chosen in lives in
  * map/openingView.ts `applyOpeningView`.
  *
- * Only the centre and zoom are kept, rounded: 0.01° of latitude is about a
- * kilometre, so a rounded centre is a map position, never the locate button's
- * GPS fix — locate.ts promises that position is never stored.
+ * Only the centre and zoom are kept, rounded to 0.01° (about a kilometre).
+ * The visitor's own location is never stored, not even rounded: a view centred
+ * near a position the device gave this page (noteDeviceFix: the locate button,
+ * or the opening view's rough fix) is not saved, and one already stored there
+ * is forgotten.
  *
  * Storage goes through persist.ts (ValueStore), so Safari's 7-day localStorage
  * purge is covered by the cookie copy and every access is already wrapped in
@@ -92,6 +95,23 @@ export function clampInitialZoom(zoom: number): number {
   return Math.max(zoom, INITIAL_ZOOM);
 }
 
+/** A view centred this near the device's own position says where the visitor is: not stored. */
+const DEVICE_FIX_RADIUS_M = 10_000;
+
+/** The last position the device gave this page. In memory only, never stored or sent. */
+let deviceFix: LatLon | null = null;
+
+function nearDeviceFix(view: LatLon): boolean {
+  return deviceFix !== null && distanceM(deviceFix, view) < DEVICE_FIX_RADIUS_M;
+}
+
+/** The device gave its position: from now on no view around it is saved, and a stored one there is forgotten. */
+export function noteDeviceFix(fix: LatLon): void {
+  deviceFix = fix;
+  const stored = store.load();
+  if (stored && nearDeviceFix(stored)) store.remove();
+}
+
 /**
  * Saves the view the user settles on. Only a view the user moved the map to
  * counts: a camera drive the app makes itself — a selected aircraft's flyTo, a
@@ -122,7 +142,7 @@ export function mountSavedView(map: FlightMap, isAircraftSelected: () => boolean
     timer = setTimeout(() => {
       timer = null;
       void loadAirports().then(() => {
-        if (hasAirportNear(centre.lat, centre.lon)) saveSavedView(centre.lat, centre.lon, zoom);
+        if (hasAirportNear(centre.lat, centre.lon) && !nearDeviceFix(centre)) saveSavedView(centre.lat, centre.lon, zoom);
       });
     }, SAVE_DEBOUNCE_MS);
   });
