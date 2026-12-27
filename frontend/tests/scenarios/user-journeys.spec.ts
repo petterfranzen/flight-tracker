@@ -121,9 +121,17 @@ test.describe("user journeys @scenario", () => {
     });
     await h.step(`click ${first} in favourites`, () => page.locator(".favorites-panel-item-select", { hasText: first }).click());
     await expectCentredOn(page, h, first, "after clicking the favourite");
-    const drawn = (await planeMarkers(page)).find((m) => m.callsign === first)!;
-    const truth = h.world.positionAt(h.world.byCallsign(first)!);
-    expect(Math.hypot(drawn.lat - truth.lat, drawn.lon - truth.lon), "favourite drawn at its true position").toBeLessThan(POSITION_TOLERANCE_DEG);
+    // Polled: a single sample can land just before the next push is drawn.
+    await expect
+      .poll(
+        async () => {
+          const drawn = (await planeMarkers(page)).find((m) => m.callsign === first);
+          const truth = h.world.positionAt(h.world.byCallsign(first)!);
+          return drawn ? Math.hypot(drawn.lat - truth.lat, drawn.lon - truth.lon) : Infinity;
+        },
+        { message: "favourite drawn at its true position" },
+      )
+      .toBeLessThan(POSITION_TOLERANCE_DEG);
   });
 
   test("search by flight number and by airport (KLR / Kalmar / ESMQ)", async ({ page }, testInfo) => {
