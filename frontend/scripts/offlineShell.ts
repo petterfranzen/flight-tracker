@@ -16,10 +16,30 @@ function belongsInShell(file: string): boolean {
 }
 
 /**
- * Writes the list of built files into the service worker (public/sw.js), with
- * a version hashed from their content. Any change to the app therefore changes
- * sw.js, which is what makes a browser install the new shell.
+ * Writes the list of built files into the service worker in `dir`, with a
+ * version hashed from their content and the worker's own. Any change to the
+ * app therefore changes sw.js, which is what makes a browser install the new
+ * shell; and a change to the worker alone still gets a cache of its own, so
+ * installing it never touches the one in use.
  */
+export function writeShell(dir: string): void {
+  const files = readdirSync(dir, { recursive: true, withFileTypes: true })
+    .filter((entry) => entry.isFile())
+    .map((entry) => join(entry.parentPath, entry.name).slice(dir.length + 1).replaceAll("\\", "/"))
+    .filter(belongsInShell)
+    .sort();
+
+  const worker = join(dir, WORKER);
+  const source = readFileSync(worker, "utf8");
+  if (!source.includes(PLACEHOLDER)) throw new Error(`offline-shell: ${WORKER} has no "${PLACEHOLDER}" line`);
+
+  const hash = createHash("sha256").update(source);
+  for (const file of files) hash.update("\0").update(file).update("\0").update(readFileSync(join(dir, file)));
+  const shell = { version: hash.digest("hex").slice(0, 16), files: files.map((file) => PAGES[file] ?? `/${file}`) };
+  writeFileSync(worker, source.replace(PLACEHOLDER, `const SHELL = ${JSON.stringify(shell)};`));
+}
+
+/** Runs writeShell at the end of every build. */
 export function offlineShell(): Plugin {
   return {
     name: "offline-shell",
@@ -29,20 +49,7 @@ export function offlineShell(): Plugin {
       order: "post",
       handler({ dir }) {
         if (!dir) throw new Error("offline-shell: no output directory");
-        const files = readdirSync(dir, { recursive: true, withFileTypes: true })
-          .filter((entry) => entry.isFile())
-          .map((entry) => join(entry.parentPath, entry.name).slice(dir.length + 1).replaceAll("\\", "/"))
-          .filter(belongsInShell)
-          .sort();
-
-        const hash = createHash("sha256");
-        for (const file of files) hash.update(file).update("\0").update(readFileSync(join(dir, file)));
-        const shell = { version: hash.digest("hex").slice(0, 16), files: files.map((file) => PAGES[file] ?? `/${file}`) };
-
-        const worker = join(dir, WORKER);
-        const source = readFileSync(worker, "utf8");
-        if (!source.includes(PLACEHOLDER)) throw new Error(`offline-shell: ${WORKER} has no "${PLACEHOLDER}" line`);
-        writeFileSync(worker, source.replace(PLACEHOLDER, `const SHELL = ${JSON.stringify(shell)};`));
+        writeShell(dir);
       },
     },
   };

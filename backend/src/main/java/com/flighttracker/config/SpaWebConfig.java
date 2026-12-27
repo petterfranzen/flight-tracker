@@ -6,11 +6,13 @@ import org.springframework.core.io.ClassPathResource;
 import org.springframework.core.io.Resource;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.http.CacheControl;
+import org.springframework.util.DigestUtils;
 import org.springframework.web.servlet.config.annotation.ResourceHandlerRegistry;
 import org.springframework.web.servlet.config.annotation.WebMvcConfigurer;
 import org.springframework.web.servlet.resource.PathResourceResolver;
 
 import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.util.concurrent.TimeUnit;
 
 /**
@@ -58,11 +60,26 @@ public class SpaWebConfig implements WebMvcConfigurer {
         // rather than serving a stale index.html from its local cache,
         // which matters here specifically because index.html is what
         // references the current build's hashed asset filenames.
+        //
+        // Compared by content (ETag), never by time: every file in the jar
+        // carries the jar's own time, so after a rollback to an older jar
+        // "changed since?" is answered no, and browsers keep the newer
+        // build's page and service worker.
         registry.addResourceHandler("/**")
                 .addResourceLocations("classpath:/static/")
                 .setCacheControl(CacheControl.noCache())
+                .setUseLastModified(false)
+                .setEtagGenerator(SpaWebConfig::contentETag)
                 .resourceChain(true)
                 .addResolver(new SpaFallbackResourceResolver());
+    }
+
+    private static String contentETag(Resource resource) {
+        try {
+            return '"' + DigestUtils.md5DigestAsHex(resource.getContentAsByteArray()) + '"';
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
     }
 
     private static final class SpaFallbackResourceResolver extends PathResourceResolver {

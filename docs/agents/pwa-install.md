@@ -12,7 +12,7 @@ real phone, and the production settings that matter.
 | Icons | `frontend/public/icons/` | 192, 512, maskable 512, apple-touch-icon 180. Generated from the map's own plane dart (`PLANE_PATH` in `src/map/planes.ts`) by `npm run icons` (`scripts/generate-pwa-icons.mjs`). Re-run it if the mark or the cyberpunk tokens change. |
 | iOS meta tags | `frontend/index.html` | `viewport-fit=cover`, `apple-mobile-web-app-capable`, apple-touch-icon, `theme-color`. No `apple-mobile-web-app-status-bar-style`: iOS 26.1+ deprecated `black-translucent` and draws a dark scrim over the status-bar area of an installed app, so the bar is left at its default (opaque, theme-coloured) style. |
 | Service worker | `frontend/public/sw.js` | Keeps the app's own built files so it opens without a network (see below), satisfies Chrome's install-prompt requirement (a worker with a fetch handler must control the page) and gives #82's notifications `registration.showNotification()` on Android / installed iOS. Never touches `/api`, sign-in or map tiles. |
-| File list for the worker | `frontend/scripts/offlineShell.ts` | Vite plugin: at the end of a build it writes the list of files, and a version hashed from their content, into `dist/sw.js`. On the dev server the list is empty and the worker keeps nothing. |
+| File list for the worker | `frontend/scripts/offlineShell.ts` | Vite plugin: at the end of a build it writes the list of files, and a version hashed from their content and the worker's own, into `dist/sw.js`. On the dev server the list is empty and the worker keeps nothing. |
 | Offline banner | `frontend/src/api/reachability.ts` + `src/ui/offlineBanner.ts` | "You're offline" / "Can't reach the flight server", while it lasts. A failed request is only a suspicion; `/api/health` settles it, asked again every 10 s. Once it answers, the map catches up by itself. |
 | Install UI | `frontend/src/ui/installPrompt.ts` + `src/components/InstallPrompt.css` | Bottom-centre pill: "Install app" after `beforeinstallprompt` (Android/desktop Chrome), or the one-line Share > Add to Home Screen hint on iOS Safari. Dismissable and remembered in `localStorage`; hidden when already standalone and while a drawer/dossier is open. |
 | Tests | `frontend/tests/pwa.spec.ts` | Manifest fields + every icon resolves as PNG; document links and iOS meta tags; worker registers, and keeps nothing on the dev server; install pill appears only after the event and remembers a dismissal; iOS hint; hidden in standalone. |
@@ -49,9 +49,26 @@ browser's next visit the new worker deletes everything that was kept and lets
 every request through untouched; installing and notifications still work. Don't
 delete `sw.js` or its registration instead: that leaves the old worker running
 on devices that already have it. On one device, clearing the site's data does
-the same. (Rolling back to a jar from before the offline shell also works: its
-worker keeps nothing and intercepts nothing, though the unused files stay until
-the site's data is cleared.)
+the same.
+
+### What a rollback does to the worker
+
+The page itself comes from the server, so an online visitor gets the
+rolled-back build at the next load. The worker follows because the server
+compares `sw.js` and the pages by content (`ETag`, `SpaWebConfig`), not by the
+jar's time:
+
+- **Browser last loaded a build with that `ETag`:** the next load installs the
+  rolled-back build's worker and files, whichever jar it is. A jar from before
+  the offline shell (#359) brings a worker that keeps nothing and intercepts
+  nothing; the unused files stay until the site's data is cleared.
+- **Browser last loaded an older build, #359's included:** those were sent with
+  the jar's time only. If the rolled-back jar is also from then, it answers
+  "not modified" to its own older time, and the newer worker stays, with its
+  kept copy, until a newer jar is deployed.
+
+So after a bad worker, check that the jar rolled back from is one with the
+`ETag`. If it isn't, deploy a new build with the fix or the switch above.
 
 ## Manual check list for Petter
 
@@ -111,7 +128,8 @@ dossier panel, full-screen drawers, dock, and MapLibre's bottom controls).
    rename it and register a servlet MIME mapping for `webmanifest` →
    `application/manifest+json` first.
 2. **No-cache headers.** `SpaWebConfig` serves `/**` with `CacheControl.noCache()`
-   and `/assets/**` immutable. That covers `/sw.js` and `/manifest.json`, so a
+   with an `ETag` of the content and no `Last-Modified` (see "What a rollback does
+   to the worker"), and `/assets/**` immutable. That covers `/sw.js` and `/manifest.json`, so a
    deploy's worker and manifest are revalidated on the next load. Do not add a
    long cache for either.
 3. **Cloudflare Tunnel.** The app is served at the tunnel root, so `scope: "/"`

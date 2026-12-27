@@ -69,12 +69,15 @@ test.describe("PWA installability", () => {
     await mockFlightApi(page);
     await page.goto("/");
 
-    const state = await page.evaluate(async () => {
+    const scope = await page.evaluate(async () => {
       const registration = await navigator.serviceWorker.ready;
-      return { scope: registration.scope, active: registration.active?.state ?? null };
+      return registration.scope;
     });
-    expect(state.scope).toBe(`${DEV_URL}/`);
-    expect(state.active).toBe("activated");
+    expect(scope).toBe(`${DEV_URL}/`);
+    // `ready` settles while the worker is still activating.
+    await expect
+      .poll(() => page.evaluate(async () => (await navigator.serviceWorker.getRegistration())?.active?.state))
+      .toBe("activated");
 
     // A kept copy here would hide edits; the file list is written by the build only.
     expect(await page.evaluate(() => caches.keys())).toEqual([]);
