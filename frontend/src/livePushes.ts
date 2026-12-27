@@ -49,12 +49,18 @@ export function createLivePushes(deps: LivePushesDeps): LivePushes {
     return inBounds(padBounds(traffic.bounds, RENDER_MARGIN), p.latitude, p.longitude);
   }
 
+  // A plane this map already has is followed out of the drawn area: ignoring the
+  // report that takes it out left it standing still inside the edge.
+  function isKnown(p: LiveMarker): boolean {
+    return traffic.zoom >= CLUSTER_FETCH_MAX_ZOOM && (traffic.positions.has(p.icao24) || traffic.arrivals.has(p.icao24));
+  }
+
   function onLivePush(p: FlightPosition): void {
     // The server filters by the last viewport *anyone* reported (one shared
     // viewport, see ViewportService) — keep only what this map is showing
-    // as individual markers, plus the selected aircraft.
+    // as individual markers, planes leaving that, and the selected aircraft.
     const isSelected = p.icao24 === store.get("selectedId");
-    if (!isSelected && !inDrawnArea(p) && !traffic.overviewIndex.has(p.icao24)) return;
+    if (!isSelected && !inDrawnArea(p) && !isKnown(p) && !traffic.overviewIndex.has(p.icao24)) return;
     // Latest arrival wins: a LiveFrame is pushed the moment its report is
     // persisted, so the newest one is the truth, and two frames of the same
     // dead-reckoned report share observedAt (#53 / #97).
@@ -113,7 +119,7 @@ export function createLivePushes(deps: LivePushesDeps): LivePushes {
     // carries a position from this same report: the frame is the raw report,
     // the snapshot its dead-reckoned display (see frameAdvances).
     if (existing && (existing.asOf >= arrival || !frameAdvances(existing, p))) return false;
-    if (p.icao24 !== selectedId && !inDrawnArea(p)) return false;
+    if (p.icao24 !== selectedId && !inDrawnArea(p) && !isKnown(p)) return false;
     if (!existing && p.icao24 !== selectedId && (arrival < traffic.fillUntil || traffic.arrivals.size > 0)) {
       // New to the drawn set while the view is still filling in: held, so the
       // fill is one update.

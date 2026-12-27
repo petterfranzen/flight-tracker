@@ -5,7 +5,9 @@ an append-only SQLite history, and a map shows live traffic and lets you
 trace an aircraft's recent route. Tracking is global: an always-on sweep
 (`AgentOrchestrator.pollGlobalSweep`) keeps the database current for every
 aircraft worldwide, while a separate, more frequent poll targets whatever's
-actually on someone's screen (`ViewportService`, in-memory) — the map only
+actually on someone's screen (`ViewportService`, in-memory), plus a 10 km band
+around it so a plane leaving the view is reported once more instead of freezing
+at the edge (left out when it would cost more OpenSky credits) — the map only
 ever fetches/renders what's within its current viewport, not the whole
 world at once. Because every historic position is kept (72h retention), the
 `/api/usage` endpoint derives distance flown and airborne hours for any
