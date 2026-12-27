@@ -158,8 +158,29 @@ public class AdsbdbClient {
     private record Aircraft(String type, String manufacturer, String registration, String registered_owner) {
 
         String model() {
-            boolean hasManufacturer = manufacturer != null && type != null;
-            return hasManufacturer ? manufacturer + " " + type : type;
+            if (manufacturer == null || type == null) {
+                return type;
+            }
+            if (!manufacturer.isEmpty() && typeOpensWithManufacturer()) {
+                // The type repeats the manufacturer ("Boeing BOEING 737-8200"):
+                // the shared word is shown once, spelled as the manufacturer
+                // field spells it.
+                return manufacturer + type.substring(manufacturer.length());
+            }
+            return manufacturer + " " + type;
+        }
+
+        /** Whether type opens with manufacturer as a whole word, in any case. */
+        private boolean typeOpensWithManufacturer() {
+            if (type.length() < manufacturer.length()) {
+                return false;
+            }
+            String head = type.substring(0, manufacturer.length());
+            if (!head.equalsIgnoreCase(manufacturer)) {
+                return false;
+            }
+            int boundary = manufacturer.length();
+            return boundary == type.length() || !Character.isLetterOrDigit(type.charAt(boundary));
         }
 
         Optional<AircraftInfo> toInfo() {
