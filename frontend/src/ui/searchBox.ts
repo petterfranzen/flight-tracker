@@ -11,6 +11,8 @@ export interface SearchBoxConfig {
   /** Result rows get the ids `<optionIdPrefix>-<index>`. */
   optionIdPrefix: string;
   search: (query: string) => Promise<FlightPosition[]>;
+  /** A stable, visually hidden live region for "Searching…" / "No matching flights" / "3 suggestions"; the owner puts it in the document once. */
+  status: HTMLElement;
   /** Puts the results list in the document; called when it opens while detached. */
   attach: (list: HTMLElement) => void;
   onChoose: (p: FlightPosition) => void;
@@ -41,7 +43,7 @@ function setActiveRow(listEl: HTMLElement, activeIdx: number): void {
 }
 
 // The visible row in the dropdown. Screen readers hear the same text from
-// SearchBox.status instead: a live region inserted together with its text
+// SearchBoxConfig.status instead: a live region inserted together with its text
 // (this row is rebuilt on every render) is not reliably announced (#421).
 function statusRow(text: string): HTMLElement {
   return h("li", { className: "flight-search-status", "aria-hidden": "true" }, text);
@@ -56,8 +58,6 @@ function statusRow(text: string): HTMLElement {
 export class SearchBox {
   readonly input: HTMLInputElement;
   readonly list: HTMLElement;
-  /** A stable, visually hidden live region for "Searching…" / "No matching flights"; the owner puts it in the document once. */
-  readonly status: HTMLElement = h("p", { className: "visually-hidden", role: "status" });
   query = "";
   open = false;
   private results: FlightPosition[] = [];
@@ -130,7 +130,8 @@ export class SearchBox {
   /** The hidden live region (#421): only its text changes, so it is announced. Empty while the dropdown is closed. */
   private syncStatus(showDropdown: boolean): void {
     const statusText = (showDropdown && (this.statusText() ?? this.suggestionCount())) || "";
-    if (this.status.textContent !== statusText) this.status.textContent = statusText;
+    const { status } = this.config;
+    if (status.textContent !== statusText) status.textContent = statusText;
   }
 
   /** Suggestions come unasked beside a plain text field, so their arrival is announced. */

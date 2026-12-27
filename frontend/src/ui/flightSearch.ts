@@ -26,7 +26,7 @@ function searchIconSvg(): SVGElement {
 const PANEL_MODAL_ATTRS: Record<string, string> = { role: "dialog", "aria-modal": "true", "aria-label": "Search flights" };
 
 /** The airport box: live planes to or from an airport, by name, city, IATA or ICAO code. */
-function airportSearchBox(attach: (list: HTMLElement) => void, onChoose: (p: FlightPosition) => void, onEscape: () => void): SearchBox {
+function airportSearchBox(status: HTMLElement, attach: (list: HTMLElement) => void, onChoose: (p: FlightPosition) => void, onEscape: () => void): SearchBox {
   return new SearchBox({
     inputAttrs: {
       type: "text",
@@ -40,6 +40,7 @@ function airportSearchBox(attach: (list: HTMLElement) => void, onChoose: (p: Fli
     listboxId: "flight-search-route-listbox",
     optionIdPrefix: "flight-search-route-option",
     search: searchFlightsByAirport,
+    status,
     attach,
     onChoose,
     onEscape,
@@ -122,7 +123,7 @@ const MAX_SUGGESTIONS = 5;
  * SearchBox; the schedule boards are asked only when the form is submitted.
  * It stays a plain text field to assistive tech, with a list it controls.
  */
-function flightSuggestBox(attach: (list: HTMLElement) => void, onChoose: (p: FlightPosition) => void, onEscape: () => void): SearchBox {
+function flightSuggestBox(status: HTMLElement, attach: (list: HTMLElement) => void, onChoose: (p: FlightPosition) => void, onEscape: () => void): SearchBox {
   return new SearchBox({
     inputAttrs: {
       type: "text",
@@ -139,6 +140,7 @@ function flightSuggestBox(attach: (list: HTMLElement) => void, onChoose: (p: Fli
     optionIdPrefix: "flight-suggestion",
     suggestOnly: true,
     search: async (q) => (await searchFlights(q.toUpperCase())).slice(0, MAX_SUGGESTIONS),
+    status,
     attach,
     onChoose,
     onEscape,
@@ -178,7 +180,8 @@ export function mount(root: HTMLElement, store: AppStore): () => void {
   let pendingScrollKey: string | null = null;
 
   const today = new Date().toLocaleDateString("sv-SE", { timeZone: "Europe/Stockholm" });
-  const flightBox = flightSuggestBox((list) => flightInput.after(list), chooseLive, onEscape);
+  const boxStatus = h("p", { className: "visually-hidden", role: "status" }); // one live region for both boxes
+  const flightBox = flightSuggestBox(boxStatus, (list) => flightInput.after(list), chooseLive, onEscape);
   const flightInput = flightBox.input;
   const fromInput = h("input", { type: "text", className: "flight-search-from", placeholder: "From: LHR", "aria-label": "From airports" });
   const toInput = h("input", { type: "text", className: "flight-search-to", placeholder: "To: ARN", "aria-label": "To airports" });
@@ -243,7 +246,7 @@ export function mount(root: HTMLElement, store: AppStore): () => void {
   // One element from mount whose text changes (#421): a live region inserted with its text is often missed.
   const messageEl = h("p", { className: "flight-search-message", role: "status" });
   const hits = h("div"); // rebuilt after a search or a watch change (the form keeps focus)
-  const airportBox = airportSearchBox((list) => airportEl.appendChild(list), chooseLive, onEscape);
+  const airportBox = airportSearchBox(boxStatus, (list) => airportEl.appendChild(list), chooseLive, onEscape);
   const airportEl = h("div", { className: "flight-search-airport" }, airportBox.input);
   const watchedEl = h("div", { className: "flight-search-watched" });
   const eyebrow = h("span", { className: "flight-search-eyebrow" }, "Query // Flight No.");
@@ -264,8 +267,7 @@ export function mount(root: HTMLElement, store: AppStore): () => void {
     hits,
     watchedEl,
     airportEl,
-    airportBox.status,
-    flightBox.status,
+    boxStatus,
   );
   const container = h("div", { className: "flight-search" }, fab, panel);
 
