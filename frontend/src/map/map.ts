@@ -1,5 +1,6 @@
 import { LngLat, Map as MaplibreMap, MercatorCoordinate, type MapEventType } from "maplibre-gl";
 import type { Bounds } from "../types/flight";
+import { BASEMAP_SOURCE } from "../cyberpunkMapStyle";
 import { basemapOptions, whenBasemapReady } from "./maplibreBasemap";
 import { minZoomFor, WORLD_BOUNDS } from "./zoomLimits";
 import { distanceM, geometryPoint } from "./gatePlacement";
@@ -232,6 +233,11 @@ export class FlightMap {
     else this.styleQueue.push(fn);
   }
 
+  /** Fetches the basemap again: MapLibre never retries a tile that failed to load. */
+  reloadBasemap(): void {
+    this.whenStyleReady(() => this.gl.refreshTiles(BASEMAP_SOURCE));
+  }
+
   getContainer(): HTMLElement {
     return this.gl.getContainer();
   }
@@ -370,8 +376,8 @@ export class FlightMap {
   /** The basemap's own `aeroway` gate points in the loaded tiles, or null while there is no source to ask. */
   private basemapGates(): GateFeature[] | null {
     try {
-      if (!this.gl.getSource("openmaptiles")) return null;
-      return this.gl.querySourceFeatures("openmaptiles", { sourceLayer: "aeroway", filter: ["==", ["get", "class"], "gate"] });
+      if (!this.gl.getSource(BASEMAP_SOURCE)) return null;
+      return this.gl.querySourceFeatures(BASEMAP_SOURCE, { sourceLayer: "aeroway", filter: ["==", ["get", "class"], "gate"] });
     } catch {
       return null; // the source is mid-update; the next sourcedata asks again
     }

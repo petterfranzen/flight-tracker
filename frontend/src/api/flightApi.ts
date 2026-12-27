@@ -1,5 +1,6 @@
 import type { AircraftDossier, AirportInfo, AircraftUsage, Bounds, ClusterPoint, FlightPosition, LiveMarker, LiveOverview, PollingStatus, TrackStatus } from "../types/flight";
 import { clusterMockFleet, filterByBounds, getMockFleet, getMockPlaneCount } from "./mockFleet";
+import { request } from "./reachability";
 
 export { liveFeedUrl, subscribeLiveFeed, type LiveFeedOptions } from "./liveFeed";
 
@@ -12,14 +13,14 @@ interface JsonRequest {
 
 /** GET a JSON endpoint; a non-ok status throws "<what> failed: <status>". */
 async function getJson<T>({ url, what, signal }: JsonRequest): Promise<T> {
-  const res = await fetch(url, signal ? { signal } : undefined);
+  const res = await request(url, signal ? { signal } : undefined);
   if (!res.ok) throw new Error(`${what} failed: ${res.status}`);
   return res.json();
 }
 
 /** As getJson, but a 404 (nothing on record) reads as null. */
 async function getJsonOrNull<T>({ url, what }: JsonRequest): Promise<T | null> {
-  const res = await fetch(url);
+  const res = await request(url);
   if (res.status === 404) return null;
   if (!res.ok) throw new Error(`${what} failed: ${res.status}`);
   return res.json();
@@ -89,7 +90,7 @@ export function isUnknownLocation(lat: number, lon: number): boolean {
  */
 export async function fetchGeo(signal?: AbortSignal): Promise<{ lat: number; lon: number } | null> {
   try {
-    const res = await fetch("/api/geo", { signal });
+    const res = await request("/api/geo", { signal });
     if (res.status !== 200) return null;
     const g = (await res.json()) as { lat?: unknown; lon?: unknown };
     return typeof g.lat === "number" && typeof g.lon === "number" && !isUnknownLocation(g.lat, g.lon) ? { lat: g.lat, lon: g.lon } : null;
@@ -152,7 +153,7 @@ export async function fetchFlightLive(icao24: Icao24): Promise<FlightPosition | 
 export async function fetchFlightStatus(icao24: Icao24): Promise<TrackStatus | null> {
   if (getMockPlaneCount() != null) return null;
   try {
-    const res = await fetch(`/api/flights/${icao24}/status`);
+    const res = await request(`/api/flights/${icao24}/status`);
     if (!res.ok) return null;
     return await res.json();
   } catch {
@@ -192,7 +193,7 @@ export interface RestartOutcome {
  * rejection.
  */
 export async function restartPolling(): Promise<RestartOutcome> {
-  const res = await fetch("/api/agents/restart", { method: "POST" });
+  const res = await request("/api/agents/restart", { method: "POST" });
   if (res.status === 429) {
     const retryAfterHeader = res.headers.get("Retry-After");
     return {
@@ -257,7 +258,7 @@ export interface ScheduleSearchResult {
  * raise a notification (#82 design §3), so the detector reads `status`.
  */
 export async function searchScheduleWithStatus(p: ScheduleQuery): Promise<ScheduleSearchResult> {
-  const res = await fetch(`/api/schedule/search?${scheduleParams(p)}`);
+  const res = await request(`/api/schedule/search?${scheduleParams(p)}`);
   if (res.status === 503) throw new Error("Schedules are not available (no Swedavia key)");
   if (!res.ok) throw new Error(`Search failed (${res.status})`);
   return { rows: await res.json(), status: scheduleStatus(res.headers) };
@@ -310,7 +311,7 @@ export interface FlightDetails {
  */
 export async function fetchScheduleDetails(flight: string, date: string): Promise<FlightDetails | null> {
   try {
-    const res = await fetch("/api/schedule/details?flight=" + encodeURIComponent(flight) + "&date=" + encodeURIComponent(date));
+    const res = await request("/api/schedule/details?flight=" + encodeURIComponent(flight) + "&date=" + encodeURIComponent(date));
     if (res.status === 204) return null;
     if (!res.ok) return null;
     return await res.json();

@@ -15,6 +15,7 @@ import {
   subscribeLiveFeed,
   type ScheduledFlight,
 } from "./api/flightApi";
+import { everReached, onReachabilityChange, watchNetwork } from "./api/reachability";
 import { NOTIFY_ENABLED, notificationPermission, showOsNotification } from "./notify/notifier";
 import { loadNotifyState, saveNotifyState, pruneNotifyState, emptyState, forgetFlight, startHourlyPrune } from "./notify/state";
 import { chooseChannel, observeFlight } from "./notify/detect";
@@ -42,6 +43,7 @@ import * as locate from "./ui/locate";
 import * as pointPick from "./ui/pointPick";
 import * as profileMenu from "./ui/profileMenu";
 import * as installPrompt from "./ui/installPrompt";
+import * as offlineBanner from "./ui/offlineBanner";
 import * as dossierPanel from "./ui/dossierPanel";
 import * as panelHistory from "./ui/panelHistory";
 import * as bootScreen from "./ui/bootScreen";
@@ -157,6 +159,37 @@ interface Shell {
   dossierRoot: HTMLElement;
 }
 
+/**
+ * The one service worker (public/sw.js): the app opens without a network,
+ * Chrome shows "Install app", and #82 gets registration.showNotification() on
+ * Android and installed iOS. After `load`, so that keeping the app's files
+ * never competes with opening it.
+ */
+function registerWorker(): void {
+  if (!("serviceWorker" in navigator)) return;
+  const register = (): void => {
+    navigator.serviceWorker.register("/sw.js").catch(() => {
+      // Private mode / storage disabled: the app works without it.
+    });
+  };
+  if (document.readyState === "complete") register();
+  else window.addEventListener("load", register, { once: true });
+}
+
+/** The server can be reached again: catch up on what was missed. */
+function wireRecovery(map: FlightMap, feeds: Feeds): void {
+  onReachabilityChange((state) => {
+    if (state !== "online") return;
+    // Opened from the kept copy, with nothing loaded at all: start over.
+    if (!everReached()) {
+      location.reload();
+      return;
+    }
+    feeds.fetchCycle.refresh();
+    map.reloadBasemap();
+  });
+}
+
 function buildShell(): Shell {
   const rootEl = document.getElementById("root");
   if (!rootEl) throw new Error("#root not found");
@@ -176,6 +209,7 @@ function buildShell(): Shell {
   const watchToastRoot = h("div");
   const mapRoot = h("div");
   const dossierRoot = h("div");
+  offlineBanner.mount(appShell); // before the drawers, which cover it when open
   appShell.append(bootScreenRoot, leftOverlayStack, trackedChipRoot, resumeDialogRoot, watchToastRoot, mapRoot, dossierRoot);
   rootEl.appendChild(appShell);
 
@@ -187,16 +221,7 @@ function buildShell(): Shell {
   // Installed iOS app: mark standalone for the WebKit 301108 workaround; ?vpdebug readout.
   applyStandaloneViewport();
 
-  // Minimal worker (#85 reuses #82's decision; one worker, not two). It
-  // caches nothing — its header says why — so a deploy can never be kept
-  // off a phone by a stale shell. Registering it is what lets Chrome show
-  // "Install app" and gives #82 registration.showNotification() on Android
-  // and installed iOS.
-  if ("serviceWorker" in navigator) {
-    navigator.serviceWorker.register("/sw.js").catch(() => {
-      // Private mode / storage disabled: the app works without it.
-    });
-  }
+  registerWorker();
 
   const appHeader = h("header", { className: "app-header" }, h("h1", null, "Netwatch Skygrid"), h("p", { className: "app-header-subtitle" }, "Live aircraft positions"));
   leftOverlayStack.appendChild(appHeader);
@@ -594,6 +619,8 @@ function boot(): void {
   wireFollowSelected(store, scene.followSelected, scene.gate);
   wireStackClip(store);
   wireSelection(store, scene);
+  watchNetwork();
+  wireRecovery(map, feeds);
   startFeeds(store, feeds);
 
   // Remember the view the user settles on, so the next visit opens there
