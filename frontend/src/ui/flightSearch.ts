@@ -140,6 +140,8 @@ function flightSuggestBox(status: HTMLElement, attach: (list: HTMLElement) => vo
     optionIdPrefix: "flight-suggestion",
     suggestOnly: true,
     search: async (q) => (await searchFlights(q.toUpperCase())).slice(0, MAX_SUGGESTIONS),
+    // The backend's own rule (LiveStateStore.searchByCallsign).
+    matches: (p, q) => (p.callsign ?? "").toUpperCase().includes(q.toUpperCase()),
     status,
     attach,
     onChoose,
@@ -281,7 +283,7 @@ export function mount(root: HTMLElement, store: AppStore): () => void {
   // On to another field: the suggestions are done with. Not on the Search
   // button, which would move from under the pointer pressing it.
   form.addEventListener("focusin", (e) => {
-    if (e.target !== flightInput && e.target instanceof HTMLInputElement) flightBox.close();
+    if (e.target !== flightInput && e.target instanceof HTMLInputElement) flightBox.leave();
   });
 
   // --- render: the shell, the hits and the watch list each only when their own
@@ -392,17 +394,18 @@ export function mount(root: HTMLElement, store: AppStore): () => void {
 
   /** The one place the open state is written; it goes through the shared stack so another panel never stays open underneath. */
   function setOpen(next: boolean): void {
-    open = next;
     if (!next) {
       airportBox.open = false;
-      flightBox.close();
+      if (open) flightBox.leave();
+      else flightBox.close(); // desktop: the field is still there, maybe focused
     }
+    open = next;
     renderShell();
   }
 
   // A tap outside on desktop drops both dropdowns (the stack closes the phone overlay).
   const removePointerDown = onPointerDownOutside(container, () => {
-    if (flightBox.showing) flightBox.close();
+    if (flightBox.showing) flightBox.leave();
     if (open || !airportBox.open) return;
     airportBox.open = false;
     airportBox.render();

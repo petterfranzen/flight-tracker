@@ -51,7 +51,6 @@ export function applyOpeningView(map: FlightMap, mapRoot: HTMLElement): Promise<
 
   const choose = async (): Promise<void> => {
     const fix = await fixRequest;
-    if (fix) noteDeviceFix(fix); // this visit still opens at the view read above
     if (movedSince(map, startCenter, startZoom)) return;
     if (saved) {
       if (fix) {
@@ -100,7 +99,11 @@ export function coarseFix(): Promise<LatLon | null> {
           navigator.geolocation.getCurrentPosition(
             (p) => {
               const { latitude: lat, longitude: lon } = p.coords;
-              done(isUnknownLocation(lat, lon) ? null : { lat, lon });
+              if (isUnknownLocation(lat, lon)) return done(null);
+              // Here, not where it is used: a fix too late for the opening view
+              // must still keep the view around it from being saved.
+              noteDeviceFix({ lat, lon });
+              done({ lat, lon });
             },
             () => done(null),
             { enableHighAccuracy: false, maximumAge: FIX_MAX_AGE_MS, timeout: INITIAL_VIEW_TIMEOUT_MS },

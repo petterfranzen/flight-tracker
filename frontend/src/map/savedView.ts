@@ -14,9 +14,10 @@ import { hasAirportNear, loadAirports } from "./nearAirport";
  *
  * Only the centre and zoom are kept, rounded to 0.01° (about a kilometre).
  * The visitor's own location is never stored, not even rounded: a view centred
- * near a position the device gave this page (noteDeviceFix: the locate button,
- * or the opening view's rough fix) is not saved, and one already stored there
- * is forgotten.
+ * near any position the device gave this page is not saved, and one already
+ * stored there is forgotten. So everything that reads navigator.geolocation
+ * reports its fixes to noteDeviceFix: the locate button (ui/locate.ts), "Point
+ * at a plane" (ui/pointPick.ts) and the opening view's rough fix (openingView.ts).
  *
  * Storage goes through persist.ts (ValueStore), so Safari's 7-day localStorage
  * purge is covered by the cookie copy and every access is already wrapped in
@@ -98,16 +99,19 @@ export function clampInitialZoom(zoom: number): number {
 /** A view centred this near the device's own position says where the visitor is: not stored. */
 const DEVICE_FIX_RADIUS_M = 10_000;
 
-/** The last position the device gave this page. In memory only, never stored or sent. */
-let deviceFix: LatLon | null = null;
+/** A fix this near one already noted adds nothing: a watch on a phone lying still must not grow the list. */
+const SAME_FIX_M = 100;
+
+/** Every position the device gave this page, not only the last: a traveller was at the earlier ones too. In memory only, never stored or sent. */
+const deviceFixes: LatLon[] = [];
 
 function nearDeviceFix(view: LatLon): boolean {
-  return deviceFix !== null && distanceM(deviceFix, view) < DEVICE_FIX_RADIUS_M;
+  return deviceFixes.some((fix) => distanceM(fix, view) < DEVICE_FIX_RADIUS_M);
 }
 
 /** The device gave its position: from now on no view around it is saved, and a stored one there is forgotten. */
 export function noteDeviceFix(fix: LatLon): void {
-  deviceFix = fix;
+  if (!deviceFixes.some((known) => distanceM(known, fix) < SAME_FIX_M)) deviceFixes.push({ lat: fix.lat, lon: fix.lon });
   const stored = store.load();
   if (stored && nearDeviceFix(stored)) store.remove();
 }

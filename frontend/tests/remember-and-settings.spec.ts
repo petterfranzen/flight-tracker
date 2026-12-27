@@ -155,6 +155,45 @@ test("Enter with no suggestion picked searches, and no late suggestion opens ove
   await expect(suggestions(page)).toHaveCount(0);
 });
 
+test("typing on takes the suggestions that no longer match, before the new ones arrive", async ({ page }) => {
+  await mockFlightApi(page);
+  await page.goto("/");
+  await waitForMapReady(page);
+  await freezeClock(page);
+  await flightField(page).fill(CALLSIGN.slice(0, 3));
+  await page.clock.runFor(300);
+  await expect(suggestions(page).filter({ hasText: CALLSIGN })).toBeVisible();
+  await flightField(page).fill(CALLSIGN); // still a match: it stays, no flicker
+  await expect(suggestions(page).filter({ hasText: CALLSIGN })).toBeVisible();
+  await flightField(page).fill(`${CALLSIGN}9`);
+  await expect(suggestions(page)).toHaveCount(0);
+  await flightField(page).press("ArrowDown");
+  await flightField(page).press("Enter"); // nothing to pick: the form's search
+  await page.clock.runFor(1000);
+  await expect(page.locator(".flight-search-message")).toHaveText("No matching flights");
+  await expect(page.locator(".details-panel")).toHaveCount(0);
+});
+
+test("the suggestions return with the focus, but not after Escape", async ({ page }) => {
+  await mockFlightApi(page);
+  await page.goto("/");
+  await waitForMapReady(page);
+  await flightField(page).fill(CALLSIGN);
+  await expect(suggestions(page).first()).toBeVisible();
+  await page.getByRole("textbox", { name: "From airports" }).focus();
+  await expect(suggestions(page)).toHaveCount(0);
+  await flightField(page).focus();
+  await expect(suggestions(page).filter({ hasText: CALLSIGN })).toBeVisible();
+
+  // The browser refocuses the field with its window: a dismissed list stays shut.
+  await page.keyboard.press("Escape");
+  await expect(suggestions(page)).toHaveCount(0);
+  await flightField(page).blur();
+  await flightField(page).focus();
+  await page.waitForTimeout(600); // past the debounce: nothing may open
+  await expect(suggestions(page)).toHaveCount(0);
+});
+
 test("dismissing the offer forgets the flight", async ({ page }) => {
   await mockFlightApi(page);
   await mockPlaneNow(page);
@@ -233,6 +272,78 @@ test("a view around the visitor's own location is never saved, one elsewhere is"
   await setMapView(page, GOTHENBURG.lat, GOTHENBURG.lon, 9);
   await nudgeMap(page);
   await expect.poll(async () => (await savedView(page))?.lat).toBeCloseTo(GOTHENBURG.lat, 1);
+});
+
+/** The view as the server would get it: persist.ts copies it to a cookie. */
+const viewCookies = async (page: Page) => (await page.context().cookies()).filter((c) => c.name.includes("lastView"));
+
+test.describe("Point at a plane", () => {
+  test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+
+  test("a view near the position it was given is kept neither in localStorage nor in the cookie", async ({ page, context }) => {
+    await context.setGeolocation({ latitude: COPENHAGEN.lat, longitude: COPENHAGEN.lon });
+    await mockFlightApi(page);
+    await page.goto("/");
+    await waitForMapReady(page);
+    await context.grantPermissions(["geolocation"]); // after the opening view, so this feature alone reads it
+    await page.locator(".flight-search-fab").click();
+    await page.getByRole("button", { name: /Point at a plane/ }).click();
+    const overlay = page.getByRole("dialog", { name: "Point at a plane" });
+    await expect(overlay).toBeVisible();
+    await expect(overlay).not.toContainText("Finding your location");
+    await page.keyboard.press("Escape");
+    await expect(overlay).toHaveCount(0);
+
+    // Some 2 km off, as after zooming in on the surroundings.
+    await setMapView(page, COPENHAGEN.lat + 0.01, COPENHAGEN.lon - 0.03, 10);
+    await nudgeMap(page);
+    await page.waitForTimeout(1500); // past the save's debounce: nothing may be written
+    expect(await savedView(page)).toBeNull();
+    expect(await viewCookies(page)).toEqual([]);
+
+    // The same move elsewhere is saved, in both.
+    await setMapView(page, GOTHENBURG.lat, GOTHENBURG.lon, 9);
+    await nudgeMap(page);
+    await expect.poll(async () => (await savedView(page))?.lat).toBeCloseTo(GOTHENBURG.lat, 1);
+    expect(await viewCookies(page)).toHaveLength(1);
+  });
+});
+
+test("a view around an earlier position of the same visit is not saved either", async ({ page, context }) => {
+  await context.setGeolocation({ latitude: COPENHAGEN.lat, longitude: COPENHAGEN.lon });
+  await mockFlightApi(page);
+  await page.goto("/");
+  await waitForMapReady(page);
+  await context.grantPermissions(["geolocation"]);
+  await clickLocate(page);
+  await expect.poll(async () => (await mapCentre(page)).lat, { timeout: 30_000 }).toBeCloseTo(COPENHAGEN.lat, 1);
+  await clickLocate(page); // follow
+  await context.setGeolocation({ latitude: GOTHENBURG.lat, longitude: GOTHENBURG.lon });
+  await expect.poll(async () => (await mapCentre(page)).lat, { timeout: 30_000 }).toBeCloseTo(GOTHENBURG.lat, 1);
+  await expect.poll(() => withMap(page, (m) => m.isMoving())).toBe(false);
+
+  await setMapView(page, COPENHAGEN.lat, COPENHAGEN.lon, 10);
+  await nudgeMap(page);
+  await page.waitForTimeout(1500); // past the save's debounce: nothing may be written
+  expect(await savedView(page)).toBeNull();
+  expect(await viewCookies(page)).toEqual([]);
+});
+
+test("a position that comes too late for the opening view still protects the view around it", async ({ page, context }) => {
+  await context.grantPermissions(["geolocation"]);
+  await page.addInitScript(({ lat, lon }) => {
+    navigator.geolocation.getCurrentPosition = (ok) => {
+      (window as unknown as { lateFix: () => void }).lateFix = () => ok({ coords: { latitude: lat, longitude: lon } } as GeolocationPosition);
+    };
+  }, COPENHAGEN);
+  await mockFlightApi(page);
+  await page.goto("/");
+  await waitForMapReady(page); // the opening view gave up on the position
+  await page.evaluate(() => (window as unknown as { lateFix: () => void }).lateFix());
+  await setMapView(page, COPENHAGEN.lat, COPENHAGEN.lon, 10);
+  await nudgeMap(page);
+  await page.waitForTimeout(1500); // past the save's debounce: nothing may be written
+  expect(await savedView(page)).toBeNull();
 });
 
 test("a stored view that turns out to be where the visitor is, is forgotten but still opened", async ({ page, context }) => {

@@ -23,6 +23,8 @@ export interface SearchBoxConfig {
    * keys picked a row), and it is shown only when there is something in it.
    */
   suggestOnly?: boolean;
+  /** Whether a row still answers the text being typed: the others go at once, not when the new results arrive. */
+  matches?: (p: FlightPosition, query: string) => boolean;
 }
 
 const ARROW_STEP: ReadonlyMap<string, number> = new Map([
@@ -65,6 +67,8 @@ export class SearchBox {
   private activeIndex = -1;
   private requestSeq = 0;
   private debounceTimer: ReturnType<typeof setTimeout> | null = null;
+  /** Closed only because the user went elsewhere (`leave`): the next focus asks again. */
+  private left = false;
 
   constructor(private readonly config: SearchBoxConfig) {
     this.list = h("ul", { className: "flight-search-results", role: "listbox", id: config.listboxId });
@@ -77,7 +81,8 @@ export class SearchBox {
     });
     this.input.addEventListener("focus", () => {
       this.open = true;
-      this.render();
+      if (this.left) this.runQuery();
+      else this.render();
     });
     this.input.addEventListener("keydown", (e) => this.onKeydown(e));
   }
@@ -94,11 +99,22 @@ export class SearchBox {
   close(): void {
     if (this.debounceTimer) clearTimeout(this.debounceTimer);
     this.requestSeq++;
+    this.left = false;
     this.loading = false;
     this.results = [];
     this.open = false;
     this.activeIndex = -1;
     this.render();
+  }
+
+  /**
+   * `close`, but coming back to the field brings the suggestions back. Not
+   * after Escape, a search or a pick: the browser also refocuses the field
+   * when its window does, and the list would open again by itself.
+   */
+  leave(): void {
+    this.close();
+    this.left = true;
   }
 
   /** The list is on screen. */
@@ -148,9 +164,13 @@ export class SearchBox {
     if (this.debounceTimer) clearTimeout(this.debounceTimer);
     const trimmed = this.query.trim();
     const seq = ++this.requestSeq;
+    this.left = false;
     this.loading = trimmed.length > 0;
     if (!this.loading) this.results = [];
-    // Rows of the previous text stay until the new ones arrive, but none stays picked.
+    // Rows of the previous text stay until the new ones arrive, as far as they
+    // answer the new text too, but none stays picked.
+    const { matches } = this.config;
+    if (matches) this.results = this.results.filter((p) => matches(p, trimmed));
     if (this.config.suggestOnly) this.activeIndex = -1;
     this.render();
     if (this.loading) this.debounceTimer = setTimeout(() => this.fetchResults(trimmed, seq), DEBOUNCE_MS);
