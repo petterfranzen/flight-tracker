@@ -186,7 +186,7 @@ function wireRecovery(map: FlightMap, feeds: Feeds): void {
       return;
     }
     feeds.fetchCycle.refresh();
-    map.reloadBasemap();
+    map.retryFailedTiles();
   });
 }
 

@@ -74,25 +74,40 @@ test("a search that can't get through says so in plain words", async ({ page }) 
 test("map tiles that failed while offline are fetched again afterwards", async ({ page, context }) => {
   let failing = false;
   const served: string[] = [];
+  const lost: string[] = [];
   await page.route(/tiles\.openfreemap\.org\/t\//, (route) => {
-    if (failing) return route.abort("internetdisconnected");
-    served.push(route.request().url());
-    return route.fulfill({ body: Buffer.alloc(0), contentType: "application/x-protobuf" });
+    (failing ? lost : served).push(route.request().url());
+    return failing
+      ? route.abort("internetdisconnected")
+      : route.fulfill({ body: Buffer.alloc(0), contentType: "application/x-protobuf" });
   });
+  const tilesSettled = () => withMap(page, (map) => map.gl.areTilesLoaded());
   await page.goto("/");
   await waitForMapReady(page);
+  // The opening tiles first: they also show that MapLibre's worker has loaded.
+  await expect.poll(() => served.length).toBeGreaterThan(0);
+  await expect.poll(tilesSettled).toBe(true);
 
   failing = true;
+  const restore = await cutServer(page); // the mocked API would answer offline too
   await context.setOffline(true);
   await expect(banner(page)).toBeVisible();
-  const lost = page.waitForEvent("requestfailed", (r) => /openfreemap\.org\/t\//.test(r.url()));
-  await withMap(page, (map) => map.setZoom(map.getZoom() + 2));
-  const lostTile = (await lost).url();
-  expect(served.filter((tile) => tile === lostTile)).toEqual([]);
+  const level = await withMap(page, (map) => {
+    const target = Math.floor(map.gl.getZoom()) + 2;
+    map.gl.jumpTo({ zoom: target });
+    return target;
+  });
+  const inView = (urls: string[]) => [...new Set(urls.filter((url) => url.includes(`/t/${level}/`)))].sort();
+  await expect.poll(() => inView(lost).length).toBeGreaterThan(0);
+  await expect.poll(tilesSettled).toBe(true); // a failed tile counts as settled
+  const missing = inView(lost);
+  expect(inView(served)).toEqual([]);
 
   failing = false;
+  await restore();
   await context.setOffline(false);
-  await expect.poll(() => served, { message: "the lost tile is asked for again" }).toContain(lostTile);
+  await expect.poll(() => inView(served), { message: "every lost tile is asked for again" }).toEqual(missing);
+  await expect.poll(tilesSettled, { message: "no tile is left loading" }).toBe(true);
 });
 
 test("on a phone the banner covers no control", async ({ page, context }) => {

@@ -69,6 +69,12 @@ export interface LatLon {
   lon: number;
 }
 
+interface TileId {
+  z: number;
+  x: number;
+  y: number;
+}
+
 export type MapEvent = keyof MapEventType;
 
 /** Something clickable drawn in the map's own layers (a plane, an airport) under a pointer. */
@@ -164,6 +170,8 @@ export class FlightMap {
   readonly gl: MaplibreMap;
   private styleReady = false;
   private styleQueue: (() => void)[] = [];
+  /** Basemap tiles that failed to load, by z/x/y, until they are asked for again. */
+  private failedTiles = new Map<string, TileId>();
   private hitTargets: ((p: Point) => MapHit | null)[] = [];
 
   /** Test hook (tests/helpers.ts renderedPlanes): every plane drawn in view. Set by map/planes.ts. */
@@ -190,6 +198,13 @@ export class FlightMap {
     gl.once("style.load", () => {
       this.styleReady = true;
       for (const fn of this.styleQueue.splice(0)) fn();
+    });
+    gl.on("error", (e) => {
+      console.error(e.error); // what MapLibre does when nobody listens
+      const { sourceId, tile } = e as { sourceId?: string; tile?: { tileID: { canonical: TileId } } };
+      if (sourceId !== BASEMAP_SOURCE || !tile) return;
+      const { z, x, y } = tile.tileID.canonical;
+      this.failedTiles.set(`${z}/${x}/${y}`, { z, x, y });
     });
     // Planes and airports are drawn by the map itself, so clicks and hovers
     // are hit-tested here (MapLibre fires no click after a drag).
@@ -233,9 +248,15 @@ export class FlightMap {
     else this.styleQueue.push(fn);
   }
 
-  /** Fetches the basemap again: MapLibre never retries a tile that failed to load. */
-  reloadBasemap(): void {
-    this.whenStyleReady(() => this.gl.refreshTiles(BASEMAP_SOURCE));
+  /**
+   * Asks again for the basemap tiles that failed: MapLibre never does by itself.
+   * They must be named. Refreshing the whole source leaves a failed tile
+   * "loading" for good, waiting for a request that has already ended.
+   */
+  retryFailedTiles(): void {
+    const tiles = [...this.failedTiles.values()];
+    this.failedTiles.clear();
+    if (tiles.length > 0) this.gl.refreshTiles(BASEMAP_SOURCE, tiles);
   }
 
   getContainer(): HTMLElement {
