@@ -1,4 +1,5 @@
 import type { FlightPosition } from "../types/flight";
+import { suspectOutage } from "./reachability";
 
 // Capped exponential backoff for WS reconnects: first retry after 1s,
 // doubling on every further consecutive failure, capped at 30s, with ±25%
@@ -124,7 +125,11 @@ class LiveFeed {
 
   private closed(event: CloseEvent): void {
     this.socket = null;
-    if (this.stableTimer) clearTimeout(this.stableTimer);
+    if (this.stableTimer) {
+      // It was up: with the map left alone, this drop may be the only sign the server is gone.
+      clearTimeout(this.stableTimer);
+      suspectOutage();
+    }
     this.stableTimer = null;
     if (this.stopped) return;
     if (WS_FATAL_CLOSE_CODES.has(event.code)) {

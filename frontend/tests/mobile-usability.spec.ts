@@ -6,7 +6,7 @@ import {
 /**
  * Fixes from a mobile usability check: the collapsed sheet names the route,
  * the boot screen stops catching taps once the map is ready, and Back closes
- * the open panel instead of leaving the app. (Locate's zoom: locate.spec.ts.)
+ * what lies on top (drawer, dialog, panel) instead of leaving the app. (Locate's zoom: locate.spec.ts.)
  */
 
 const PHONE = { width: 390, height: 844 };
@@ -55,7 +55,10 @@ async function open(page: Page, size: { width: number; height: number }, destina
 const panel = (page: Page) => page.locator(".details-panel");
 const title = (page: Page) => page.locator(".details-panel-title");
 const route = (page: Page) => page.locator(".details-panel-route");
-const onPanelEntry = (page: Page) => page.evaluate(() => (history.state as { panelOpen?: boolean } | null)?.panelOpen === true);
+/** How many open layers (panel, drawer, dialog) the current history entry stands for. */
+const layersOnEntry = (page: Page) => page.evaluate(() => (history.state as { openLayers?: number } | null)?.openLayers ?? 0);
+const onPanelEntry = async (page: Page) => (await layersOnEntry(page)) > 0;
+const drawer = (page: Page) => page.locator(".favorites-panel-body--open");
 
 async function select(page: Page): Promise<void> {
   await expect(() => planeTarget(page, target.icao24).click()).toPass({ timeout: 10_000 });
@@ -191,5 +194,71 @@ test.describe("Back and the open panel", () => {
     expect(await onPanelEntry(page)).toBe(false);
     await expect(panel(page)).toHaveCount(0);
     await expectBackLeaves(page);
+  });
+
+  test("Back closes the Favorites drawer over the panel first, then the panel", async ({ page }) => {
+    await open(page, PHONE);
+    await select(page);
+    await page.locator(".favorites-panel-fab").click();
+    await expect(drawer(page)).toBeVisible();
+    await expect.poll(() => layersOnEntry(page)).toBe(2);
+
+    await page.goBack();
+    await expect(drawer(page)).toHaveCount(0);
+    await expect(title(page)).toHaveText(target.callsign!);
+    await expect.poll(() => layersOnEntry(page)).toBe(1);
+
+    await page.goBack();
+    await expect(panel(page)).toHaveCount(0);
+    await expectBackLeaves(page);
+  });
+
+  test("Back closes the resume dialog over the panel first, then the panel", async ({ page }) => {
+    await page.clock.install();
+    await open(page, PHONE);
+    await select(page);
+    await page.locator(".favorites-panel-fab").click();
+    await expect(drawer(page)).toBeVisible();
+    await page.clock.fastForward(310_000); // the watch window runs out
+    const dialog = page.locator(".resume-dialog");
+    await expect(dialog).toBeVisible();
+    await expect.poll(() => layersOnEntry(page)).toBe(3);
+
+    await page.goBack();
+    await expect(dialog).toHaveCount(0);
+    await expect(drawer(page)).toBeVisible();
+
+    await page.goBack();
+    await expect(drawer(page)).toHaveCount(0);
+    await expect(title(page)).toHaveText(target.callsign!);
+
+    await page.goBack();
+    await expect(panel(page)).toHaveCount(0);
+    await expectBackLeaves(page);
+  });
+
+  test("a drawer on its own is one step, and closing it by hand leaves none", async ({ page }) => {
+    await open(page, PHONE);
+    await page.locator(".favorites-panel-fab").click();
+    await expect.poll(() => layersOnEntry(page)).toBe(1);
+    await page.goBack();
+    await expect(drawer(page)).toHaveCount(0);
+
+    await page.locator(".favorites-panel-fab").click();
+    await expect.poll(() => layersOnEntry(page)).toBe(1);
+    await page.keyboard.press("Escape");
+    await expect(drawer(page)).toHaveCount(0);
+    await expectBackLeaves(page);
+  });
+
+  test("Escape closes only the dialog when it lies over a drawer", async ({ page }) => {
+    await page.clock.install();
+    await open(page, PHONE);
+    await page.locator(".favorites-panel-fab").click();
+    await page.clock.fastForward(310_000);
+    await expect(page.locator(".resume-dialog")).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(page.locator(".resume-dialog")).toHaveCount(0);
+    await expect(drawer(page)).toBeVisible();
   });
 });

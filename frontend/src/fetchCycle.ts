@@ -44,6 +44,8 @@ export interface FetchCycle {
   restart: () => void;
   /** The Resume button. */
   start: () => void;
+  /** Fetch the counts and the view once, now (the server is back after an outage). */
+  refresh: () => void;
 }
 
 export function createFetchCycle(deps: FetchCycleDeps): FetchCycle {
@@ -160,5 +162,5 @@ export function createFetchCycle(deps: FetchCycleDeps): FetchCycle {
     viewportFetchTimer = null;
   }
 
-  return { scheduleViewportFetch, cancelViewportFetch, stop, restart, start };
+  return { scheduleViewportFetch, cancelViewportFetch, stop, restart, start, refresh: fetchFreshData };
 }

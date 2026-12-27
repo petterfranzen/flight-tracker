@@ -19,10 +19,34 @@ export interface ModalHandle {
   release(): void;
 }
 
-/** How many modal panels are open right now — a non-modal panel's Escape handler bails out when one is. */
-let openModals = 0;
+/** The open modals, oldest first: the last one is on top. */
+const openModals: ModalOptions[] = [];
+const modalListeners: (() => void)[] = [];
+
+/** Whether any modal is open — a non-modal panel's Escape handler bails out when one is. */
 export function modalOpen(): boolean {
-  return openModals > 0;
+  return openModals.length > 0;
+}
+
+/** How many modals are open, one above the other. */
+export function modalCount(): number {
+  return openModals.length;
+}
+
+const topModal = (): ModalOptions | undefined => openModals[openModals.length - 1];
+
+/** Closes the modal on top, the way Escape does. */
+export function closeTopModal(): void {
+  topModal()?.onEscape?.();
+}
+
+/** Calls `fn` whenever a modal has opened or closed (ui/panelHistory.ts). */
+export function onModalsChange(fn: () => void): void {
+  modalListeners.push(fn);
+}
+
+function modalsChanged(): void {
+  for (const fn of modalListeners) fn();
 }
 
 export interface ModalOptions {
@@ -92,14 +116,17 @@ function trapTab(container: HTMLElement, e: KeyboardEvent): void {
 
 /**
  * Traps Tab within `container`, calls `onEscape` on Escape, moves focus in on
- * creation and back to `returnTo` on `release`. Only meaningful while the
- * container is the topmost modal overlay.
+ * creation and back to `returnTo` on `release`. The keys belong to the topmost
+ * modal: one lying under another (the resume dialog over a phone drawer)
+ * leaves them alone.
  */
 export function activateModal(container: HTMLElement, opts: ModalOptions = {}): ModalHandle {
   const previous = activeElement();
   let released = false;
+  const modal = { ...opts };
 
   function onKeydown(e: KeyboardEvent): void {
+    if (topModal() !== modal) return;
     const onEscape = opts.onEscape;
     if (e.key === "Escape" && onEscape) {
       consume(e);
@@ -110,7 +137,8 @@ export function activateModal(container: HTMLElement, opts: ModalOptions = {}): 
   }
 
   document.addEventListener("keydown", onKeydown, true);
-  openModals++;
+  openModals.push(modal);
+  modalsChanged();
 
   const items = focusable(container);
   const target = opts.initial ?? items[0] ?? null;
@@ -120,7 +148,8 @@ export function activateModal(container: HTMLElement, opts: ModalOptions = {}): 
     release(): void {
       if (released) return;
       released = true;
-      openModals--;
+      openModals.splice(openModals.indexOf(modal), 1);
+      modalsChanged();
       document.removeEventListener("keydown", onKeydown, true);
       // Synchronous: callers toggle the panel's own visibility class *before*
       // releasing, so a returnTo the media query had hidden is visible again

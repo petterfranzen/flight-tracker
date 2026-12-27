@@ -1,5 +1,6 @@
 import { LngLat, Map as MaplibreMap, MercatorCoordinate, type MapEventType } from "maplibre-gl";
 import type { Bounds } from "../types/flight";
+import { BASEMAP_SOURCE } from "../cyberpunkMapStyle";
 import { basemapOptions, whenBasemapReady } from "./maplibreBasemap";
 import { minZoomFor, WORLD_BOUNDS } from "./zoomLimits";
 import { distanceM, geometryPoint } from "./gatePlacement";
@@ -66,6 +67,12 @@ export interface Point {
 export interface LatLon {
   lat: number;
   lon: number;
+}
+
+interface TileId {
+  z: number;
+  x: number;
+  y: number;
 }
 
 export type MapEvent = keyof MapEventType;
@@ -163,6 +170,8 @@ export class FlightMap {
   readonly gl: MaplibreMap;
   private styleReady = false;
   private styleQueue: (() => void)[] = [];
+  /** Basemap tiles that failed to load, by z/x/y, until they are asked for again. */
+  private failedTiles = new Map<string, TileId>();
   private hitTargets: ((p: Point) => MapHit | null)[] = [];
 
   /** Test hook (tests/helpers.ts renderedPlanes): every plane drawn in view. Set by map/planes.ts. */
@@ -189,6 +198,13 @@ export class FlightMap {
     gl.once("style.load", () => {
       this.styleReady = true;
       for (const fn of this.styleQueue.splice(0)) fn();
+    });
+    gl.on("error", (e) => {
+      console.error(e.error); // what MapLibre does when nobody listens
+      const { sourceId, tile } = e as { sourceId?: string; tile?: { tileID: { canonical: TileId } } };
+      if (sourceId !== BASEMAP_SOURCE || !tile) return;
+      const { z, x, y } = tile.tileID.canonical;
+      this.failedTiles.set(`${z}/${x}/${y}`, { z, x, y });
     });
     // Planes and airports are drawn by the map itself, so clicks and hovers
     // are hit-tested here (MapLibre fires no click after a drag).
@@ -230,6 +246,17 @@ export class FlightMap {
   whenStyleReady(fn: () => void): void {
     if (this.styleReady) fn();
     else this.styleQueue.push(fn);
+  }
+
+  /**
+   * Asks again for the basemap tiles that failed: MapLibre never does by itself.
+   * They must be named. Refreshing the whole source leaves a failed tile
+   * "loading" for good, waiting for a request that has already ended.
+   */
+  retryFailedTiles(): void {
+    const tiles = [...this.failedTiles.values()];
+    this.failedTiles.clear();
+    if (tiles.length > 0) this.gl.refreshTiles(BASEMAP_SOURCE, tiles);
   }
 
   getContainer(): HTMLElement {
@@ -370,8 +397,8 @@ export class FlightMap {
   /** The basemap's own `aeroway` gate points in the loaded tiles, or null while there is no source to ask. */
   private basemapGates(): GateFeature[] | null {
     try {
-      if (!this.gl.getSource("openmaptiles")) return null;
-      return this.gl.querySourceFeatures("openmaptiles", { sourceLayer: "aeroway", filter: ["==", ["get", "class"], "gate"] });
+      if (!this.gl.getSource(BASEMAP_SOURCE)) return null;
+      return this.gl.querySourceFeatures(BASEMAP_SOURCE, { sourceLayer: "aeroway", filter: ["==", ["get", "class"], "gate"] });
     } catch {
       return null; // the source is mid-update; the next sourcedata asks again
     }

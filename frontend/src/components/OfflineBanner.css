@@ -1,0 +1,41 @@
+/* "You're offline" / "Can't reach the flight server" (ui/offlineBanner.ts).
+   Above the boot screen (1000), and below an open drawer (also 1001, but later
+   in the page). Transparent to taps: it has no control of its own. */
+.offline-banner {
+  position: fixed;
+  top: var(--safe-top);
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 1001;
+  box-sizing: border-box;
+  width: max-content;
+  max-width: min(420px, calc(100vw - 32px));
+  padding: 10px 16px;
+  background: var(--color-panel);
+  border: 1px solid var(--color-accent);
+  border-radius: 10px;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.45);
+  color: var(--color-text);
+  font-family: var(--font-ui);
+  font-size: 14px;
+  line-height: 1.35;
+  pointer-events: none;
+}
+
+.offline-banner:empty {
+  display: none;
+}
+
+/* The top of a phone is taken: the live count to the right, the buttons down
+   the left. Below the one, beside the others. */
+@media (max-width: 768px), (max-height: 500px) {
+  .offline-banner {
+    top: calc(var(--safe-top) + 78px);
+    left: 80px;
+    right: 16px;
+    transform: none;
+    width: auto;
+    padding: 8px 12px;
+    font-size: 13px;
+  }
+}
