@@ -103,7 +103,8 @@ flowchart TD
 ```
 
 If sign-in is switched off while somebody is signed in, their lists stay in the
-browser and changes wait there until it is on again. A page can lag a switch by
+browser and changes wait there until it is on again. What was set aside (next
+paragraph) is shown again meanwhile: nobody can be asked about it. A page can lag a switch by
 the five minutes `/api/auth/providers` is cached.
 
 Lists that no account has are never added to one unasked. They are what a browser
@@ -111,8 +112,14 @@ saved while sign-in was off, and what an account never got when its session
 ended (additions still unsent when it expired, or was ended elsewhere). They are
 set aside, unseen, and whoever signs in there is told how many there are and
 asked whether to add them to their account or remove them. Closing the question
-changes nothing, and it is asked again at the next visit. If the account cannot
-take them (a size cap, say), they stay set aside.
+changes nothing, and it is asked again at the next visit. An account without room
+for all of them takes the newest that fit (routes and aircraft in turn: the lists
+hold no times), and the rest stays set aside until it is removed. So does
+everything when the server does not answer.
+
+Nothing in the browser is replaced before it is set aside. If the browser refuses
+to store that (its storage is full), the account is not opened: the lists stay as
+they are, the menu says so, and it is tried again later.
 
 Signing out (or deleting the account) removes the account's lists from the
 browser, after sending what was still waiting. If some of it could not be sent, a
