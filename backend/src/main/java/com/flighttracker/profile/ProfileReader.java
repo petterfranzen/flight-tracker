@@ -54,7 +54,7 @@ public class ProfileReader {
     /** The signed-in user's profile: who they are and the rows it holds. */
     public ProfileSnapshot read(Authentication authentication) {
         Profile profile = resolver.resolve(authentication);
-        return new ProfileSnapshot(profile.provider(), favoriteItems(profile.id()), watchedItems(profile.id()));
+        return new ProfileSnapshot(profile.provider(), AccountTag.of(profile), favoriteItems(profile.id()), watchedItems(profile.id()));
     }
 
     /**
