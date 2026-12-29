@@ -180,13 +180,20 @@ export interface KnownRoute {
 /** One search result: the aircraft's position and its known route. */
 export interface LiveFlight extends FlightPosition, KnownRoute {}
 
-/** A flight on an airport's sheet. `atAirport`: within a few kilometres of that airport. */
+/**
+ * A flight on an airport's sheet. `atAirport`: within a few kilometres of that airport. `landed`: known or
+ * inferred to be down though last heard from in the air. `etaMinutes`: to landing, for an arrival when it is known.
+ */
 export interface AirportFlight extends LiveMarker, KnownRoute {
   onGround: boolean;
   atAirport: boolean;
+  landed: boolean;
+  etaMinutes: number | null;
+  /** Nothing heard lately, and by the estimate already at the airport. */
+  due: boolean;
 }
 
-/** The tracked flights to and from one airport, nearest first (AirportFlights.java). The lists are capped, the counts are not. */
+/** The tracked flights to and from one airport, arrivals soonest first and departures nearest first (AirportFlights.java). The lists are capped, the counts are not. */
 export interface AirportFlights {
   departures: AirportFlight[];
   departureCount: number;

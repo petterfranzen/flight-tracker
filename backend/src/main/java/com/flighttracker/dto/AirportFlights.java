@@ -4,7 +4,8 @@ import java.time.Instant;
 import java.util.List;
 
 /**
- * The tracked flights to and from one airport (GET /api/airports/flights), nearest to it first.
+ * The tracked flights to and from one airport (GET /api/airports/flights): arrivals soonest first,
+ * departures nearest first, and in both lists what is on the ground last (AirportFlightsService.LIST_ORDER).
  * The lists are capped; the counts are not.
  */
 public record AirportFlights(
@@ -16,6 +17,11 @@ public record AirportFlights(
     /**
      * @param atAirport within a few kilometres of the airport asked about: with {@code onGround},
      *                  whether the aircraft stands there or somewhere else
+     * @param landed     known or inferred to have landed, although its last report was from the air
+     * @param etaMinutes minutes to landing, the dossier's own figure; only for an arrival in the air,
+     *                   and null when it isn't known or the aircraft is due
+     * @param due        nothing heard lately (since {@code observedAt}) from an arrival that by the
+     *                   estimate has reached the airport: it should be landing, or have landed
      */
     public record Flight(
             String icao24,
@@ -26,6 +32,9 @@ public record AirportFlights(
             Double headingDeg,
             boolean onGround,
             boolean atAirport,
+            boolean landed,
+            Long etaMinutes,
+            boolean due,
             String originAirport,
             String originAirportIata,
             String originAirportName,

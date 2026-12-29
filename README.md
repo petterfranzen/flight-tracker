@@ -161,19 +161,31 @@ from `airport-main-cities.tsv` beside it, however busy another place of that nam
 A text that is both an ICAO code and another airport's city ("Kobe", "Palu") is
 the city. Choosing the airport from the search also moves the map there and, like
 choosing a plane, ends following your own location; clicking an airport on the
-map leaves the map where it is. The sheet has **Departures** and **Arrivals**: the
+map leaves the map where it is. The sheet has **Arrivals**, then **Departures**: the
 flights the tracker sees right now whose route it knows, not the airport's
 timetable. `GET /api/airports/flights?code=<IATA or ICAO>` serves them
 (`AirportFlightsService`) from the in-memory live state and the routes already
 known per callsign, so it never calls a provider:
 
-- `departures` and `arrivals` hold at most 20 flights each, nearest the airport
-  first; `departureCount` and `arrivalCount` count them all. Each flight has its
-  position, `onGround`, `atAirport` (within 10 km of the airport) and the ICAO
-  code, IATA code and name of both ends.
+- `departures` and `arrivals` hold at most 20 flights each; `departureCount` and
+  `arrivalCount` count them all. Arrivals come soonest to land first, by
+  `etaMinutes`: the ETA the plane's own panel shows (`EtaEstimate`), null when it
+  isn't known, and those come next. Departures come nearest first. In both lists
+  what is on the ground comes last.
+- A plane not heard from for 10 minutes keeps its place by the estimate, but the
+  sheet says "about 9m, last heard 30m ago" instead of an ETA. One nothing has
+  been heard from lately, and that by the estimate has reached the airport, is
+  `due`: "Should be landing, last heard 4m ago". It comes first of all, and after
+  10 minutes below those with an ETA. The limit of 20 never cuts it (up to 30
+  minutes, when the app takes a silent flight to be over) but the far end.
+- The rows don't change places while a finger or the mouse is on the lists, nor
+  for 2 seconds after.
+- Each flight has its position, `onGround`, `atAirport` (within 10 km of the
+  airport), `landed` (down according to a provider or our estimate, though last
+  heard from in the air) and the ICAO code, IATA code and name of both ends.
 - Only aircraft heard from in the last 2 hours count, and a departure that is on
-  the ground somewhere else has landed and is left out. A flight back to the
-  airport it left is listed once, as an arrival.
+  the ground somewhere else has landed and is left out. So is a flight
+  back to the airport it left.
 - One airport's answer is reused for 15 s, and a client gets 300 requests an
   hour (429 with `Retry-After` above that). An unknown code is 404, one longer
   than 8 characters 400.
