@@ -1,8 +1,10 @@
 import { h, clear } from "./h";
 import { activateModal, closeOnEscape, isPhone, type ModalHandle } from "./a11y";
 import { closeControlPanels } from "./controlStack";
+import { isIosHomeScreenApp } from "./installPrompt";
 import type { AppStore, ProfileState } from "../state/appState";
 import {
+  claimSignIn,
   deleteAccount,
   fetchProviders,
   followOtherTabs,
@@ -17,7 +19,9 @@ import {
   signedInProvider,
   shownAccount,
   signInProviders,
+  signInStarted,
   signOutRemote,
+  startSignIn,
   takeLeftovers,
 } from "../profile";
 import "../components/ProfileMenu.css";
@@ -40,12 +44,19 @@ import "../components/ProfileMenu.css";
  * Signed out the menu offers the configured providers: plain links to Spring
  * Security's /oauth2/authorization/{id}, a server-side redirect with no
  * provider script on the page.
+ *
+ * The iOS home-screen app has its own cookies, and a sign-in started there can
+ * end in Safari. Its links say so (`?app`): Safari then shows a code, which the
+ * menu asks for on return, for as long as the sign-in may be waiting.
  */
 
 const PROVIDERS = [
   { id: "google", name: "Google" },
   { id: "github", name: "GitHub" },
 ];
+
+/** Digits in the code of a sign-in that ended in another browser. */
+const CODE_LENGTH = 8;
 
 const PRIVACY_NOTE =
   "We store a hashed provider id, your favourites and watched flights, and when you signed in: no name or email. ";
@@ -95,6 +106,20 @@ export function mount(stack: HTMLElement, header: HTMLElement, onState: (state: 
   let askedLeftovers = false;
   // One live region, kept across renders so a change of its text is announced.
   const status = h("p", { className: "profile-menu-status", role: "status" });
+  // Kept across renders too, with what was typed.
+  const codeInput = h("input", {
+    id: "profile-code",
+    className: "profile-code-input",
+    type: "text",
+    inputmode: "numeric",
+    autocomplete: "one-time-code",
+    placeholder: "1234 5678",
+    maxlength: "12",
+  });
+  // The code is with the server.
+  let claiming = false;
+  // Whether this visit has opened the menu for the code.
+  let askedCode = false;
   let trap: ModalHandle | null = null;
   let detachEscape: (() => void) | null = null;
   let opener: HTMLElement | null = null;
@@ -162,6 +187,20 @@ export function mount(stack: HTMLElement, header: HTMLElement, onState: (state: 
       askedLeftovers = true;
       if (!open) openMenu();
     }
+    if (!askedCode && awaitingCode()) {
+      askedCode = true;
+      if (!open) openMenu();
+    }
+  }
+
+  /** Whether a sign-in started in this app may have ended in Safari, with a code. */
+  function awaitingCode(): boolean {
+    return isIosHomeScreenApp() && profileState() === "signedOut" && signInStarted();
+  }
+
+  /** Back in the app from a sign-in: it may be finished here, or have a code. */
+  function onReturn(): void {
+    if (document.visibilityState === "visible" && awaitingCode()) void initProfile();
   }
 
   async function connect(): Promise<void> {
@@ -219,7 +258,7 @@ export function mount(stack: HTMLElement, header: HTMLElement, onState: (state: 
     status.textContent = "";
     if (next) {
       document.addEventListener("pointerdown", onPointerDown, true);
-      const first = menu.querySelector<HTMLElement>(asking() ? ".profile-menu-close" : ".profile-menu-item");
+      const first = menu.querySelector<HTMLElement>(asking() ? ".profile-menu-close" : ".profile-code-input, .profile-menu-item");
       if (isPhone()) {
         menu.setAttribute("aria-modal", "true");
         trap = activateModal(menu, { onEscape: close, returnTo: opener, initial: first });
@@ -358,13 +397,68 @@ export function mount(stack: HTMLElement, header: HTMLElement, onState: (state: 
 
   function providerLinks(): HTMLElement[] {
     return PROVIDERS.filter((p) => signInProviders().includes(p.id)).map((p) =>
-      h("a", { className: "profile-menu-item", href: `/oauth2/authorization/${p.id}` }, `Continue with ${p.name}`),
+      isIosHomeScreenApp()
+        ? h("a", { className: "profile-menu-item", href: `/oauth2/authorization/${p.id}?app`, onClick: leaveForSignIn }, `Continue with ${p.name}`)
+        : h("a", { className: "profile-menu-item", href: `/oauth2/authorization/${p.id}` }, `Continue with ${p.name}`),
+    );
+  }
+
+  /** The page may stay as it is under the provider's: the code field is there when it closes. */
+  function leaveForSignIn(): void {
+    startSignIn();
+    askedCode = false;
+    codeInput.value = "";
+    // Not during the click, which still has to follow its link.
+    setTimeout(() => {
+      confirming = null;
+      render();
+    });
+  }
+
+  function codeForm(): HTMLElement {
+    return h(
+      "form",
+      { className: "profile-code", onSubmit: (e: Event) => void submitCode(e) },
+      h("label", { for: "profile-code" }, "Did signing in end with a code in Safari? Type it here:"),
+      h("div", { className: "profile-code-row" }, codeInput, h("button", { type: "submit", className: "profile-menu-item" }, "Sign in")),
+    );
+  }
+
+  async function submitCode(e: Event): Promise<void> {
+    e.preventDefault();
+    if (claiming) return;
+    const code = codeInput.value.replace(/\D/g, "");
+    if (code.length !== CODE_LENGTH) {
+      say(`The code has ${CODE_LENGTH} digits.`);
+      codeInput.focus();
+      return;
+    }
+    claiming = true;
+    say("Signing in…");
+    const result = await claimSignIn(code);
+    claiming = false;
+    if (result === "done" || result === "gone") codeInput.value = "";
+    if (result === "gone") render();
+    if (!open) return;
+    if (result === "done") {
+      say("");
+      if (isSignedIn() && !asking()) close();
+      return;
+    }
+    say(
+      {
+        wrong: "That is not the code. Check it and try again.",
+        gone: "That code no longer works. Please sign in again.",
+        busy: "Too many tries. Wait a minute and try again.",
+        failed: "Could not sign in. Try again.",
+      }[result],
     );
   }
 
   function signedOutItems(): HTMLElement[] {
     return [
       h("p", { className: "profile-menu-sub" }, "Sign in to save favourites and watch flights, on all your devices. The map works without it."),
+      ...(awaitingCode() ? [codeForm()] : []),
       ...providerLinks(),
     ];
   }
@@ -428,7 +522,9 @@ export function mount(stack: HTMLElement, header: HTMLElement, onState: (state: 
     );
     menu.scrollTop = scrolled;
     if (focused) {
-      const same = [...menu.querySelectorAll<HTMLElement>("a, button")].find((el) => el.textContent === focused.textContent);
+      const same = focused === codeInput && codeInput.isConnected
+        ? codeInput
+        : [...menu.querySelectorAll<HTMLElement>("a, button")].find((el) => el.textContent === focused.textContent);
       // The same control is where it was: scrolling to it could take a message out of view.
       (same ?? menu.querySelector<HTMLElement>(".profile-menu-close"))?.focus({ preventScroll: same !== undefined });
     }
@@ -439,6 +535,8 @@ export function mount(stack: HTMLElement, header: HTMLElement, onState: (state: 
   window.addEventListener("online", () => {
     if (!answered) void connect();
   });
+  document.addEventListener("visibilitychange", onReturn);
+  window.addEventListener("pageshow", onReturn);
   signInFailed = takeSignInError();
   resumeSession();
   sync();

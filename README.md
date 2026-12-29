@@ -204,6 +204,8 @@ a restart has to be started again. To sign everyone out, delete every row of
 |---|---|
 | `GET /api/auth/providers` | `{"enabled":false}` when the flag is off, else `{"enabled":true,"providers":["google","github"]}` (only configured ones); always 200, public, cached 5 min |
 | `GET /oauth2/authorization/{google,github}` | start sign-in (302 to the provider); the provider returns to `/login/oauth2/code/{google,github}`, which redirects to `/` (`/?error` on failure) |
+| `GET /oauth2/authorization/{google,github}?app` | the same, from the iOS home-screen app: ending in another browser, it shows a code there instead of signing that browser in |
+| `POST /api/auth/claim` | the app's end of that: `{"code":"12345678"}` signs it in (204; 400 wrong code, 410 nothing waiting or no tries left, 503 not stored) |
 | `GET /api/profile` | provider, account (an opaque tag, the same for one account always), favorites, watched (503 when the flag is off, 401 when signed out) |
 | `PUT`/`DELETE /api/profile/favorite` | add or remove a favorite (PUT 200, DELETE 204) |
 | `PUT`/`DELETE /api/profile/watched` | add or remove a watched flight (PUT 200, DELETE 204) |
@@ -215,12 +217,28 @@ a restart has to be started again. To sign everyone out, delete every row of
 With the flag off only `GET /api/auth/providers` and `GET /api/profile` (503)
 exist; every other path above is absent.
 
+**The iOS home-screen app** has cookies of its own, and a sign-in started in it
+can end in Safari. The app starts it with `?app`, and then:
+
+```mermaid
+flowchart TD
+  T[App: Continue with Google] --> B[Google or GitHub] --> C{Back in the browser<br/>that started it?}
+  C -- yes --> IN[Signed in]
+  C -- "no, in Safari" --> CODE[Safari shows an 8-digit code;<br/>Safari itself is not signed in]
+  CODE --> TYPE[App: the menu asks for the code] --> OK{Right?}
+  OK -- yes --> IN
+  OK -- "no, at most 5 tries" --> TYPE
+```
+
+A code works once, for 5 minutes, and only in the app that started that sign-in.
+Codes are held in memory (`SignInCodes`): a restart means signing in again.
+
 **Cookies:** `__Host-FT_SESSION` (session); `XSRF-TOKEN` (readable, SameSite=Strict:
 the SPA echoes it as `X-XSRF-TOKEN`); `__Host-FT_OAUTH_BIND` (Secure, HttpOnly,
-SameSite=Lax, 10 min; plain `FT_OAUTH_BIND`, only on the callback path, with
+SameSite=Lax, 10 min; plain `FT_OAUTH_BIND` with
 `SESSION_COOKIE_SECURE=false`: it ties a pending sign-in to the browser
 that started it, and is cleared when the callback is consumed). Writes under
-`/api/profile` and `POST /api/auth/logout` need the CSRF token (403 without
+`/api/profile`, `POST /api/auth/logout` and `POST /api/auth/claim` need the CSRF token (403 without
 it); a signed-out call is 401.
 They also say which account they are for (`X-Profile-Account`, the `account` tag
 from `GET /api/profile`): in another account's session, as when somebody else has
@@ -232,7 +250,7 @@ the browser are sent only to the account they were made in.
 above); 120 requests per minute per profile (reading the profile, the export,
 every PUT, DELETE of a favorite or watched flight, and merge); sign-out and
 `DELETE /api/profile` together 120 per minute per client IP, in an allowance no
-other request uses; sign-in paths (start and callback together) 20 per minute and 300 per day per
+other request uses; sign-in paths (start, callback and claim together) 20 per minute and 300 per day per
 client IP, 50 sign-ins under way per client IP (a new one replaces the oldest)
 and 1,000 in all, and 16 callbacks at a time in all. Each call to a provider gives up
 after 3 s without a connection or 5 s without a whole answer; the login then

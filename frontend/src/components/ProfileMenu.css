@@ -128,6 +128,49 @@
   background: var(--color-panel-border);
 }
 
+/* The code of a sign-in that ended in Safari, typed in the home-screen app. */
+.profile-code {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0;
+  line-height: 1.4;
+}
+
+.profile-code-row {
+  display: flex;
+  gap: 8px;
+}
+
+/* 16px: iOS zooms the page into a smaller field. */
+.profile-code-input {
+  flex: 1;
+  min-width: 0;
+  box-sizing: border-box;
+  min-height: 44px;
+  padding: 8px 12px;
+  background: var(--color-panel);
+  color: var(--color-text);
+  border: 1px solid var(--color-panel-border);
+  border-radius: 6px;
+  font: inherit;
+  font-size: 16px;
+  letter-spacing: 0.08em;
+}
+
+.profile-code-input::placeholder {
+  color: var(--color-text-muted);
+}
+
+.profile-code-input:focus-visible {
+  outline: 3px solid var(--color-focus);
+  outline-offset: 2px;
+}
+
+.profile-code-row > .profile-menu-item {
+  width: auto;
+}
+
 .profile-menu-item--danger {
   color: var(--color-warn);
   border-color: var(--color-warn);

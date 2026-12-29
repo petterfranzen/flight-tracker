@@ -77,6 +77,8 @@ const TAG_KEY = "flighttracker:profileAccount";
 const OFFERED_KEY = "flighttracker:signInOffered";
 /** Lists no account has: saved before anybody signed in, or never sent before a session ended. A ProfileSnapshot. */
 const LEFT_KEY = "flighttracker:profileLeft";
+/** When a sign-in that may end in another browser was started here (ms); see signInStarted(). */
+const STARTED_KEY = "flighttracker:signInStarted";
 /** Writes not yet accepted by the server, oldest first. */
 const QUEUE_KEY = "flighttracker:profileQueue";
 
@@ -86,6 +88,8 @@ const LIST_KEYS = [ROUTES_KEY, AIRCRAFT_KEY, WATCHED_KEY];
 const TIMEOUT_MS = 10_000;
 /** After a 429 no change is sent for this long (the server's limit is per rolling minute); a failed read waits as long. */
 const RETRY_MS = 60_000;
+/** How long a started sign-in is waited for: the server forgets it after as long. */
+const STARTED_MS = 10 * 60_000;
 
 /** One queued write. `item` is "favorite|<kind>|<itemKey>" or "watched|<watchKey>": the coalescing key. */
 interface QueuedWrite {
@@ -386,6 +390,7 @@ function startSession(id: string | null, tag: string | null): void {
   // The tag first: another tab takes the session up when it sees SESSION_KEY.
   write(TAG_KEY, tag);
   write(SESSION_KEY, id ?? "");
+  write(STARTED_KEY, null);
   setSaveListener(writeThrough);
 }
 
@@ -751,6 +756,40 @@ async function send(method: string, url: string, body?: unknown, endOn401 = true
   } catch {
     return null;
   }
+}
+
+/** Remembers that a sign-in was started here that may end in another browser, with a code to type here. */
+export function startSignIn(): void {
+  write(STARTED_KEY, String(Date.now()));
+}
+
+/** Whether such a sign-in may still be waiting for its code. */
+export function signInStarted(): boolean {
+  let at = NaN;
+  try {
+    at = Number(localStorage.getItem(STARTED_KEY) ?? NaN);
+  } catch {
+    // no storage: not remembered
+  }
+  const age = Date.now() - at;
+  return !signedIn && offered.length > 0 && age >= 0 && age < STARTED_MS;
+}
+
+/**
+ * POST /api/auth/claim: finishes the sign-in started here with the code the
+ * other browser shows. "wrong" may be tried again; "gone" needs a new sign-in.
+ */
+export async function claimSignIn(code: string): Promise<"done" | "wrong" | "gone" | "busy" | "failed"> {
+  const res = await send("POST", "/api/auth/claim", { code }, false);
+  if (res?.status === 400) return "wrong";
+  if (res?.status === 429) return "busy";
+  if (res?.status !== 204 && res?.status !== 410) return "failed";
+  write(STARTED_KEY, null);
+  if (res.status === 410) return "gone";
+  // A read already under way may have been answered before the session began.
+  if (syncing) await syncing;
+  await initProfile();
+  return "done";
 }
 
 /** The XSRF-TOKEN cookie Spring Security's SPA CSRF handler sets for the page to echo. */

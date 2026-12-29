@@ -29,7 +29,8 @@ final class SignInCodePage {
             </head>
             <body>
             <h1>Finish signing in</h1>
-            <p>Go back to Skygrid on your Home Screen and type this code:</p>
+            <p>Remember this code. Then close this page, or open Skygrid from your Home Screen, and
+            type it there:</p>
             <p class="code">%s</p>
             <p>It works once, for the next few minutes.</p>
             <p><strong>Did someone send you a link that led here? Close this page and don't share
