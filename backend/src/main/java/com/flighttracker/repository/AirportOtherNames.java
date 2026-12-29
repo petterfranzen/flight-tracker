@@ -9,7 +9,9 @@ import java.text.Normalizer;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
+import java.util.function.Function;
 import java.util.function.Predicate;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
@@ -22,7 +24,10 @@ import java.util.stream.Collectors;
 public final class AirportOtherNames {
 
     private static final Pattern ACCENTS = Pattern.compile("\\p{M}+");
-    private static final Map<String, List<String>> BY_ICAO = load();
+    private static final Map<String, List<String>> BY_ICAO = load("airport-other-names.tsv",
+            f -> f[0], f -> List.of(f[1].split("\\|")));
+    private static final Map<String, String> MAIN_BY_CITY = load("airport-main-cities.tsv",
+            f -> plainLetters(f[0]), f -> f[1]);
 
     private AirportOtherNames() {
     }
@@ -30,6 +35,14 @@ public final class AirportOtherNames {
     /** The airport's other names, empty for most. */
     public static List<String> of(String icaoCode) {
         return BY_ICAO.getOrDefault(icaoCode, List.of());
+    }
+
+    /**
+     * ICAO code of the airport a well-known city's name means, when smaller places share the name
+     * or the city has several airports: "Lima" is Peru's, whatever flies to the one in Ohio.
+     */
+    public static Optional<String> mainAirportOf(String city) {
+        return Optional.ofNullable(MAIN_BY_CITY.get(plainLetters(city)));
     }
 
     /**
@@ -68,11 +81,11 @@ public final class AirportOtherNames {
                 .replace("ł", "l").replace("đ", "d").replace("ı", "i");
     }
 
-    private static Map<String, List<String>> load() {
+    private static <T> Map<String, T> load(String file, Function<String[], String> key, Function<String[], T> value) {
         try {
-            return new ClassPathResource("airport-other-names.tsv").getContentAsString(StandardCharsets.UTF_8)
+            return new ClassPathResource(file).getContentAsString(StandardCharsets.UTF_8)
                     .lines().skip(1).map(line -> line.split("\t"))
-                    .collect(Collectors.toUnmodifiableMap(f -> f[0], f -> List.of(f[1].split("\\|"))));
+                    .collect(Collectors.toUnmodifiableMap(key, value));
         } catch (IOException e) {
             throw new UncheckedIOException(e);
         }

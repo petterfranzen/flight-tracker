@@ -17,6 +17,7 @@ import java.nio.file.Path;
 import java.sql.Connection;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Set;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
@@ -123,6 +124,20 @@ class AirportRepositoryIntegrationTest {
                 assertThat(name).isNotBlank().isEqualTo(name.strip());
                 assertThat(codes).doesNotContain(name.toUpperCase(Locale.ROOT));
             });
+        });
+    }
+
+    /** Every line names an airport the sheet can open: with an IATA code and a position. */
+    @Test
+    void theMainCitiesFileFitsTheSeededAirports() throws Exception {
+        Map<String, String[]> airports = lines("airports.tsv").stream()
+                .collect(Collectors.toMap(f -> f[0], f -> f));
+        assertThat(lines("airport-main-cities.tsv")).isNotEmpty().allSatisfy(f -> {
+            assertThat(f).hasSize(2);
+            assertThat(AirportOtherNames.mainAirportOf(f[0])).contains(f[1]);
+            assertThat(airports).containsKey(f[1]);
+            assertThat(airports.get(f[1])[1]).isNotBlank();
+            assertThat(airports.get(f[1])).hasSizeGreaterThanOrEqualTo(7);
         });
     }
 
