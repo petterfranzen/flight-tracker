@@ -183,8 +183,17 @@ class OidcLoginRoundTripTest {
         HttpClient otherBrowser = HttpClient.newBuilder().followRedirects(HttpClient.Redirect.NEVER).build();
         HttpResponse<Void> refused = get(otherBrowser, callback, null);
         assertThat(refused.statusCode()).isEqualTo(302);
-        assertThat(refused.headers().firstValue("Location")).contains("/?error");
+        assertThat(refused.headers().firstValue("Location"))
+                .as("a page that says to go back, without the code or state in its address")
+                .contains("/sign-in-elsewhere");
         assertThat(sessionCookie(refused)).as("nobody is signed in").isEmpty();
+
+        String binding = started.headers().allValues("Set-Cookie").stream()
+                .filter(header -> header.startsWith(BoundedAuthorizationRequestRepository.COOKIE_NAME + "="))
+                .findFirst().orElseThrow();
+        HttpResponse<Void> finished = get(starter, callback, binding);
+        assertThat(finished.headers().firstValue("Location")).contains("/");
+        assertThat(sessionCookie(finished)).as("the browser that started it can still finish it").isPresent();
     }
 
     private static HttpResponse<String> getBody(HttpClient client, String url, String cookie) throws Exception {

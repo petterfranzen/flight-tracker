@@ -113,7 +113,7 @@ export function mount(root: HTMLElement, store: AppStore): () => void {
 
   renderAll();
   const unsubscribeStructural = store.subscribeMany(
-    ["selectedPos", "airportDossier", "dossier", "trackStatus", "gateApproximate", "dossierExpanded", "planeOffScreen", "airportInfo", "airportFlights", "favoriteAircraft", "favoriteRoutes", "units"],
+    ["selectedPos", "airportDossier", "dossier", "trackStatus", "gateApproximate", "dossierExpanded", "planeOffScreen", "airportInfo", "airportFlights", "profileState", "favoriteAircraft", "favoriteRoutes", "units"],
     renderAll,
   );
   const unsubscribeNowMs = store.subscribe("nowMs", updateNowMs);
@@ -268,8 +268,9 @@ function routeInfo(store: AppStore, dossier: AircraftDossier | null): RouteInfo 
 
 // Says what the two buttons do (and why "route" may be unavailable), since
 // a disabled button with only a hover title is a dead end on a phone.
-function favoriteHint(route: RouteInfo): string {
+function favoriteHint(route: RouteInfo, signedOut: boolean): string {
   if (!route.known) return "Route unknown for this flight, so it can't be favorited yet";
+  if (signedOut) return "Sign in to save favorites";
   return route.favorited
     ? `Saved: ${route.label} shows in Favorites when a flight is live`
     : `Favorite the route to see any live ${route.label} flight in Favorites`;
@@ -336,7 +337,7 @@ function renderAircraftPanel(store: AppStore): { panel: HTMLElement; updatedLine
       routeLine(route),
       focusButton,
       favoriteToggles(store, selectedPos, route),
-      h("p", { className: "details-panel-favorite-hint" }, favoriteHint(route)),
+      h("p", { className: "details-panel-favorite-hint" }, favoriteHint(route, store.get("profileState") === "signedOut")),
       h("p", { className: "details-panel-meta details-panel-meta--secondary" }, `ICAO24 ${selectedPos.icao24.toUpperCase()} · last leg traced above`),
       updatedLine,
       statusLine(status, store.get("gateApproximate") === true),
