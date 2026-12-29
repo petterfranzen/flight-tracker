@@ -185,7 +185,7 @@ export class World {
       flights
         .sort((x, y) => distance(x) - distance(y))
         .slice(0, 20)
-        .map((a) => ({ ...this.flightPosition(a, atMs), atAirport: distance(a) < 0.09, landed: false, etaMinutes: arriving ? Math.round((distance(a) * 111_195) / 245 / 60) : null, ...this.route(a) }));
+        .map((a) => ({ ...this.flightPosition(a, atMs), atAirport: distance(a) < 0.09, landed: false, etaMinutes: arriving ? Math.round((distance(a) * 111_195) / 245 / 60) : null, due: false, ...this.route(a) }));
     const departures = this.aircraft.filter((a) => a.origin === ap.icao && a.destination !== ap.icao);
     const arrivals = this.aircraft.filter((a) => a.destination === ap.icao && a.origin !== ap.icao);
     return { departures: list(departures, false), departureCount: departures.length, arrivals: list(arrivals, true), arrivalCount: arrivals.length };

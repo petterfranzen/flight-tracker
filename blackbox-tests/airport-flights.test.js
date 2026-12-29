@@ -25,13 +25,19 @@ for (const code of ["ARN", "essa"]) {
         assert.equal(typeof f.atAirport, "boolean");
         assert.equal(typeof f.landed, "boolean");
         assert.ok("etaMinutes" in f);
+        assert.equal(typeof f.due, "boolean");
         assert.notEqual(f.originAirport, f.destinationAirport, "a flight back to where it started is not listed");
         assert.ok(ROUTE_FIELDS.every((field) => field in f), "every route field is there");
       }
     }
-    // Soonest first, those without an ETA after them, what is on the ground last.
-    const ranks = body.arrivals.map((f) => (f.onGround || f.landed ? Infinity : (f.etaMinutes ?? Number.MAX_VALUE)));
+    // Soonest first, those without an ETA after them, what is on the ground last. The due ones
+    // stand first or after the last ETA, by when they were heard from.
+    const ranks = body.arrivals.filter((f) => !f.due).map((f) => (f.onGround || f.landed ? Infinity : (f.etaMinutes ?? Number.MAX_VALUE)));
     assert.deepEqual(ranks, ranks.toSorted((a, b) => (a < b ? -1 : a > b ? 1 : 0)));
+    const firstWithout = body.arrivals.findIndex((f) => !f.due && f.etaMinutes === null);
+    if (firstWithout >= 0) assert.ok(body.arrivals.slice(firstWithout).every((f) => !f.due), "none due after the first without an ETA");
+    for (const f of body.arrivals.filter((f) => f.due)) assert.equal(f.etaMinutes, null);
+    assert.ok(body.departures.every((f) => !f.due), "a departure is never due");
     for (const f of body.arrivals.filter((f) => f.onGround || f.landed).concat(body.departures)) assert.equal(f.etaMinutes, null);
   });
 }

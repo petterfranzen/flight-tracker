@@ -115,9 +115,9 @@ class AirportControllerTest {
 
     @Test
     void flights_answersTheListsAndTheirCounts() throws Exception {
-        AirportFlights.Flight flight = new AirportFlights.Flight("abc123", "SAS100", clock.instant(), 59.6, 17.9, null, true, true, false, null,
+        AirportFlights.Flight flight = new AirportFlights.Flight("abc123", "SAS100", clock.instant(), 59.6, 17.9, null, true, true, false, null, false,
                 "ESSA", "ARN", "Stockholm Arlanda", "EGLL", "LHR", "London Heathrow");
-        AirportFlights.Flight landing = new AirportFlights.Flight("abc124", "SAS200", clock.instant(), 59.0, 17.9, null, false, false, false, 7L,
+        AirportFlights.Flight landing = new AirportFlights.Flight("abc124", "SAS200", clock.instant(), 59.0, 17.9, null, false, false, false, 7L, false,
                 "EGLL", "LHR", "London Heathrow", "ESSA", "ARN", "Stockholm Arlanda");
         when(flights.forAirport("ARN")).thenReturn(Optional.of(new AirportFlights(List.of(flight), 21, List.of(landing), 1)));
 
@@ -129,6 +129,7 @@ class AirportControllerTest {
                 .andExpect(jsonPath("$.departureCount").value(21))
                 .andExpect(jsonPath("$.departures[0].etaMinutes").isEmpty())
                 .andExpect(jsonPath("$.arrivals[0].etaMinutes").value(7))
+                .andExpect(jsonPath("$.arrivals[0].due").value(false))
                 .andExpect(jsonPath("$.arrivals[0].landed").value(false));
     }
 

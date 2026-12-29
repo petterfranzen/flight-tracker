@@ -133,6 +133,14 @@ known per callsign, so it never calls a provider:
   `etaMinutes`: the ETA the plane's own panel shows (`EtaEstimate`), null when it
   isn't known, and those come next. Departures come nearest first. In both lists
   what is on the ground comes last.
+- A plane not heard from for 10 minutes keeps its place by the estimate, but the
+  sheet says "about 9m, last heard 30m ago" instead of an ETA. One nothing has
+  been heard from lately, and that by the estimate has reached the airport, is
+  `due`: "Should be landing, last heard 4m ago". It comes first of all, and after
+  10 minutes below those with an ETA. The limit of 20 never cuts it (up to 30
+  minutes, when the app takes a silent flight to be over) but the far end.
+- The rows don't change places while a finger or the mouse is on the lists, nor
+  for 2 seconds after.
 - Each flight has its position, `onGround`, `atAirport` (within 10 km of the
   airport), `landed` (down according to a provider or our estimate, though last
   heard from in the air) and the ICAO code, IATA code and name of both ends.

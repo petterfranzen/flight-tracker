@@ -963,7 +963,7 @@ html.standalone .app-shell {
 .details-panel-flight-callsign { font-weight: 700; }
 .details-panel-flight-route { margin-left: auto; }
 .details-panel-flight-eta { min-width: 10ch; text-align: right; }
-.details-panel-flight-ground {
+.details-panel-flight-note {
   flex-basis: 100%;
   font-size: 11px;
   color: var(--color-text-muted);

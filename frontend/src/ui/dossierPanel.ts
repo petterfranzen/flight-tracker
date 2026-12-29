@@ -9,6 +9,7 @@ import {
   field,
   fieldContext,
   formatDurationMinutes,
+  formatAgo,
   isStale,
   statusLine,
   writeUpdatedLine,
@@ -396,14 +397,18 @@ function airportFlightList(store: AppStore, title: "Departures" | "Arrivals", fl
   );
 }
 
-/** Where a plane that isn't flying is; null in the air. */
-function groundText(f: AirportFlight): string | null {
+/** The line under a flight that has no plain ETA: where it stands, or when it was last heard from; null when there is nothing to say. */
+function flightNote(f: AirportFlight, nowMs: number): string | null {
   if (f.onGround) return f.atAirport ? "On the ground here" : "On the ground elsewhere";
-  return f.landed ? "Landed" : null;
+  if (f.landed) return "Landed";
+  const lastHeard = `last heard ${formatAgo(f.observedAt, nowMs)}`;
+  if (f.due) return `Should be landing, ${lastHeard}`;
+  return f.etaMinutes != null && isStale(f.observedAt, nowMs) ? `about ${formatDurationMinutes(f.etaMinutes)}, ${lastHeard}` : null;
 }
 
 function airportFlightRow(store: AppStore, f: AirportFlight): HTMLElement {
-  const ground = groundText(f);
+  const note = flightNote(f, Date.now());
+  const eta = note === null && f.etaMinutes != null ? `ETA ${formatDurationMinutes(f.etaMinutes)}` : null;
   return h(
     "li",
     null,
@@ -413,10 +418,10 @@ function airportFlightRow(store: AppStore, f: AirportFlight): HTMLElement {
       h("span", { className: "details-panel-flight-callsign" }, f.callsign?.trim() || f.icao24.toUpperCase()),
       " ",
       h("span", { className: "details-panel-flight-route" }, routeCodes(f)),
-      f.etaMinutes != null && " ",
-      f.etaMinutes != null && h("span", { className: "details-panel-flight-eta" }, `ETA ${formatDurationMinutes(f.etaMinutes)}`),
-      ground && " ",
-      ground && h("span", { className: "details-panel-flight-ground" }, ground),
+      eta && " ",
+      eta && h("span", { className: "details-panel-flight-eta" }, eta),
+      note && " ",
+      note && h("span", { className: "details-panel-flight-note" }, note),
     ),
   );
 }

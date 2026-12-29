@@ -189,6 +189,8 @@ export interface AirportFlight extends LiveMarker, KnownRoute {
   atAirport: boolean;
   landed: boolean;
   etaMinutes: number | null;
+  /** Nothing heard lately, and by the estimate already at the airport. */
+  due: boolean;
 }
 
 /** The tracked flights to and from one airport, arrivals soonest first and departures nearest first (AirportFlights.java). The lists are capped, the counts are not. */
