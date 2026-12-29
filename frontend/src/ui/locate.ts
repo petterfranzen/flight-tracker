@@ -155,8 +155,11 @@ export function mount(root: HTMLElement, map: FlightMap): () => void {
     following = true;
     watchId = geo.watchPosition(
       (pos) => applyPosition(pos.coords.latitude, pos.coords.longitude, true),
-      () => {
-        // Follow dropping out is not fatal: stay centred on the last fix.
+      (err) => {
+        // A lost fix (a tunnel, a moment without signal) is not the end: the
+        // browser keeps watching and reports the next one, so keep following,
+        // centred on the last. Only a withdrawn permission is final.
+        if (err.code !== err.PERMISSION_DENIED) return;
         stopFollowing();
         render();
       },
