@@ -68,10 +68,12 @@ const STEEP_TAU_MS = 4_000;
 /**
  * The compass may still be far off when it starts, and the phone may go up before it has settled.
  * So a calibration with less than this much level time behind it is checked against the steep
- * readings, and dropped when they point somewhere else, all the same way, for STEEP_DISAGREE_MS.
+ * readings, and dropped when they point somewhere else, all the same way, for STEEP_DISAGREE_MS
+ * without one that agrees in between. That is long on purpose: metal nearby (a car, a window frame)
+ * bends the compass in the same way, but usually passes, and a good heading must outlast it.
  */
 const SETTLED_MS = 3_000;
-const STEEP_DISAGREE_MS = 3_000;
+const STEEP_DISAGREE_MS = 8_000;
 /** Readings this close are the same direction; a compass that is only noise does not stay within it. */
 const SAME_WAY_DEG = 20;
 /** Android's angles are fused already; this only takes the last shimmer out. */

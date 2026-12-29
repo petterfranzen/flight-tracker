@@ -310,7 +310,7 @@ test("iOS: raised while the compass was still far off, the wrong heading is drop
   await streamPhone(page, { azimuth: 250, elevation: -45, alphaZero }, { heading: 160, accuracy: 12 });
   await expect(heading).toHaveText("Heading 160°");
   await streamPhone(page, { azimuth: 290, elevation: 6, alphaZero }, { heading: 110, accuracy: 12 });
-  await expect(heading).toHaveText("Heading —", { timeout: 10_000 });
+  await expect(heading).toHaveText("Heading —", { timeout: 20_000 });
   await expect(page.locator(".point-pick-status")).toContainText("Lay the phone flat");
 
   await streamPhone(page, { azimuth: 250, elevation: -45, alphaZero }, { heading: 250, accuracy: 12 });
