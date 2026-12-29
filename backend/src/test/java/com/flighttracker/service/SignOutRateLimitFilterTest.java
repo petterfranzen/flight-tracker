@@ -77,7 +77,7 @@ class SignOutRateLimitFilterTest {
     }
 
     @Test
-    void existsOnlyWithTheFlagOnAndRunsAheadOfTheSecurityChain() {
+    void existsOnlyWithTheFlagOnAndRunsJustAfterTheSecurityChain() {
         ApplicationContextRunner context = new ApplicationContextRunner()
                 .withBean(Clock.class, () -> clock)
                 .withBean(ClientIpResolver.class, () -> new ClientIpResolver("127.0.0.1,::1"))
@@ -85,6 +85,6 @@ class SignOutRateLimitFilterTest {
         context.run(ctx -> assertThat(ctx).doesNotHaveBean(SignOutRateLimitFilter.class));
         context.withPropertyValues("flighttracker.profile.enabled=true")
                 .run(ctx -> assertThat(ctx.getBean(SignOutRateLimitFilter.class).getOrder())
-                        .as("Spring Security's chain is registered at -100").isLessThan(-100));
+                        .as("Spring Security's chain is registered at -100").isEqualTo(-99));
     }
 }
