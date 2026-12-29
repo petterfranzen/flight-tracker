@@ -220,6 +220,17 @@ class ProfileSecurityChainTest {
     }
 
     @Test
+    void aProviderThatIsNotSetUpIsAnsweredLikeAnyUnknownPath() throws Exception {
+        HttpResponse<String> unknown = send("GET", "/no-such-page");
+        for (String path : new String[] {"/oauth2/authorization/github", "/oauth2/authorization/nobody",
+                "/oauth2/authorization/"}) {
+            HttpResponse<String> response = send("GET", path);
+            assertThat(response.statusCode()).as(path).isEqualTo(unknown.statusCode()).isLessThan(500);
+            assertThat(response.headers().firstValue("Location")).as(path).isEmpty();
+        }
+    }
+
+    @Test
     void aRefusedLoginSetsNoSessionCookie() throws Exception {
         // section9-hq #404: a callback the app refuses (no pending request for its state)
         // is sent to the SPA's ?error without a session either — the failure handler is
