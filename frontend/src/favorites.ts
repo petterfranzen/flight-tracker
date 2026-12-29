@@ -1,11 +1,8 @@
 /**
- * Client-side-only favorites (routes and aircraft) — localStorage, no backend
- * involved (see persist.ts). Deliberate: the app has no
- * user-account model today (Authentik at the Cloudflare Tunnel layer gates
- * network access, not per-user identity inside the app itself), so there's no
- * meaningful "whose favorite is this" to store server-side yet. Browser-private
- * for now; promoting this to a shared/server-side list once real users exist
- * is future work, not this pass.
+ * Favorites (routes and aircraft). They belong to the signed-in profile on the
+ * server, and exist only while signed in (section9-hq #575). What this module
+ * reads and writes is the browser's cache of them (persist.ts); profile.ts
+ * sends each change to the server and replaces the cache with its lists.
  */
 
 import { loadList, saveList } from "./persist";

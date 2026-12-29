@@ -8,6 +8,8 @@ import {
   aircraftFields,
   field,
   fieldContext,
+  formatDurationMinutes,
+  formatAgo,
   isLongSilent,
   isStale,
   statusLine,
@@ -115,7 +117,7 @@ export function mount(root: HTMLElement, store: AppStore): () => void {
 
   renderAll();
   const unsubscribeStructural = store.subscribeMany(
-    ["selectedPos", "airportDossier", "dossier", "trackStatus", "gateApproximate", "dossierExpanded", "planeOffScreen", "airportInfo", "airportFlights", "favoriteAircraft", "favoriteRoutes", "units"],
+    ["selectedPos", "airportDossier", "dossier", "trackStatus", "gateApproximate", "dossierExpanded", "planeOffScreen", "airportInfo", "airportFlights", "profileState", "favoriteAircraft", "favoriteRoutes", "units"],
     renderAll,
   );
   const unsubscribeNowMs = store.subscribe("nowMs", updateNowMs);
@@ -276,8 +278,9 @@ function routeInfo(store: AppStore, dossier: AircraftDossier | null): RouteInfo 
 
 // Says what the two buttons do (and why "route" may be unavailable), since
 // a disabled button with only a hover title is a dead end on a phone.
-function favoriteHint(route: RouteInfo): string {
+function favoriteHint(route: RouteInfo, signedOut: boolean): string {
   if (!route.known) return "Route unknown for this flight, so it can't be favorited yet";
+  if (signedOut) return "Sign in to save favorites";
   return route.favorited
     ? `Saved: ${route.label} shows in Favorites when a flight is live`
     : `Favorite the route to see any live ${route.label} flight in Favorites`;
@@ -344,7 +347,7 @@ function renderAircraftPanel(store: AppStore): { panel: HTMLElement; updatedLine
       routeLine(route),
       focusButton,
       favoriteToggles(store, selectedPos, route),
-      h("p", { className: "details-panel-favorite-hint" }, favoriteHint(route)),
+      h("p", { className: "details-panel-favorite-hint" }, favoriteHint(route, store.get("profileState") === "signedOut")),
       h("p", { className: "details-panel-meta details-panel-meta--secondary" }, `ICAO24 ${selectedPos.icao24.toUpperCase()} · last leg traced above`),
       updatedLine,
       statusLine(status, { approximate: store.get("gateApproximate") === true, longSilent: isLongSilent(selectedPos.observedAt, nowMs) }),
@@ -387,9 +390,9 @@ function airportFlightLists(store: AppStore): Child[] {
   if (flights === null) return [h("p", { className: "details-panel-flights-note" }, "Loading flights…")];
   if (flights === "failed") return [h("p", { className: "details-panel-flights-note" }, "Flights can't be shown right now")];
   return [
-    airportFlightList(store, "Departures", flights.departures, flights.departureCount),
     airportFlightList(store, "Arrivals", flights.arrivals, flights.arrivalCount),
-    h("p", { className: "details-panel-flights-note" }, "Flights tracked now with a known route, nearest first. Not the airport's timetable."),
+    airportFlightList(store, "Departures", flights.departures, flights.departureCount),
+    h("p", { className: "details-panel-flights-note" }, "Flights tracked now with a known route. Not the airport's timetable."),
   ];
 }
 
@@ -403,8 +406,18 @@ function airportFlightList(store: AppStore, title: "Departures" | "Arrivals", fl
   );
 }
 
+/** The line under a flight that has no plain ETA: where it stands, or when it was last heard from; null when there is nothing to say. */
+function flightNote(f: AirportFlight, nowMs: number): string | null {
+  if (f.onGround) return f.atAirport ? "On the ground here" : "On the ground elsewhere";
+  if (f.landed) return "Landed";
+  const lastHeard = `last heard ${formatAgo(f.observedAt, nowMs)}`;
+  if (f.due) return `Should be landing, ${lastHeard}`;
+  return f.etaMinutes != null && isStale(f.observedAt, nowMs) ? `about ${formatDurationMinutes(f.etaMinutes)}, ${lastHeard}` : null;
+}
+
 function airportFlightRow(store: AppStore, f: AirportFlight): HTMLElement {
-  const ground = f.onGround ? (f.atAirport ? "On the ground here" : "On the ground elsewhere") : null;
+  const note = flightNote(f, Date.now());
+  const eta = note === null && f.etaMinutes != null ? `ETA ${formatDurationMinutes(f.etaMinutes)}` : null;
   return h(
     "li",
     null,
@@ -414,8 +427,10 @@ function airportFlightRow(store: AppStore, f: AirportFlight): HTMLElement {
       h("span", { className: "details-panel-flight-callsign" }, f.callsign?.trim() || f.icao24.toUpperCase()),
       " ",
       h("span", { className: "details-panel-flight-route" }, routeCodes(f)),
-      ground && " ",
-      ground && h("span", { className: "details-panel-flight-ground" }, ground),
+      eta && " ",
+      eta && h("span", { className: "details-panel-flight-eta" }, eta),
+      note && " ",
+      note && h("span", { className: "details-panel-flight-note" }, note),
     ),
   );
 }

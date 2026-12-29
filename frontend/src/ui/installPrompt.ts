@@ -31,7 +31,12 @@ interface InstallPromptEvent extends Event {
 
 export function isStandalone(): boolean {
   if (typeof matchMedia === "function" && matchMedia("(display-mode: standalone)").matches) return true;
-  // iOS Safari's own flag; display-mode is not reliable there in every version.
+  // display-mode is not reliable on iOS in every version.
+  return isIosHomeScreenApp();
+}
+
+/** Opened from the iOS Home Screen: only Safari sets this flag. Such an app has its own cookies and storage. */
+export function isIosHomeScreenApp(): boolean {
   return (navigator as Navigator & { standalone?: boolean }).standalone === true;
 }
 

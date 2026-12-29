@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { LIVE_FIXTURE, mockFlightApi, renderedPlanes, searchFlight, waitForMapReady } from "./helpers";
+import { LIVE_FIXTURE, mockFlightApi, mockSignIn, renderedPlanes, searchFlight, waitForMapReady } from "./helpers";
 
 // One search panel behind the magnifier: a flight number searches the
 // schedule (the old Watch panel's lookup), each hit can be watched and, once
@@ -32,6 +32,7 @@ test.describe("on a phone", () => {
 
   test("a flight number shows its schedule row; Watch lists it and badges the magnifier", async ({ page }) => {
     await mockFlightApi(page);
+    await mockSignIn(page);
     const queries: string[] = [];
     await page.route("**/api/schedule/search*", (route) => {
       queries.push(new URL(route.request().url()).search);
@@ -83,6 +84,7 @@ test.describe("on a phone", () => {
 
 test("an airborne schedule result offers Go to, which selects its plane", async ({ page }) => {
   await mockFlightApi(page);
+  await mockSignIn(page);
   await page.route("**/api/schedule/search*", (route) => route.fulfill({ json: [row(true)] }));
   await page.goto("/");
   await waitForMapReady(page);

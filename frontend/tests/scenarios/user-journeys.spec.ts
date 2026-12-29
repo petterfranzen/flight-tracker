@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 import { AIRPORTS } from "./world";
-import { waitForMapReady } from "../helpers";
+import { mockSignIn, waitForMapReady } from "../helpers";
 import {
   POSITION_TOLERANCE_DEG,
   centre,
@@ -76,6 +76,7 @@ test.describe("user journeys @scenario", () => {
   test("select a plane, favourite it, zoom out to see its whole trajectory", async ({ page }, testInfo) => {
     test.setTimeout(120_000);
     const h = await startHarness(page, testInfo);
+    await mockSignIn(page); // favourites need a profile
     await h.step("boot", () => boot(page));
     await h.step("zoom in at Arlanda", () => jumpTo(page, ARN.lat, ARN.lon, 10));
     const callsign = await pickVisiblePlane(page, ARN);
@@ -102,6 +103,7 @@ test.describe("user journeys @scenario", () => {
   test("favourites always take you to the aircraft's true current position", async ({ page }, testInfo) => {
     test.setTimeout(150_000);
     const h = await startHarness(page, testInfo);
+    await mockSignIn(page); // favourites need a profile
     await h.step("boot", () => boot(page));
     await h.step("zoom in at Arlanda", () => jumpTo(page, ARN.lat, ARN.lon, 10));
     const first = await pickVisiblePlane(page, ARN);

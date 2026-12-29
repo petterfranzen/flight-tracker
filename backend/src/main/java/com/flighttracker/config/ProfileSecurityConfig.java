@@ -19,6 +19,7 @@ import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.annotation.web.configurers.AbstractHttpConfigurer;
 import org.springframework.security.config.http.SessionCreationPolicy;
 import org.springframework.security.web.SecurityFilterChain;
+import org.springframework.security.web.authentication.AuthenticationFailureHandler;
 import org.springframework.security.web.authentication.AuthenticationSuccessHandler;
 import org.springframework.security.web.authentication.HttpStatusEntryPoint;
 import org.springframework.security.oauth2.client.registration.ClientRegistration;
@@ -166,6 +167,9 @@ public class ProfileSecurityConfig {
      */
     static final String LOGIN_PAGE = "/";
 
+    /** What a browser gets when a login ends in it that another browser started (frontend/sign-in-elsewhere.html). */
+    private static final String STARTED_ELSEWHERE_PAGE = "/sign-in-elsewhere";
+
     /** The methods a state-changing request can use; every other method is safe. */
     private static final Set<String> UNSAFE_METHODS = Set.of("POST", "PUT", "DELETE", "PATCH");
 
@@ -286,7 +290,7 @@ public class ProfileSecurityConfig {
                                 token.accessTokenResponseClient(SignInProviderCalls.tokenClient()))
                         .authorizedClientRepository(new DiscardingAuthorizedClientRepository())
                         .successHandler(startSession(sessions, profiles, sessionCookie))
-                        .failureHandler(loginFailureRedirect());
+                        .failureHandler(loginFailureRedirect(authorizationRequests));
                 // GitHub is plain OAuth2 and its /user returns a login, a name, an avatar
                 // and an email even at no scope; keep only the account id (design §1.5).
                 // Google is OIDC and reads its id_token, so this never runs for it. A test
@@ -390,10 +394,20 @@ public class ProfileSecurityConfig {
      * {@code http://<Host>/?error}, which leaks the internal host/port in a header the browser
      * then follows; a root-relative {@code /?error} is all the SPA needs. The status is a plain
      * {@code 302}, the same the default strategy writes.
+     *
+     * <p>A login that ends in a browser that did not start it signs nobody in either. That
+     * browser gets a page that says so, because trying again there would not help.
      */
-    private static SimpleUrlAuthenticationFailureHandler loginFailureRedirect() {
-        SimpleUrlAuthenticationFailureHandler failure =
-                new SimpleUrlAuthenticationFailureHandler(LOGIN_PAGE + "?error");
+    private static AuthenticationFailureHandler loginFailureRedirect(BoundedAuthorizationRequestRepository pending) {
+        SimpleUrlAuthenticationFailureHandler failure = failureRedirect(LOGIN_PAGE + "?error");
+        SimpleUrlAuthenticationFailureHandler elsewhere = failureRedirect(STARTED_ELSEWHERE_PAGE);
+        return (request, response, exception) ->
+                (pending.startedElsewhere(request) ? elsewhere : failure)
+                        .onAuthenticationFailure(request, response, exception);
+    }
+
+    private static SimpleUrlAuthenticationFailureHandler failureRedirect(String location) {
+        SimpleUrlAuthenticationFailureHandler failure = new SimpleUrlAuthenticationFailureHandler(location);
         failure.setRedirectStrategy(relativeRedirect());
         // A failed login must not stash its exception in a fresh session (section9-hq
         // #404): with the request cache off, that would be the last way an anonymous

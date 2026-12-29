@@ -6,7 +6,8 @@ import { mockFlightApi, waitForMapReady } from "./helpers";
 // (src/ui/profileMenu.ts). One fake server answers every tab of the context.
 
 const AIRCRAFT_KEY = "flighttracker:favoriteAircraft";
-const MERGED_KEY = "flighttracker:profileMerged";
+const SESSION_KEY = "flighttracker:profileSession";
+const LEFT_KEY = "flighttracker:profileLeft";
 const QUEUE_KEY = "flighttracker:profileQueue";
 const ACCOUNT_KEY = "flighttracker:profileAccount";
 
@@ -56,12 +57,14 @@ class Server {
 async function load(page: Page): Promise<void> {
   await page.route("**/profile-test", (route) => route.fulfill({ contentType: "text/html", body: "<!doctype html><title>t</title>" }));
   await page.goto("/profile-test");
+  await page.evaluate(() => localStorage.setItem("flighttracker:signInOffered", "google"));
   await page.addScriptTag({
     type: "module",
     content: `
       import * as profile from "/src/profile.ts";
       import * as favorites from "/src/favorites.ts";
-      window.__t = { profile, favorites };`,
+      window.__t = { profile, favorites };
+      profile.followOtherTabs();`,
   });
   await page.waitForFunction(() => "__t" in window);
 }
@@ -72,7 +75,7 @@ function init(page: Page): Promise<string> {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const { profile } = (window as any).__t;
     await profile.initProfile();
-    return profile.isSignedIn() ? "signed in" : profile.isUnavailable() ? "unavailable" : "signed out";
+    return profile.isUnavailable() ? "unavailable" : profile.isSignedIn() ? "signed in" : "signed out";
   });
 }
 
@@ -139,6 +142,9 @@ for (const status of [429, 503]) {
     await load(page);
     expect(await init(page)).toBe("signed in");
     expect(await stored(page, QUEUE_KEY)).toBeNull();
+    // Set aside: Bob is asked, and it is not among his.
+    expect(await stored(page, LEFT_KEY)).toContain("aaaaa2");
+    expect(await stored(page, LEFT_KEY)).not.toContain("aaaaa1");
     expect(await favourites(page)).toEqual(["bbbbb1"]);
     // Bob's own change is sent, and is the only one.
     await toggle(page, "bbbbb2");
@@ -147,7 +153,7 @@ for (const status of [429, 503]) {
     expect(server.lists.ann).toEqual(["aaaaa1"]);
   });
 
-  test(`profile read ${status} on load, then signed out: the queue is dropped`, async ({ page }) => {
+  test(`profile read ${status} on load, then signed out: the unsent change is set aside, for no account`, async ({ page }) => {
     const server = new Server();
     await unreadLoad(page, server, status);
 
@@ -156,6 +162,8 @@ for (const status of [429, 503]) {
     expect(await init(page)).toBe("signed out");
     expect(await stored(page, QUEUE_KEY)).toBeNull();
     expect(await stored(page, ACCOUNT_KEY)).toBeNull();
+    expect(await stored(page, LEFT_KEY)).toContain("aaaaa2");
+    expect(await favourites(page)).toEqual([]);
     await toggle(page, "ccccc1");
     expect(await stored(page, QUEUE_KEY)).toBeNull();
     expect(server.writes).toEqual([]);
@@ -176,11 +184,11 @@ test("a queued write that names no account is dropped, not sent", async ({ page 
   await server.attach(page.context());
   await load(page);
   await page.evaluate(
-    ([merged, queue]) => {
-      localStorage.setItem(merged, "1");
+    ([session, queue]) => {
+      localStorage.setItem(session, "google");
       localStorage.setItem(queue, JSON.stringify([{ item: "x", method: "DELETE", url: "/api/profile/favorite?kind=aircraft&itemKey=aaaaa1", id: "a" }]));
     },
-    [MERGED_KEY, QUEUE_KEY],
+    [SESSION_KEY, QUEUE_KEY],
   );
   expect(await init(page)).toBe("signed in");
   expect(await stored(page, QUEUE_KEY)).toBeNull();
