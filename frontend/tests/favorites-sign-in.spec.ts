@@ -587,6 +587,8 @@ for (const viewport of [PHONE, { width: 1280, height: 600 }, DESKTOP, { width: 1
         if (r.method() === "DELETE" || r.url().endsWith("/api/auth/logout")) sent.push(`${r.method()} ${new URL(r.url()).pathname}`);
       });
       await page.route("**/api/profile/favorite", (route) => route.fulfill({ status: profile.signedIn ? 503 : 401 }));
+      // "Continue with …" can lie where the button was. Going there loses nothing; a 204 keeps the page here to check that.
+      await page.route("**/oauth2/authorization/*", (route) => route.fulfill({ status: 204 }));
       const menu = page.locator("#profile-menu");
       const opening = menu.getByRole("button", { name: flow === "delete" ? "Delete account" : "Sign out" });
       const view = flow === "delete" ? page.getByRole("dialog", { name: "Delete account?" }) : unsavedView(page);
@@ -637,6 +639,8 @@ for (const viewport of [PHONE, { width: 1280, height: 600 }, DESKTOP, { width: 1
               // Nowhere on the button pressed is the one that loses something.
               const loseBox = (await lose.boundingBox())!;
               expect(loseBox.x).toBeGreaterThan(box.x + box.width);
+              // Past the double-tap window, so that this is a press of its own on every machine.
+              await page.waitForTimeout(700);
             }
             await page.touchscreen.tap(x, y);
           }
