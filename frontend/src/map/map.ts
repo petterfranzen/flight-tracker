@@ -131,6 +131,8 @@ export interface RenderedUserLocation {
   lon: number;
   x: number;
   y: number;
+  /** Drawn as an old position. */
+  old: boolean;
 }
 
 /** An airport the airport layer drew (ui/defaultAirports.ts), for tests. */
