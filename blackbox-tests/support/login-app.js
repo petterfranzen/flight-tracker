@@ -42,6 +42,9 @@ const LOGIN_CLIENT_SECRET = "bb-login-secret";
  */
 const LOGIN_SUBJECT_PEPPER = "bb-login-subject-pepper-0123456789abcdef";
 
+/** The key of the sign-in limits, required with the flag on for the same reason. Test-only too. */
+const LOGIN_RATE_LIMIT_PEPPER = "bb-login-rate-limit-pepper-0123456789abc";
+
 /** Where the jar usually is: CI downloads the artifact to dist/, a local Maven build lands in target/. */
 const JAR_CANDIDATES = ["dist/flight-tracker.jar", "backend/target/flight-tracker.jar"];
 
@@ -97,6 +100,7 @@ function appEnv({ port, workDir, fake }) {
   Object.assign(env, {
     FLIGHTTRACKER_PROFILE_ENABLED: "true",
     FLIGHTTRACKER_SUBJECT_PEPPER: LOGIN_SUBJECT_PEPPER,
+    FLIGHTTRACKER_RATE_LIMIT_PEPPER: LOGIN_RATE_LIMIT_PEPPER,
     GOOGLE_CLIENT_ID: LOGIN_CLIENT_ID,
     GOOGLE_CLIENT_SECRET: LOGIN_CLIENT_SECRET,
     GOOGLE_AUTHORIZATION_URI: `${fake.issuer}/authorize`,

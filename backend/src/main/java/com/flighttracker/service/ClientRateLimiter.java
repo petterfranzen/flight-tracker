@@ -15,7 +15,7 @@ import java.util.concurrent.ConcurrentHashMap;
  * At most {@code maxRequests} requests per client per rolling {@link #WINDOW}; each endpoint that
  * needs a limit has its own subclass, so one endpoint's requests never use up another's.
  *
- * <p>Same shape as {@code ProfileWriteRateLimiter} and {@code RestartRateLimiter}: in memory (one
+ * <p>Same shape as {@code ProfileRateLimiter} and {@code RestartRateLimiter}: in memory (one
  * app instance; a restart resets it), one deque of recent timestamps per key, every
  * read-modify-write inside {@code compute*()} so it is atomic per key, and a sweep at most once an
  * hour from {@link #tryAcquire} so the map cannot grow without bound. The key is

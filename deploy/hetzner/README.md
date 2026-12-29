@@ -236,7 +236,9 @@ sudo systemctl restart flight-tracker
 `FLIGHTTRACKER_RATE_LIMIT_PEPPER` keys the per-client budget rows
 (`HotPollUserBudget`): a run with the `prod` profile refuses to start without
 it, and a run without that profile logs one warning and derives a random key for
-that process only. `FLIGHTTRACKER_SUBJECT_PEPPER` keys the social-login subject
+that process only. With `FLIGHTTRACKER_PROFILE_ENABLED=true` it also keys the
+sign-in limits, and the app refuses to start without it whatever the profile.
+`FLIGHTTRACKER_SUBJECT_PEPPER` keys the social-login subject
 hashes (`SubjectHash`); it is needed only once `flighttracker.profile.enabled`
 is switched on, and the app refuses to start with that flag on and no pepper.
 

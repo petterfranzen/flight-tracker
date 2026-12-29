@@ -356,8 +356,9 @@ write_files:
       # Each must be at least 32 bytes, and never reuse one value for both.
       #   FLIGHTTRACKER_SUBJECT_PEPPER (above) keys the profile.subject_hash values for
       #   social login; required before flighttracker.profile.enabled is switched on.
-      #   FLIGHTTRACKER_RATE_LIMIT_PEPPER keys the persisted per-client budget rows;
-      #   required in production (a prod-profile run refuses to start without it).
+      #   FLIGHTTRACKER_RATE_LIMIT_PEPPER keys the persisted per-client budget rows and the
+      #   sign-in limits; required in production, and the app refuses to start without it
+      #   once sign-in is on (or with the prod profile).
       FLIGHTTRACKER_RATE_LIMIT_PEPPER=
   - path: /etc/apt/apt.conf.d/52unattended-upgrades-local
     permissions: "0644"

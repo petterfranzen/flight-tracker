@@ -2,6 +2,7 @@ package com.flighttracker.config;
 
 import com.flighttracker.profile.ProfileResolver;
 import com.flighttracker.profile.ProfileSessions;
+import com.flighttracker.service.ClientIpResolver;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.ObjectProvider;
@@ -216,7 +217,8 @@ public class ProfileSecurityConfig {
             ObjectProvider<OAuth2UserService<OAuth2UserRequest, OAuth2User>> oauth2UserService,
             ProfileSessions sessions,
             ProfileResolver profiles,
-            SessionCookie sessionCookie)
+            SessionCookie sessionCookie,
+            ObjectProvider<ClientIpResolver> clientIpResolver)
             throws Exception {
         http
                 // One owner for the response headers: the app's own SecurityHeadersFilter.
@@ -264,9 +266,12 @@ public class ProfileSecurityConfig {
             OAuth2UserService<OAuth2UserRequest, OAuth2User> idOnly = oauth2UserService.getIfAvailable();
             // The pending authorization request lives here, not in a session (section9-hq
             // #404): the redirect and the callback that returns read the same instance. A
-            // nonce cookie binds each pending request to the browser that started it.
+            // nonce cookie binds each pending request to the browser that started it. A test
+            // context may supply no resolver; then a client is its peer address.
+            ClientIpResolver clients = clientIpResolver.getIfAvailable(() -> new ClientIpResolver(""));
             BoundedAuthorizationRequestRepository authorizationRequests =
-                    new BoundedAuthorizationRequestRepository(sessionCookie.secure());
+                    new BoundedAuthorizationRequestRepository(sessionCookie.secure(),
+                            request -> ClientIpResolver.rateLimitKey(clients.resolve(request)));
             http.oauth2Login(oauth2 -> {
                 oauth2.loginPage(LOGIN_PAGE)
                         .authorizationEndpoint(endpoint ->
