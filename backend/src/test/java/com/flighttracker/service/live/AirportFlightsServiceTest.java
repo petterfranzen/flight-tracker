@@ -155,14 +155,28 @@ class AirportFlightsServiceTest {
 
     @Test
     void search_aCityIsItsAirportWithTheMostTrackedFlights() {
-        when(airports.findMatching("Stockholm")).thenReturn(List.of(
-                new Airport("ESSB", "BMA", "Bromma", "Stockholm", "SE", 59.35, 17.94),
-                new Airport("ESSA", "ARN", "Stockholm-Arlanda", "Stockholm", "SE", ARN_LAT, ARN_LON)));
-        flies("OUT1", "ESSA", "EGLL", 59, false);
-        flies("IN1", "EGLL", "ESSA", 57, false);
-        flies("SMALL1", "ESSB", "EGLL", 59, false);
+        when(airports.findMatching("Birmingham")).thenReturn(List.of(
+                new Airport("KBHM", "BHM", "Birmingham-Shuttlesworth", "Birmingham", "US", 33.56, -86.75),
+                new Airport("EGBB", "BHX", "Birmingham Airport", "Birmingham", "GB", 52.45, -1.75)));
+        flies("OUT1", "EGBB", "EGLL", 59, false);
+        flies("IN1", "EGLL", "EGBB", 57, false);
+        flies("SMALL1", "KBHM", "EGLL", 59, false);
 
-        assertThat(service.search("Stockholm")).map(Airport::iataCode).contains("ARN");
+        assertThat(service.search("Birmingham")).map(Airport::iataCode).contains("BHX");
+
+        // The answer follows the traffic, so it cannot come from the order of the names.
+        flies("OUT2", "KBHM", "EGLL", 59, false);
+        flies("IN2", "EGLL", "KBHM", 57, false);
+        assertThat(service.search("Birmingham")).map(Airport::iataCode).contains("BHM");
+    }
+
+    @Test
+    void search_aWellKnownCityIsItsMainAirport_whateverFliesToASmallerPlaceOfThatName() {
+        when(airports.findById("SPJC")).thenReturn(Optional.of(
+                new Airport("SPJC", "LIM", "Jorge Chávez", "Lima", "PE", -12.02, -77.11)));
+
+        assertThat(service.search("lima")).map(Airport::iataCode).contains("LIM");
+        verifyNoInteractions(live);
     }
 
     @Test
@@ -173,6 +187,16 @@ class AirportFlightsServiceTest {
         flies("BUSY1", "LIPZ", "EGLL", 50, false);
 
         assertThat(service.search("nice")).map(Airport::iataCode).contains("NCE");
+    }
+
+    @Test
+    void search_anotherNameOfACityStartsAWordToo() {
+        when(airports.findMatching("munchen")).thenReturn(List.of(
+                new Airport("AAAA", "AAA", "Oldmunchen", null, "XX", 1.0, 1.0),
+                new Airport("EDDM", "MUC", "Munich Airport", "Munich", "DE", 48.35, 11.79)));
+        flies("BUSY1", "AAAA", "EGLL", 50, false);
+
+        assertThat(service.search("munchen")).map(Airport::iataCode).contains("MUC");
     }
 
     @Test

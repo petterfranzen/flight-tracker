@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test, type BrowserContext, type Page } from "@playwright/test";
 import { clickLocate, locateToastText, mapCentre, mockFlightApi, renderedUserLocation, waitForMapReady } from "./helpers";
 
 /**
@@ -78,7 +78,8 @@ test("a denied permission shows a polite toast and nothing throws", async ({ pag
   await expect(page.locator(".map-locate-button")).toBeDisabled();
 });
 
-test("following survives a lost position and ends when the permission is withdrawn", async ({ page, context }) => {
+/** Opens the app and follows the position; returns the watch, to be driven by hand. */
+async function startFollowing(page: Page, context: BrowserContext) {
   await context.setGeolocation(MADRID);
   // The watch is driven by hand: a browser can't be told to lose its fix.
   await page.addInitScript(() => {
@@ -100,12 +101,62 @@ test("following survives a lost position and ends when the permission is withdra
   await expect(button).toHaveAccessibleName("Follow my location");
   await clickLocate(page);
   await expect(button).toHaveAccessibleName("Stop following my location");
+  return {
+    button,
+    fail: (code: number) => page.evaluate((c) => (window as unknown as { __fail(code: number): void }).__fail(c), code),
+    fix: (lat: number, lon: number) => page.evaluate(([la, lo]) => (window as unknown as { __fix(lat: number, lon: number): void }).__fix(la, lo), [lat, lon]),
+  };
+}
 
-  await page.evaluate(() => (window as unknown as { __fail(code: number): void }).__fail(2));
+test("following survives a lost position", async ({ page, context }) => {
+  const { button, fail, fix } = await startFollowing(page, context);
+  await fail(2);
   await expect(button).toHaveAccessibleName("Stop following my location");
-  await page.evaluate(() => (window as unknown as { __fix(lat: number, lon: number): void }).__fix(41.4, 2.2));
+  await fix(41.4, 2.2);
   await expect.poll(async () => (await mapCentre(page)).lat, { timeout: 60_000 }).toBeCloseTo(41.4, 1);
+});
 
-  await page.evaluate(() => (window as unknown as { __fail(code: number): void }).__fail(1));
+test("a permission withdrawn while following is said, and the next tap asks again", async ({ page, context }) => {
+  const { button, fail } = await startFollowing(page, context);
+  await fail(1);
+  await expect(page.locator(".locate-toast")).toContainText("permission was denied");
+  await expect(button).toHaveAccessibleName("My location unavailable");
+  await expect.poll(() => renderedUserLocation(page), { message: "the dot is gone" }).toBeNull();
+
+  // Given back: one tap finds the position again, the next follows it.
+  await clickLocate(page);
   await expect(button).toHaveAccessibleName("Follow my location");
+  await expect.poll(async () => (await renderedUserLocation(page))?.old, { timeout: 30_000 }).toBe(false);
+
+  // Withdrawn for good: the tap settles into the denied state.
+  await clickLocate(page);
+  await expect(button).toHaveAccessibleName("Stop following my location");
+  await fail(1);
+  await expect(button).toHaveAccessibleName("My location unavailable");
+  await page.evaluate(() => {
+    navigator.geolocation.getCurrentPosition = (_ok, fail) => fail?.({ code: 1, message: "", PERMISSION_DENIED: 1, POSITION_UNAVAILABLE: 2, TIMEOUT: 3 });
+  });
+  await clickLocate(page);
+  await expect(button).toBeDisabled();
+});
+
+test("after a long loss the dot is drawn as old, until the next position", async ({ page, context }) => {
+  await page.clock.install();
+  const { button, fail, fix } = await startFollowing(page, context);
+  const old = async () => (await renderedUserLocation(page))?.old;
+  await expect.poll(old, { timeout: 30_000 }).toBe(false);
+
+  // No news is not a loss: a phone that lies still may report nothing.
+  await page.clock.fastForward(60_000);
+  expect(await old()).toBe(false);
+
+  await fail(2);
+  expect(await old()).toBe(false);
+  await page.clock.fastForward(30_000);
+  await expect.poll(old, { timeout: 30_000 }).toBe(true);
+  await expect(page.locator(".locate-toast")).toContainText("not updating");
+  await expect(button).toHaveAccessibleName("Stop following my location");
+
+  await fix(MADRID.latitude + 0.01, MADRID.longitude);
+  await expect.poll(old, { timeout: 30_000 }).toBe(false);
 });

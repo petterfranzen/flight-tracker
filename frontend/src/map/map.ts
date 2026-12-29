@@ -131,6 +131,8 @@ export interface RenderedUserLocation {
   lon: number;
   x: number;
   y: number;
+  /** Drawn as an old position. */
+  old: boolean;
 }
 
 /** An airport the airport layer drew (ui/defaultAirports.ts), for tests. */
@@ -177,6 +179,7 @@ export class FlightMap {
   private failedTiles = new Map<string, TileId>();
   private hitTargets: ((p: Point) => MapHit | null)[] = [];
   /** The latest flyTo, and the map's size when it took off; null once any move has ended. */
+  private readonly flyToListeners: (() => void)[] = [];
   private flight: { at: [number, number]; zoom: number; size: Point } | null = null;
 
   /** Test hook (tests/helpers.ts renderedPlanes): every plane drawn in view. Set by map/planes.ts. */
@@ -358,6 +361,7 @@ export class FlightMap {
   }
 
   flyTo([lat, lon]: [number, number], zoom: number, durationMs: number): void {
+    for (const fn of this.flyToListeners) fn();
     // Reduced motion: no flight, the same camera in one jump.
     if (reducedMotion()) {
       this.gl.jumpTo({ center: [lon, lat], zoom: toGl(zoom) });
@@ -405,6 +409,11 @@ export class FlightMap {
     this.gl.on("movestart", (e) => {
       if ((e as { originalEvent?: unknown }).originalEvent) fn();
     });
+  }
+
+  /** Calls `fn` when the app takes the map somewhere: to a chosen plane, airport or gate. */
+  onFlyTo(fn: () => void): void {
+    this.flyToListeners.push(fn);
   }
 
   /**
