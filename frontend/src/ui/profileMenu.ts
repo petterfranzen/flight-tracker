@@ -5,18 +5,19 @@ import type { AppStore, ProfileState } from "../state/appState";
 import {
   deleteAccount,
   fetchProviders,
-  hasMerged,
-  hasSession,
-  hasUnmerged,
+  followOtherTabs,
+  hasLeftovers,
   initProfile,
   isSignedIn,
-  leftoverCount,
+  isUnavailable,
+  leftoverCounts,
   onProfileChange,
+  profileState,
   resumeSession,
   signedInProvider,
   shownAccount,
+  signInProviders,
   signOutRemote,
-  suspendSession,
   takeLeftovers,
 } from "../profile";
 import "../components/ProfileMenu.css";
@@ -25,10 +26,11 @@ import "../components/ProfileMenu.css";
  * Optional sign-in, the UI (section9-hq #261 step 7, design #84 §6).
  *
  * mount() asks GET /api/auth/providers first. With the profile flag off it
- * answers {"enabled":false}: nothing renders and nothing else is sent, and the
- * favourite and watch controls stay hidden (section9-hq #575). With providers
- * listed it runs initProfile() (GET /api/profile) and renders the control. The
- * same menu is the prompt a favourite or watch control opens when signed out.
+ * answers {"enabled":false}: nothing renders and nothing else is sent, and
+ * favourites and watched flights are kept in the browser, for everyone. With
+ * providers listed it runs initProfile() (GET /api/profile) and renders the
+ * control; signed out, the favourite and watch controls open the same menu
+ * (section9-hq #575). Until it answers, or if it does not, its last answer holds.
  *
  * - ≥ 768 px: a "Sign in" button in the header card; it opens the menu as a
  *   card right under the header.
@@ -80,8 +82,8 @@ interface Confirming {
  * action that opens the sign-in menu for another control.
  */
 export function mount(stack: HTMLElement, header: HTMLElement, onState: (state: ProfileState) => void): () => void {
-  // null until the server has said which providers it has.
-  let configured: string[] | null = null;
+  // The server has said on this visit whether it offers sign-in.
+  let answered = false;
   let open = false;
   // Set while the confirm view stands in for the menu.
   let confirming: Confirming | null = null;
@@ -89,7 +91,7 @@ export function mount(stack: HTMLElement, header: HTMLElement, onState: (state: 
   let leaving = false;
   // Sent back from a sign-in that failed, and not said so yet.
   let signInFailed = false;
-  // Whether this visit has asked about what an ended session left (it stays in the menu).
+  // Whether this visit has asked about the lists no account has (the question stays in the menu).
   let askedLeftovers = false;
   // One live region, kept across renders so a change of its text is announced.
   const status = h("p", { className: "profile-menu-status", role: "status" });
@@ -129,20 +131,15 @@ export function mount(stack: HTMLElement, header: HTMLElement, onState: (state: 
     if (e.repeat && e.key === "Enter") e.preventDefault();
   });
 
-  function profileState(): ProfileState {
-    if (configured?.length === 0) return "unavailable";
-    if (isSignedIn()) return "signedIn";
-    return configured ? "signedOut" : "unavailable";
-  }
-
   /** Shows what the session now is. */
   function sync(): void {
     const state = profileState();
+    const offered = signInProviders().length > 0;
     if (confirming && confirming.account !== shownAccount()) {
       confirming = null;
       menu.scrollTop = 0;
     }
-    if (state === "unavailable") {
+    if (!offered) {
       close();
       for (const el of [headerButton, menu, fab]) el.remove();
     } else {
@@ -154,25 +151,24 @@ export function mount(stack: HTMLElement, header: HTMLElement, onState: (state: 
       render();
     }
     onState(state);
-    if (signInFailed && state !== "unavailable") {
+    if (signInFailed && offered) {
       signInFailed = false;
       if (state === "signedOut") {
         if (!open) toggle(isPhone() ? fab : headerButton);
         say("Sign-in did not finish. Please try again.");
       }
     }
-    if (state === "signedIn" && !askedLeftovers && leftoverCount() > 0) {
+    if (offered && !askedLeftovers && asking()) {
       askedLeftovers = true;
       if (!open) openMenu();
     }
   }
 
   async function connect(): Promise<void> {
-    configured ??= await fetchProviders();
-    if (configured?.length === 0) suspendSession();
-    // With no answer and no session known there is nothing to ask for. initProfile() ends in onProfileChange().
-    else if (configured || hasSession()) return void (await initProfile());
-    sync();
+    answered = (await fetchProviders()) !== null;
+    // Not offered, now or as last heard: there is no session to ask for. initProfile() ends in onProfileChange().
+    if (signInProviders().length > 0) await initProfile();
+    else sync();
   }
 
   function requestSignIn(): void {
@@ -220,10 +216,7 @@ export function mount(stack: HTMLElement, header: HTMLElement, onState: (state: 
     open = next;
     confirming = null;
     render();
-    status.textContent =
-      next && hasUnmerged()
-        ? "Some favourites or watched flights here are not saved to your account yet. They stay in this browser and are tried again the next time you open the app."
-        : "";
+    status.textContent = "";
     if (next) {
       document.addEventListener("pointerdown", onPointerDown, true);
       const first = menu.querySelector<HTMLElement>(asking() ? ".profile-menu-close" : ".profile-menu-item");
@@ -282,9 +275,9 @@ export function mount(stack: HTMLElement, header: HTMLElement, onState: (state: 
     }
   }
 
-  /** Whether the menu asks about what an earlier session left. */
+  /** Whether the menu asks about the lists here that no account has. */
   function asking(): boolean {
-    return isSignedIn() && leftoverCount() > 0;
+    return isSignedIn() && hasLeftovers();
   }
 
   /** Shows a message under the menu's title, and scrolls the menu up to it: its buttons may be further down. */
@@ -317,13 +310,15 @@ export function mount(stack: HTMLElement, header: HTMLElement, onState: (state: 
   }
 
   function leftoverItems(): HTMLElement[] {
-    const left = leftoverCount();
-    const one = left === 1;
+    const { aircraft, routes, watched } = leftoverCounts();
+    const count = (n: number, one: string, more: string) => (n > 0 ? [`${n} ${n === 1 ? one : more}`] : []);
+    const what = [...count(aircraft, "aircraft", "aircraft"), ...count(routes, "route", "routes"), ...count(watched, "watched flight", "watched flights")];
+    const one = aircraft + routes + watched === 1;
     return [
       h(
         "p",
         { className: "profile-menu-confirm" },
-        `This browser has ${left} ${one ? "favourite or watched flight" : "favourites or watched flights"} left from an earlier sign-in, never saved to an account. ${one ? "It" : "They"} may be someone else's. Add ${one ? "it" : "them"} to this account?`,
+        `Saved in this browser, but not in any account: ${what.join(", ")}. ${one ? "It" : "They"} may be someone else's. Add ${one ? "it" : "them"} to this account?`,
       ),
       answers(
         h("button", { type: "button", className: "profile-menu-item", onClick: () => void answerLeftovers(true) }, "Add to this account"),
@@ -335,7 +330,9 @@ export function mount(stack: HTMLElement, header: HTMLElement, onState: (state: 
   function signedInItems(provider: string | null): HTMLElement[] {
     return [
       ...(asking() ? leftoverItems() : []),
-      ...(hasMerged() ? [h("p", { className: "profile-menu-sub" }, `Synced to your ${providerName(provider)} account.`)] : []),
+      ...(isUnavailable()
+        ? unavailableItems("Your account could not be loaded. Changes are kept in this browser until it can be.")
+        : [h("p", { className: "profile-menu-sub" }, `Synced to your ${providerName(provider)} account.`)]),
       h("a", { className: "profile-menu-item", href: "/api/profile/export", download: "flight-tracker-profile.json" }, "Export my data"),
       h("button", { type: "button", className: "profile-menu-item profile-menu-item--left", onClick: () => void leave("signOut") }, "Sign out"),
       h(
@@ -346,8 +343,21 @@ export function mount(stack: HTMLElement, header: HTMLElement, onState: (state: 
     ];
   }
 
+  function unavailableItems(text: string): HTMLElement[] {
+    return [
+      h("p", { className: "profile-menu-sub" }, text),
+      h("button", { type: "button", className: "profile-menu-item", onClick: () => void retry() }, "Try again"),
+    ];
+  }
+
+  async function retry(): Promise<void> {
+    say("Loading…");
+    await initProfile();
+    if (open) say(isUnavailable() ? "Still could not load your account." : "");
+  }
+
   function providerLinks(): HTMLElement[] {
-    return PROVIDERS.filter((p) => configured?.includes(p.id)).map((p) =>
+    return PROVIDERS.filter((p) => signInProviders().includes(p.id)).map((p) =>
       h("a", { className: "profile-menu-item", href: `/oauth2/authorization/${p.id}` }, `Continue with ${p.name}`),
     );
   }
@@ -381,10 +391,13 @@ export function mount(stack: HTMLElement, header: HTMLElement, onState: (state: 
   function render(): void {
     const provider = signedInProvider();
     const signedIn = isSignedIn();
-    const label = signedIn ? providerName(provider) : "Sign in";
+    // Somebody may be signed in; the server did not say.
+    const unknown = !signedIn && isUnavailable();
+    const label = signedIn ? providerName(provider) : unknown ? "Account" : "Sign in";
+    const name = signedIn ? `Account: signed in with ${label}` : unknown ? "Account: could not be loaded" : "Sign in";
     headerButton.textContent = label;
-    headerButton.setAttribute("aria-label", signedIn ? `Account: signed in with ${label}` : "Sign in");
-    fab.setAttribute("aria-label", signedIn ? `Account: signed in with ${label}` : "Sign in");
+    headerButton.setAttribute("aria-label", name);
+    fab.setAttribute("aria-label", name);
     fab.classList.toggle("profile-fab--signed-in", signedIn);
     headerButton.setAttribute("aria-expanded", String(open));
     fab.setAttribute("aria-expanded", String(open));
@@ -397,7 +410,7 @@ export function mount(stack: HTMLElement, header: HTMLElement, onState: (state: 
     const scrolled = menu.scrollTop;
     clear(menu);
     if (!open) return;
-    const title = confirming ? (confirming.what === "delete" ? "Delete account?" : "Unsaved changes") : signedIn ? `Signed in with ${label}` : "Sign in";
+    const title = confirming ? (confirming.what === "delete" ? "Delete account?" : "Unsaved changes") : signedIn ? `Signed in with ${label}` : unknown ? "Account not loaded" : "Sign in";
     menu.append(
       h(
         "div",
@@ -409,7 +422,7 @@ export function mount(stack: HTMLElement, header: HTMLElement, onState: (state: 
       ...(confirming
         ? confirmItems(confirming)
         : [
-            ...(signedIn ? signedInItems(provider) : signedOutItems()),
+            ...(signedIn ? signedInItems(provider) : unknown ? unavailableItems("Your account could not be loaded.") : signedOutItems()),
             h("p", { className: "profile-menu-note" }, PRIVACY_NOTE, signedIn ? "Signing out here does not sign you out of the provider. " : "", h("a", { href: "/privacy" }, "Privacy")),
           ]),
     );
@@ -421,13 +434,10 @@ export function mount(stack: HTMLElement, header: HTMLElement, onState: (state: 
     }
   }
 
-  onProfileChange(() => {
-    // The session ended before the providers were ever known: ask again, to offer the way back in.
-    if (configured === null && !isSignedIn()) void connect();
-    sync();
-  });
+  onProfileChange(sync);
+  followOtherTabs();
   window.addEventListener("online", () => {
-    if (configured === null) void connect();
+    if (!answered) void connect();
   });
   signInFailed = takeSignInError();
   resumeSession();

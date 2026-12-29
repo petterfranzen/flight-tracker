@@ -77,32 +77,51 @@ away (`coarseFix` in `map/openingView.ts`). It stays in the browser.
 
 ## Favorites and watched flights
 
-Favorites (routes and aircraft) and the Watch list belong to a signed-in
-profile on the server (see "Optional sign-in"); there are no browser-only
-lists:
+What favorites (routes and aircraft) and the Watch list are depends on whether
+the server offers sign-in (see "Optional sign-in"):
 
-- **Signed in:** they work, and each change is sent to the server. A change
-  that cannot be sent waits in the browser and goes later; a failing server
-  never hides a list.
-- **Signed out:** the favorite and Watch buttons stay, but open the sign-in
-  menu and save nothing.
-- **Sign-in off, or unreachable with no known session:** the buttons and panels
-  are hidden.
+- **Sign-in off:** they work for everyone and are stored in the browser only;
+  nothing about them reaches the server.
+- **Sign-in on, signed in:** they belong to the profile on the server, and each
+  change is sent there. A change that cannot be sent waits in the browser and
+  goes later; a failing server never hides a list.
+- **Sign-in on, signed out:** there are none. The favorite and Watch buttons
+  stay, but open the sign-in menu and save nothing.
 
-Lists a browser saved before sign-in was needed stay in it, unseen, and are
-merged into the profile at its first sign-in. Signing out (or deleting the
-account) removes the account's lists from the browser, after sending what was
-still waiting. If some of it could not be sent, a confirm view replaces the menu,
-with staying signed in first; only its button named for the loss drops anything.
-Deleting the account asks in the same view. What the account never got when its
-session ended (unsent additions after it expired, or was ended elsewhere, or lists
-that never merged) is set aside, unseen. The next person to sign in there may be
-someone else, so they are asked whether to add it to their account or remove it.
-If the account cannot take it (a size cap, say), it stays set aside.
+```mermaid
+flowchart TD
+  L[Page load] --> P{Server offers sign-in?}
+  P -- "no answer" --> K[Go by its last answer here;<br/>never one: as off] --> P2{Offered?}
+  P -- no --> OFF[Browser-only lists, for everyone]
+  P -- yes --> S{Signed in?}
+  P2 -- no --> OFF
+  P2 -- yes --> S
+  S -- no --> ASK[No lists; the buttons ask to sign in]
+  S -- yes --> ACC[The account's lists]
+  ACC --> Q{Lists here that<br/>no account has?}
+  Q -- yes --> ADD[Ask: add to this account, or remove?]
+```
 
-While signed in, the browser keeps a cache of the lists in `localStorage`
-(`frontend/src/persist.ts`), which browsers may clear: Safari does after seven
-days without a visit. The next load gets the lists from the server again.
+If sign-in is switched off while somebody is signed in, their lists stay in the
+browser and changes wait there until it is on again. A page can lag a switch by
+the five minutes `/api/auth/providers` is cached.
+
+Lists that no account has are never added to one unasked. They are what a browser
+saved while sign-in was off, and what an account never got when its session
+ended (additions still unsent when it expired, or was ended elsewhere). They are
+set aside, unseen, and whoever signs in there is told how many there are and
+asked whether to add them to their account or remove them. Closing the question
+changes nothing, and it is asked again at the next visit. If the account cannot
+take them (a size cap, say), they stay set aside.
+
+Signing out (or deleting the account) removes the account's lists from the
+browser, after sending what was still waiting. If some of it could not be sent, a
+confirm view replaces the menu, with staying signed in first; only its button
+named for the loss drops anything. Deleting the account asks in the same view.
+
+Signed in, the browser's lists are a cache in `localStorage`
+(`frontend/src/persist.ts`); with sign-in off they are the only copy. Browsers may
+clear it: Safari does after seven days without a visit.
 Earlier versions also copied each list
 into a cookie (`ft_…`). Cookies go along on every request, so the page now
 removes those at start, after saving a list only the cookie still holds.
@@ -158,8 +177,9 @@ known), which the search results show.
 ## Optional sign-in
 
 Off by default. With `FLIGHTTRACKER_PROFILE_ENABLED` unset or `false` no
-profile endpoint is wired, and favorites and watched flights are hidden. Turned
-on, a visitor can sign in with Google or GitHub to use them, on every device.
+profile endpoint is wired, and favorites and watched flights are kept in the
+browser. Turned on, they need an account: a visitor signs in with Google or
+GitHub and has them on every device.
 Everything else works without signing in.
 
 **What is stored:** the provider, a keyed hash (HMAC-SHA256 with
@@ -205,17 +225,26 @@ it); a signed-out call is 401.
 They also say which account they are for (`X-Profile-Account`, the `account` tag
 from `GET /api/profile`): in another account's session, as when somebody else has
 signed in from a second tab, they are 412 and change nothing. Without the header
-they apply to the session's own account.
+they apply to the session's own account. Changes waiting in
+the browser are sent only to the account they were made in.
 
 **Limits:** 200 favorites, 50 watched flights, 2048 bytes per favorite (see
-above); 120 writes per minute per profile (every PUT, DELETE of a favorite or
-watched flight, and merge; `DELETE /api/profile` and the export are exempt);
-sign-in paths (start and callback together) 20 per minute and 300 per day per
-client IP, and 16 callbacks at a time in all. Each call to a provider gives up
+above); 120 requests per minute per profile (reading the profile, the export,
+every PUT, DELETE of a favorite or watched flight, and merge); sign-out and
+`DELETE /api/profile` together 120 per minute per client IP, in an allowance no
+other request uses; sign-in paths (start and callback together) 20 per minute and 300 per day per
+client IP, 50 sign-ins under way per client IP (a new one replaces the oldest)
+and 1,000 in all, and 16 callbacks at a time in all. Each call to a provider gives up
 after 3 s without a connection or 5 s without a whole answer; the login then
 fails as `/?error`. Request bodies: 16 KiB, merge 512 KiB (413 above). Over a cap, or a
 merge whose union is over one, the API answers 409; a bad row 400; over a rate
 limit 429.
+
+**Start-up check:** with sign-in on, the app refuses to start unless
+`FLIGHTTRACKER_SUBJECT_PEPPER` and `FLIGHTTRACKER_RATE_LIMIT_PEPPER` are both set
+(32 bytes or more) and, once a provider is configured, `FLIGHTTRACKER_PUBLIC_BASE_URL`
+is an https address. A provider with only one of its two values set is not offered,
+and the log says which value is missing.
 
 Operators: the one-time setup is in `deploy/hetzner/README.md`.
 

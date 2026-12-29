@@ -268,9 +268,9 @@ function routeInfo(store: AppStore, dossier: AircraftDossier | null): RouteInfo 
 
 // Says what the two buttons do (and why "route" may be unavailable), since
 // a disabled button with only a hover title is a dead end on a phone.
-function favoriteHint(route: RouteInfo, signedIn: boolean): string {
+function favoriteHint(route: RouteInfo, signedOut: boolean): string {
   if (!route.known) return "Route unknown for this flight, so it can't be favorited yet";
-  if (!signedIn) return "Sign in to save favorites";
+  if (signedOut) return "Sign in to save favorites";
   return route.favorited
     ? `Saved: ${route.label} shows in Favorites when a flight is live`
     : `Favorite the route to see any live ${route.label} flight in Favorites`;
@@ -320,7 +320,6 @@ function renderAircraftPanel(store: AppStore): { panel: HTMLElement; updatedLine
   const status = store.get("trackStatus");
   const route = routeInfo(store, dossier);
   const stale = isStale(selectedPos.observedAt, store.get("nowMs"));
-  const profileState = store.get("profileState");
 
   const focusButton = store.get("planeOffScreen")
     ? h("button", { type: "button", className: "details-panel-focus-toggle", onClick: () => store.get("requestFocusPlane")() }, "⌖ Focus Plane")
@@ -337,12 +336,8 @@ function renderAircraftPanel(store: AppStore): { panel: HTMLElement; updatedLine
       heading(selectedPos.callsign?.trim() || selectedPos.icao24.toUpperCase()),
       routeLine(route),
       focusButton,
-      ...(profileState === "unavailable"
-        ? []
-        : [
-            favoriteToggles(store, selectedPos, route),
-            h("p", { className: "details-panel-favorite-hint" }, favoriteHint(route, profileState === "signedIn")),
-          ]),
+      favoriteToggles(store, selectedPos, route),
+      h("p", { className: "details-panel-favorite-hint" }, favoriteHint(route, store.get("profileState") === "signedOut")),
       h("p", { className: "details-panel-meta details-panel-meta--secondary" }, `ICAO24 ${selectedPos.icao24.toUpperCase()} · last leg traced above`),
       updatedLine,
       statusLine(status, store.get("gateApproximate") === true),

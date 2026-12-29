@@ -12,7 +12,7 @@ import java.time.ZoneOffset;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /** Social login 5c-3: at most 120 profile writes per minute per profile. */
-class ProfileWriteRateLimiterTest {
+class ProfileRateLimiterTest {
 
     /** A clock the test moves by hand. */
     static final class MutableClock extends Clock {
@@ -28,43 +28,43 @@ class ProfileWriteRateLimiterTest {
     }
 
     private final MutableClock clock = new MutableClock();
-    private final ProfileWriteRateLimiter limiter = new ProfileWriteRateLimiter(clock);
+    private final ProfileRateLimiter limiter = new ProfileRateLimiter(clock);
 
     private void writeTheLimit(String profileId) {
-        for (int i = 0; i < ProfileWriteRateLimiter.MAX_WRITES_PER_MINUTE; i++) {
-            assertThat(limiter.tryWrite(profileId)).as("write %d", i + 1).isTrue();
+        for (int i = 0; i < ProfileRateLimiter.MAX_PER_MINUTE; i++) {
+            assertThat(limiter.tryRequest(profileId)).as("write %d", i + 1).isTrue();
         }
     }
 
     @Test
     void the121stWriteInAMinuteIsRefused() {
-        assertThat(ProfileWriteRateLimiter.MAX_WRITES_PER_MINUTE).isEqualTo(120);
+        assertThat(ProfileRateLimiter.MAX_PER_MINUTE).isEqualTo(120);
         writeTheLimit("profile-a");
         clock.advance(Duration.ofSeconds(59));
-        assertThat(limiter.tryWrite("profile-a")).isFalse();
+        assertThat(limiter.tryRequest("profile-a")).isFalse();
     }
 
     @Test
     void theNextMinuteIsAllowedAgain() {
         writeTheLimit("profile-a");
-        assertThat(limiter.tryWrite("profile-a")).isFalse();
+        assertThat(limiter.tryRequest("profile-a")).isFalse();
         clock.advance(Duration.ofSeconds(61));
         writeTheLimit("profile-a");
-        assertThat(limiter.tryWrite("profile-a")).isFalse();
+        assertThat(limiter.tryRequest("profile-a")).isFalse();
     }
 
     @Test
     void separateProfilesAreIndependent() {
         writeTheLimit("profile-a");
-        assertThat(limiter.tryWrite("profile-a")).isFalse();
+        assertThat(limiter.tryRequest("profile-a")).isFalse();
         writeTheLimit("profile-b");
     }
 
     @Test
     void sweepForgetsIdleProfilesAndKeepsRecentOnes() {
-        for (int i = 0; i < 500; i++) limiter.tryWrite("idle-" + i);
+        for (int i = 0; i < 500; i++) limiter.tryRequest("idle-" + i);
         clock.advance(Duration.ofSeconds(61));
-        limiter.tryWrite("recent"); // over a minute since the last sweep, so this one sweeps
+        limiter.tryRequest("recent"); // over a minute since the last sweep, so this one sweeps
         assertThat(limiter.trackedProfiles()).isEqualTo(1);
     }
 
@@ -72,11 +72,11 @@ class ProfileWriteRateLimiterTest {
     void flagOffHasNoLimiter_flagOnHasOne() {
         ApplicationContextRunner runner = new ApplicationContextRunner()
                 .withBean(Clock.class, () -> clock)
-                .withUserConfiguration(ProfileWriteRateLimiter.class);
+                .withUserConfiguration(ProfileRateLimiter.class);
         runner.withPropertyValues("flighttracker.profile.enabled=false")
-                .run(context -> assertThat(context).doesNotHaveBean(ProfileWriteRateLimiter.class));
-        runner.run(context -> assertThat(context).doesNotHaveBean(ProfileWriteRateLimiter.class));
+                .run(context -> assertThat(context).doesNotHaveBean(ProfileRateLimiter.class));
+        runner.run(context -> assertThat(context).doesNotHaveBean(ProfileRateLimiter.class));
         runner.withPropertyValues("flighttracker.profile.enabled=true")
-                .run(context -> assertThat(context).hasSingleBean(ProfileWriteRateLimiter.class));
+                .run(context -> assertThat(context).hasSingleBean(ProfileRateLimiter.class));
     }
 }

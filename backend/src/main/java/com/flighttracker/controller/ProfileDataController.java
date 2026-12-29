@@ -8,7 +8,7 @@ import com.flighttracker.profile.ProfileReader;
 import com.flighttracker.profile.ProfileResolver;
 import com.flighttracker.profile.ProfileService;
 import com.flighttracker.profile.ProfileSnapshot;
-import com.flighttracker.profile.ProfileWriteRateLimiter;
+import com.flighttracker.profile.ProfileRateLimiter;
 import com.flighttracker.repository.FavoriteRepository;
 import com.flighttracker.repository.ProfileGoneException;
 import com.flighttracker.repository.WatchedFlightRepository;
@@ -76,11 +76,11 @@ import java.util.Map;
  * One that arrives in another account's session is a {@code 412} and does nothing:
  * the page that sent it was still showing the previous person's lists.
  *
- * <p>Every write — the four {@code PUT}/{@code DELETE}s and the merge — counts
- * against {@link ProfileWriteRateLimiter} (5c-3) once the profile is resolved:
- * past 120 in a minute it is a {@code 429} with the generic error body, and
- * nothing is written. The account delete is exempt (a user must always be able
- * to leave), and the export is a read, so neither counts.
+ * <p>Every write — the four {@code PUT}/{@code DELETE}s and the merge — and the
+ * export count against {@link ProfileRateLimiter} (5c-3) once the profile is
+ * resolved: past 120 in a minute it is a {@code 429} with the generic error body,
+ * and nothing is written. The account delete does not (a user must always be able
+ * to leave): it is limited per client, by {@code SignOutRateLimitFilter}.
  */
 @RestController
 @RequestMapping("/api/profile")
@@ -97,7 +97,7 @@ public class ProfileDataController {
     private final ProfileReader reader;
     private final ObjectMapper json;
     private final SessionSignOut signOut;
-    private final ProfileWriteRateLimiter writeLimiter;
+    private final ProfileRateLimiter limiter;
 
     public ProfileDataController(ProfileResolver resolver,
                                  FavoriteRepository favorites,
@@ -106,7 +106,7 @@ public class ProfileDataController {
                                  ProfileReader reader,
                                  ObjectMapper json,
                                  SessionSignOut signOut,
-                                 ProfileWriteRateLimiter writeLimiter) {
+                                 ProfileRateLimiter limiter) {
         this.resolver = resolver;
         this.favorites = favorites;
         this.watchedFlights = watchedFlights;
@@ -114,7 +114,7 @@ public class ProfileDataController {
         this.reader = reader;
         this.json = json;
         this.signOut = signOut;
-        this.writeLimiter = writeLimiter;
+        this.limiter = limiter;
     }
 
     /** Runs before every handler here: refuses a request meant for an account other than the session's. */
@@ -250,6 +250,7 @@ public class ProfileDataController {
      */
     @GetMapping("/export")
     public ResponseEntity<ProfileExport> export(Authentication authentication) {
+        profileId(authentication); // counts the request
         ContentDisposition attachment = ContentDisposition.attachment()
                 .filename(EXPORT_FILENAME)
                 .build();
@@ -306,18 +307,18 @@ public class ProfileDataController {
     }
 
     /**
-     * The signed-in user's profile id for a write, resolved on first sight and never
-     * exposed; the write counts against the per-profile rate limit.
+     * The signed-in user's profile id, resolved on first sight and never exposed; the
+     * request counts against the per-profile rate limit.
      */
     private String profileId(Authentication authentication) {
         String id = resolver.resolve(authentication).id();
-        checkWriteRate(id);
+        checkRate(id);
         return id;
     }
 
-    private void checkWriteRate(String profileId) {
-        if (!writeLimiter.tryWrite(profileId)) {
-            throw new WriteRateLimitedException();
+    private void checkRate(String profileId) {
+        if (!limiter.tryRequest(profileId)) {
+            throw new RateLimitedException();
         }
     }
 
@@ -349,11 +350,11 @@ public class ProfileDataController {
     }
 
     /**
-     * A profile over its write rate (5c-3): {@code 429} with the same generic body
+     * A profile over its request rate (5c-3): {@code 429} with the same generic body
      * {@code GenericErrorController} gives any error, so it names no profile.
      */
-    @ExceptionHandler(WriteRateLimitedException.class)
-    public ResponseEntity<Map<String, String>> onWriteRateLimited() {
+    @ExceptionHandler(RateLimitedException.class)
+    public ResponseEntity<Map<String, String>> onRateLimited() {
         HttpStatus status = HttpStatus.TOO_MANY_REQUESTS;
         return ResponseEntity.status(status).body(Map.of("error", status.getReasonPhrase()));
     }
@@ -372,9 +373,9 @@ public class ProfileDataController {
         return ResponseEntity.status(status).body(Map.of("error", status.getReasonPhrase()));
     }
 
-    /** Thrown when a write is over the per-profile rate limit; carries nothing about the profile. */
-    static final class WriteRateLimitedException extends RuntimeException {
-        WriteRateLimitedException() {
+    /** Thrown when a request is over the per-profile rate limit; carries nothing about the profile. */
+    static final class RateLimitedException extends RuntimeException {
+        RateLimitedException() {
             super(null, null, false, false);
         }
     }

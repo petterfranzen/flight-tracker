@@ -27,7 +27,7 @@ export interface FavoriteActions {
 
 export function createFavoriteActions({ store, toggleFavoriteAircraft, toggleFavoriteRoute }: FavoriteActionsDeps): FavoriteActions {
   function toggleAircraftFavorite(): void {
-    if (store.get("profileState") !== "signedIn") return store.get("requestSignIn")();
+    if (store.get("profileState") === "signedOut") return store.get("requestSignIn")();
     const selectedPos = store.get("selectedPos");
     if (!selectedPos) return;
     const dossier = store.get("dossier");
@@ -41,7 +41,7 @@ export function createFavoriteActions({ store, toggleFavoriteAircraft, toggleFav
     );
   }
   function toggleRouteFavorite(): void {
-    if (store.get("profileState") !== "signedIn") return store.get("requestSignIn")();
+    if (store.get("profileState") === "signedOut") return store.get("requestSignIn")();
     const dossier = store.get("dossier");
     if (!dossier?.originAirport || !dossier?.destinationAirport) return;
     store.set(

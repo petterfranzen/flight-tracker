@@ -1,5 +1,10 @@
 package com.flighttracker.config;
 
+import org.springframework.test.web.servlet.request.RequestPostProcessor;
+import org.springframework.context.annotation.Bean;
+import com.flighttracker.service.SignOutRateLimitFilter;
+import com.flighttracker.service.ClientIpResolver;
+import com.flighttracker.profile.ProfileRateLimiter;
 import com.flighttracker.controller.AuthController;
 import com.flighttracker.controller.SessionSignOut;
 import com.flighttracker.controller.ProfileController;
@@ -23,6 +28,7 @@ import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RestController;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -52,8 +58,13 @@ class ProfileLogoutTest {
     @EnableAutoConfiguration(exclude = DataSourceAutoConfiguration.class)
     @EnableConfigurationProperties(ProfileProperties.class)
     @Import({ProfileSecurityConfig.class, ProfileController.class, AuthController.class, SessionSignOut.class,
-            ProfileStoreTestConfig.class})
+            SignOutRateLimitFilter.class, ProfileStoreTestConfig.class})
     static class MinimalApp {
+
+        @Bean
+        ClientIpResolver clientIpResolver() {
+            return new ClientIpResolver("");
+        }
 
         @RestController
         static class StubEndpoints {
@@ -106,6 +117,30 @@ class ProfileLogoutTest {
                 });
         // A copy of the cookie is as dead as the browser's own.
         mvc.perform(get("/api/profile").cookie(session)).andExpect(status().isUnauthorized());
+    }
+
+    @Test
+    void onlySignOutsWithAValidTokenUseTheAllowance() throws Exception {
+        for (int i = 0; i < 2 * ProfileRateLimiter.MAX_PER_MINUTE; i++) {
+            mvc.perform(post("/api/auth/logout").with(otherClient())).andExpect(status().isForbidden());
+            mvc.perform(delete("/api/profile").with(otherClient())).andExpect(status().isForbidden());
+        }
+
+        Cookie token = csrfToken(mvc);
+        for (int i = 0; i < ProfileRateLimiter.MAX_PER_MINUTE; i++) {
+            mvc.perform(post("/api/auth/logout").with(otherClient())
+                    .cookie(token).header("X-XSRF-TOKEN", token.getValue())).andExpect(status().isNoContent());
+        }
+        mvc.perform(post("/api/auth/logout").with(otherClient())
+                .cookie(token).header("X-XSRF-TOKEN", token.getValue())).andExpect(status().isTooManyRequests());
+    }
+
+    /** An address no other test here uses, so the allowance starts full. */
+    private static RequestPostProcessor otherClient() {
+        return request -> {
+            request.setRemoteAddr("198.51.100.20");
+            return request;
+        };
     }
 
     @Test

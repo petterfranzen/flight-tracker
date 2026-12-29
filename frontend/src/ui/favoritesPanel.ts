@@ -35,13 +35,13 @@ interface FavoriteItem {
  * exists from mount and only its text changes (#421): a live region inserted
  * together with its text, as the 20 s refresh used to do, is often missed.
  */
-function writeSummary(el: HTMLElement, items: FavoriteItem[], signedIn: boolean): void {
+function writeSummary(el: HTMLElement, items: FavoriteItem[], signedOut: boolean): void {
   const empty = items.length === 0;
   // Says what is actionable: only live favorites can be selected.
   const text = empty
-    ? signedIn
-      ? "No favorites yet — use “Favorite aircraft” or “Favorite route” in a flight’s details panel."
-      : "Sign in to save favorites and see which are in the air."
+    ? signedOut
+      ? "Sign in to save favorites and see which are in the air."
+      : "No favorites yet — use “Favorite aircraft” or “Favorite route” in a flight’s details panel."
     : items.some((item) => item.live)
       ? `${isTouchDevice() ? "Tap" : "Click"} a live favorite to jump to it.`
       : "None live right now — they light up when a matching flight is in the air.";
@@ -50,8 +50,8 @@ function writeSummary(el: HTMLElement, items: FavoriteItem[], signedIn: boolean)
 }
 
 /**
- * The signed-in profile's favorites; signed out it asks to sign in, and with
- * no sign-in available it is hidden. While open, polls whether each
+ * The favorites: this browser's own while the server offers no sign-in, else
+ * the signed-in profile's; signed out it asks to sign in. While open, polls whether each
  * favorited route/aircraft is currently live every REFRESH_INTERVAL_MS;
  * collapsed does none of that work at all.
  */
@@ -211,9 +211,9 @@ export function mount(root: HTMLElement, store: AppStore): () => void {
     const aircraft = store.get("favoriteAircraft").map(aircraftItem);
     const routes = store.get("favoriteRoutes").map(routeItem);
     clear(sections);
-    const signedIn = store.get("profileState") === "signedIn";
-    writeSummary(summary, [...aircraft, ...routes], signedIn);
-    if (!signedIn) sections.append(signInButton(store));
+    const signedOut = store.get("profileState") === "signedOut";
+    writeSummary(summary, [...aircraft, ...routes], signedOut);
+    if (signedOut) sections.append(signInButton(store));
     appendSection("Aircraft", aircraft);
     appendSection("Routes", routes);
   }
@@ -247,13 +247,7 @@ export function mount(root: HTMLElement, store: AppStore): () => void {
       startPolling();
     }
   }
-  function onProfileState(): void {
-    container.hidden = store.get("profileState") === "unavailable";
-    if (container.hidden) closeControlPanel("favorites");
-    renderAll();
-  }
-  onProfileState();
-  const unsubscribeProfile = store.subscribe("profileState", onProfileState);
+  const unsubscribeProfile = store.subscribe("profileState", renderAll);
   const unsubscribeAircraft = store.subscribe("favoriteAircraft", onFavoritesChanged);
   const unsubscribeRoutes = store.subscribe("favoriteRoutes", onFavoritesChanged);
 

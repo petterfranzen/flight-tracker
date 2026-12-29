@@ -482,13 +482,13 @@ function mountUi(shell: Shell, store: AppStore, map: FlightMap, traffic: Traffic
   // "Go to my location" (section9-hq#263): asks the browser, flies the map
   // there and marks it with a GL dot. Nothing leaves the page.
   locate.mount(leftOverlayStack, map);
-  // Optional sign-in (section9-hq #261 step 7): asks GET /api/auth/providers; renders nothing when the flag is off.
-  // Favourites and watched flights exist only while signed in (section9-hq #575).
+  // Optional sign-in (section9-hq #261 step 7): asks GET /api/auth/providers; renders nothing when it offers no sign-in.
+  // When it does, favourites and watched flights exist only while signed in (section9-hq #575).
   const requestSignIn = profileMenu.mount(leftOverlayStack, shell.appHeader, (state) => {
-    const signedIn = state === "signedIn";
-    store.set("favoriteRoutes", signedIn ? loadFavoriteRoutes() : []);
-    store.set("favoriteAircraft", signedIn ? loadFavoriteAircraft() : []);
-    watchFollow.setWatched(signedIn ? loadWatched() : []);
+    const lists = state !== "signedOut";
+    store.set("favoriteRoutes", lists ? loadFavoriteRoutes() : []);
+    store.set("favoriteAircraft", lists ? loadFavoriteAircraft() : []);
+    watchFollow.setWatched(lists ? loadWatched() : []);
     store.set("profileState", state);
   });
   store.set("requestSignIn", requestSignIn);

@@ -2,36 +2,35 @@
  * Optional sign-in, the sync core (section9-hq #261 steps 6a and 6b, design
  * #84 §3). The UI is ui/profileMenu.ts (step 7).
  *
- * - Signed out (no session, the profile flag off, the endpoints absent): no
- *   favourites and no watched flights (section9-hq #575). The one request on
- *   load is then fetchProviders()'s GET /api/auth/providers, a 200
- *   {"enabled":false} with the flag off; the UI (ui/profileMenu.ts) calls
- *   initProfile() only when it lists a provider. Lists this browser saved
- *   before sign-in was needed stay stored, unseen, until they are merged.
- * - Signed in: GET /api/profile answers 200. On the first sign-in in this
- *   browser the local lists are union-merged with the profile through
- *   POST /api/profile/merge, and the merged lists replace the local ones.
- *   After that the server is the source of truth: each load adopts its lists.
- *   A merge the server refuses (400, 409 at a cap, 413, 429) or never answers
- *   keeps the session and the local lists, sets no marker, and is tried again
- *   on the next load.
+ * - The server does not offer sign-in (GET /api/auth/providers says
+ *   {"enabled":false}): favourites and watched flights are for everyone and live
+ *   in localStorage (persist.ts); no other profile request is sent. The last
+ *   answer is remembered (OFFERED_KEY) for a load that gets none.
+ * - It does, and nobody is signed in: no favourites and no watched flights
+ *   (section9-hq #575). Lists saved before stay stored, unseen.
+ * - Signed in: GET /api/profile answers 200 and its lists are shown. Lists this
+ *   browser saved while nobody was signed in are set aside (LEFT_KEY), and the
+ *   person is asked whether they belong in this account.
+ *   The server is the source of truth: each load adopts its lists.
  * - This browser remembers that it has a session (SESSION_KEY), so a load whose
  *   requests fail still shows the cached lists and queues writes. Only a 401,
- *   a sign-out or a deleted account ends it.
+ *   a sign-out or a deleted account ends it. If the server stops offering
+ *   sign-in meanwhile, the lists stay and changes wait until it does again.
+ * - The profile cannot be read (a network error, 429, 5xx): isUnavailable() says
+ *   so, and the read is tried again a minute later, on `online`, or when asked.
  * - Write-through: while signed in, every favourite or watched add/remove is
  *   also sent as PUT/DELETE /api/profile/favorite|watched with the
  *   X-XSRF-TOKEN header. localStorage stays the cache the UI renders from.
  * - Offline queue: every write goes through a queue in localStorage, sent one
  *   at a time in order. Ops on the same item (kind + itemKey) coalesce to the
  *   last one. A network error or 5xx leaves the queue as it is, to replay on
- *   the `online` event or the next initProfile(). Any 4xx but a 401
+ *   the `online` event or the next initProfile(). Any 4xx but a 401, a 412
  *   or a 429 (sent again a minute later) drops that one op.
- * - The session ends: the account's lists leave localStorage.
- *   What the account never got is set aside, unseen (LEFT_KEY): the unsent
- *   adds after a 401 (the session expired, or the account was deleted in
- *   another browser), and lists
- *   that never merged. The next person to sign in here may be someone else, so
- *   it joins an account only when they say so (takeLeftovers). A sign-out sends
+ * - The session ends: the account's lists leave localStorage. After a 401 (the
+ *   session expired, or the account was deleted in another browser) the unsent
+ *   adds are set aside in LEFT_KEY too. The next person to sign in here may be
+ *   someone else, so what is there joins an account only when they say so
+ *   (takeLeftovers), and until they answer it stays. A sign-out sends
  *   what is queued first, and drops it only when told to.
  * - Two people may use this browser, one after the other, with several tabs
  *   open. The server names each account by an opaque tag (TAG_KEY). An answer
@@ -40,6 +39,7 @@
  *   and a tag other than the stored one ends the old account's session here
  *   before the new one starts.
  */
+import type { ProfileState } from "./state/appState";
 import { AIRCRAFT_KEY, ROUTES_KEY, routeKey, type FavoriteAircraft, type FavoriteRoute } from "./favorites";
 import { loadList, saveList, setSaveListener } from "./persist";
 import { saveNotifyState } from "./notify/state";
@@ -69,31 +69,22 @@ export interface ProfileSnapshot {
   watched: ProfileWatched[];
 }
 
-/** Set once this browser's lists have been merged into the signed-in profile; cleared on sign-out. */
-const MERGED_KEY = "flighttracker:profileMerged";
 /** The provider of the session this browser has, as far as it knows; cleared when the session ends. */
 const SESSION_KEY = "flighttracker:profileSession";
 /** The tag of the account that session is for; set and cleared with SESSION_KEY. */
 const TAG_KEY = "flighttracker:profileAccount";
-/**
- * Before the first merge: what the account already has, or was sent, as item
- * ids. The lists here then mix it with this browser's own, and it must leave
- * with the session.
- */
-const ACCOUNT_KEY = "flighttracker:profileItems";
-/** What an ended session left that its account never got: a ProfileSnapshot. */
+/** The sign-in providers the server had the last time it said, comma-separated; empty when it offered no sign-in. */
+const OFFERED_KEY = "flighttracker:signInOffered";
+/** Lists no account has: saved before anybody signed in, or never sent before a session ended. A ProfileSnapshot. */
 const LEFT_KEY = "flighttracker:profileLeft";
 /** Writes not yet accepted by the server, oldest first. */
 const QUEUE_KEY = "flighttracker:profileQueue";
 
 const LIST_KEYS = [ROUTES_KEY, AIRCRAFT_KEY, WATCHED_KEY];
 
-/** A merge answered with one of these keeps the session; the merge is retried on the next load. */
-const MERGE_REFUSED = [400, 409, 413, 429];
-
 /** No answer by then counts as a failed request. */
 const TIMEOUT_MS = 10_000;
-/** After a 429 nothing is sent for this long: the server's limit is per rolling minute. */
+/** After a 429 no change is sent for this long (the server's limit is per rolling minute); a failed read waits as long. */
 const RETRY_MS = 60_000;
 
 /** One queued write. `item` is "favorite|<kind>|<itemKey>" or "watched|<watchKey>": the coalescing key. */
@@ -116,8 +107,10 @@ let account: string | null = null;
 let changes = 0;
 /** The server refused a write as another account's: nothing more is sent until GET /api/profile has said whose session this is. */
 let mismatch = false;
-/** GET /api/profile and the merge have both answered for this session. */
-let confirmed = false;
+/** The server's sign-in providers, by its last answer. */
+let offered = storedOffer();
+/** The last profile read got no usable answer. */
+let unavailable = false;
 /** A sign-out or an account deletion is waiting for its answer. */
 let ending = false;
 /** Leftovers the person signed in to `account` wants in it: the running sync() merges them. */
@@ -131,10 +124,26 @@ let flushing: Promise<void> | null = null;
 /** A flush was asked for while one was running: run again when it ends. */
 let flushAgain = false;
 let retryTimer: ReturnType<typeof setTimeout> | null = null;
-let listening = false;
+let rereadTimer: ReturnType<typeof setTimeout> | null = null;
 
 export function isSignedIn(): boolean {
   return signedIn;
+}
+
+/** The sign-in providers the server has, by the last answer it gave this browser; none while it offers no sign-in, or never answered. */
+export function signInProviders(): string[] {
+  return offered;
+}
+
+/** What the favourites and watched flights here are; see ProfileState. */
+export function profileState(): ProfileState {
+  if (hasSession()) return "signedIn";
+  return offered.length > 0 ? "signedOut" : "local";
+}
+
+/** Whether the profile could not be read: the lists shown, if any, are this browser's copy. */
+export function isUnavailable(): boolean {
+  return unavailable;
 }
 
 /** Called whenever the session starts or ends, or its lists were replaced by the server's. */
@@ -153,23 +162,20 @@ export function resumeSession(): boolean {
   return signedIn;
 }
 
-/** The server has sign-in switched off: signed out, but what is stored stays. */
-export function suspendSession(): void {
-  setSignedOut();
-}
-
 /**
  * GET /api/auth/providers: the sign-in providers the server has configured
- * ("google", "github"), none when sign-in is off, or null when there was no
- * usable answer.
+ * ("google", "github"), none when it does not offer sign-in, or null when there
+ * was no usable answer.
  */
 export async function fetchProviders(): Promise<string[] | null> {
   try {
     const res = await fetch("/api/auth/providers", { credentials: "same-origin", signal: timeout() });
     if (!res.ok) return null;
     const body = (await res.json()) as { enabled?: unknown; providers?: unknown };
-    if (body?.enabled !== true || !Array.isArray(body.providers)) return [];
-    return body.providers.filter((p): p is string => typeof p === "string");
+    if (typeof body?.enabled !== "boolean") return null;
+    offered = body.enabled && Array.isArray(body.providers) ? body.providers.filter((p): p is string => typeof p === "string") : [];
+    write(OFFERED_KEY, offered.join(","));
+    return offered;
   } catch {
     return null;
   }
@@ -230,8 +236,6 @@ export async function deleteAccount(): Promise<"done" | "changed" | "failed"> {
 async function endSession(method: "POST" | "DELETE", url: string, who: string | null): Promise<"done" | "changed" | "failed"> {
   const dropped = new Set(loadQueue().map((w) => w.id));
   const asked = moment();
-  // A merge that was never answered may still have been done: ask what the account has.
-  if (!hasMerged()) noteAccountItems(await snapshotOf(await send("GET", "/api/profile", undefined, false)));
   // The session may be gone before this is answered: a write's 401 is then this one's to handle.
   ending = true;
   const res = await send(method, url, undefined, false, who);
@@ -251,15 +255,16 @@ async function endSession(method: "POST" | "DELETE", url: string, who: string | 
   return "done";
 }
 
-/** How many favourites and watched flights an ended session left in this browser that no account has. */
-export function leftoverCount(): number {
+/** How many of each kind are set aside in this browser because no account has them. */
+export function leftoverCounts(): { aircraft: number; routes: number; watched: number } {
   const left = leftovers();
-  return left.favorites.length + left.watched.length;
+  const aircraft = left.favorites.filter((f) => f.kind === "aircraft").length;
+  return { aircraft, routes: left.favorites.length - aircraft, watched: left.watched.length };
 }
 
-/** Lists here that the account has not taken (a refused or unanswered merge); tried again on the next load. */
-export function hasUnmerged(): boolean {
-  return signedIn && !syncing && !hasMerged() && localSnapshot().favorites.length + localSnapshot().watched.length > 0;
+export function hasLeftovers(): boolean {
+  const left = leftovers();
+  return left.favorites.length + left.watched.length > 0;
 }
 
 /**
@@ -274,7 +279,7 @@ export async function takeLeftovers(add: boolean): Promise<boolean> {
     onChange();
     return true;
   }
-  if (leftoverCount() === 0) return true;
+  if (!hasLeftovers()) return true;
   const asked = { account, items: leftovers(), taken: false };
   adding = asked;
   await initProfile();
@@ -286,11 +291,15 @@ export async function takeLeftovers(add: boolean): Promise<boolean> {
  * Detects the session and syncs the lists. Resolves true when signed in.
  * A 401 is signed out. Any other answer but a 2xx with lists (404, the
  * flag-off 503, a network error) changes nothing: signed in with the cached
- * lists if this browser knows of a session, else signed out.
+ * lists if this browser knows of a session, else signed out; isUnavailable()
+ * tells when that is for want of an answer. Asks nothing while the server does
+ * not offer sign-in.
  */
 export function initProfile(): Promise<boolean> {
+  if (offered.length === 0) return Promise.resolve(signedIn);
   syncing ??= sync().finally(() => {
     syncing = null;
+    if (unavailable) rereadLater();
     if (!mismatch) void flush();
     onChange();
   });
@@ -298,26 +307,35 @@ export function initProfile(): Promise<boolean> {
 }
 
 async function sync(): Promise<boolean> {
-  listen();
   // Again when the account here changed meanwhile; not for ever.
   for (let i = 0; i < 3; i++) {
     const done = await syncOnce();
     if (done !== null) return done;
     followStorage();
   }
+  unavailable = true;
   return signedIn;
+}
+
+/** One pending read at a time. */
+function rereadLater(): void {
+  rereadTimer ??= setTimeout(() => {
+    rereadTimer = null;
+    if (unavailable) void initProfile();
+  }, RETRY_MS);
 }
 
 /** One round of sync(); null when its answers are for an account that is no longer the one here. */
 async function syncOnce(): Promise<boolean | null> {
   resumeSession();
-  confirmed = false;
   // A write already on its way may be accepted, and leave the queue, after the GET is answered.
   let queuedBefore = loadQueue();
   let asked = moment();
-  const profile = await snapshotOf(await send("GET", "/api/profile"));
+  const res = await send("GET", "/api/profile");
+  const profile = await snapshotOf(res);
   const tag = profile?.account ?? null;
   if (outdated(asked, tag)) return null;
+  unavailable = !profile && noAnswer(res);
   if (!profile) return signedIn;
   mismatch = false;
   if (tag && storedTag() && tag !== storedTag()) {
@@ -325,27 +343,20 @@ async function syncOnce(): Promise<boolean | null> {
     signOut();
     queuedBefore = [];
   }
-  let lists: ProfileSnapshot | null = profile;
-  if (!hasMerged()) {
-    noteAccountItems(profile);
-    asked = moment();
-    const res = await send("POST", "/api/profile/merge", localSnapshot(), true, tag);
-    lists = await snapshotOf(res);
-    if (res?.status === 412 || outdated(asked, tag)) return null;
-    if (lists) {
-      writeMarker(true);
-      write(ACCOUNT_KEY, null);
-    } else if (res && !res.ok && res.status < 500 && !MERGE_REFUSED.includes(res.status)) {
-      // The endpoint missing (404) included, this is "not signed in".
-      signOut();
-      return false;
-    }
-    // Else signed in, but the server did not take the local lists (a 409 is a
-    // size cap) or did not answer: keep them as the cache and merge again next load.
+  // Changes not known to be this account's are never sent to it.
+  const mine = (w: QueuedWrite): boolean => (w.account ?? null) === tag;
+  const others = loadQueue().filter((w) => !mine(w));
+  if (others.length > 0) {
+    saveLeftovers(union(leftovers(), withQueued(NOTHING, others)));
+    saveQueue(loadQueue().filter(mine));
   }
+  queuedBefore = queuedBefore.filter(mine);
+  // Nobody was signed in here: what is stored is this browser's own, for the person to answer for.
+  if (!hasSession()) saveLeftovers(union(leftovers(), localSnapshot()));
+  let lists: ProfileSnapshot = profile;
   // Only the leftovers: the lists here may hold what was removed elsewhere since.
   // Refused or unanswered, they stay set aside, and the server's lists are used all the same.
-  if (adding && adding.account === tag && hasMerged()) {
+  if (adding && adding.account === tag) {
     asked = moment();
     const res = await send("POST", "/api/profile/merge", adding.items, true, tag);
     const merged = await snapshotOf(res);
@@ -359,11 +370,8 @@ async function syncOnce(): Promise<boolean | null> {
   }
   // Writes still queued (offline, or a 5xx, before this load) are newer than
   // the server's lists: apply them on top so the cache keeps them until replayed.
-  if (lists) {
-    setSaveListener(null);
-    adopt(withQueued(lists, [...queuedBefore, ...loadQueue()]));
-  }
-  confirmed = lists !== null;
+  setSaveListener(null);
+  adopt(withQueued(lists, [...queuedBefore, ...loadQueue()]));
   startSession(profile.provider ?? null, tag);
   return true;
 }
@@ -376,17 +384,19 @@ function startSession(id: string | null, tag: string | null): void {
   write(TAG_KEY, tag);
   write(SESSION_KEY, id ?? "");
   setSaveListener(writeThrough);
-  listen();
 }
 
-/** Follows what other tabs do to the session and the lists. */
-function listen(): void {
-  if (listening) return;
-  listening = true;
-  window.addEventListener("online", () => void (confirmed || !signedIn ? flush() : initProfile()));
+/** Follows what other tabs do to the session and the lists, or hear about sign-in. Call once. */
+export function followOtherTabs(): void {
+  window.addEventListener("online", () => void (unavailable ? initProfile() : flush()));
   window.addEventListener("storage", (e) => {
     // Another tab changed a list: take that in, or this tab's next change would undo it.
     if (signedIn && hasSession() && e.key !== null && LIST_KEYS.includes(e.key)) return onChange();
+    if (e.key === OFFERED_KEY) {
+      offered = storedOffer();
+      onChange();
+      return void initProfile();
+    }
     // It signed out or in (or the site's data was cleared): so does this one.
     if (e.key !== null && e.key !== SESSION_KEY && e.key !== TAG_KEY) return;
     changes++;
@@ -396,6 +406,7 @@ function listen(): void {
   window.addEventListener("pageshow", (e) => {
     if (!e.persisted) return;
     changes++;
+    offered = storedOffer();
     followStorage();
     onChange();
     void initProfile();
@@ -425,6 +436,11 @@ function moment(): { tag: string | null; changes: number } {
   return { tag: storedTag(), changes };
 }
 
+/** Whether a failed read says nothing about the session: no answer, an unusable 2xx, 429 or 5xx. */
+function noAnswer(res: Response | null): boolean {
+  return !res || res.ok || res.status === 429 || res.status >= 500;
+}
+
 /** Whether the session changed since `asked`, so that an answer must not be used, unless it is for the account here now. */
 function outdated(asked: { tag: string | null; changes: number }, answerTag: string | null = null): boolean {
   const now = storedTag();
@@ -439,8 +455,17 @@ function storedProvider(): string | null {
   }
 }
 
+function storedOffer(): string[] {
+  try {
+    return (localStorage.getItem(OFFERED_KEY) ?? "").split(",").filter(Boolean);
+  } catch {
+    return [];
+  }
+}
+
 function setSignedOut(): void {
   signedIn = false;
+  unavailable = false;
   account = null;
   setSaveListener(null);
 }
@@ -448,22 +473,18 @@ function setSignedOut(): void {
 /**
  * The session is gone, and the account's lists with it; what the account never
  * got is set aside. With no session to end, as on every signed-out load, the
- * lists here are this browser's own and stay for the first sign-in.
+ * lists here are this browser's own and stay.
  */
 function signOut(): void {
-  const merged = hasMerged();
-  const hadSession = signedIn || hasSession() || merged;
+  const hadSession = signedIn || hasSession();
   setSignedOut();
   if (hadSession) {
-    const unsaved = withQueued(merged ? NOTHING : withoutAccountItems(localSnapshot()), loadQueue());
-    saveLeftovers(union(leftovers(), unsaved));
+    saveLeftovers(union(leftovers(), withQueued(NOTHING, loadQueue())));
     adopt(NOTHING);
     // The per-flight notification settings name the account's flights.
     saveNotifyState({});
   }
-  writeMarker(false);
   saveQueue([]);
-  write(ACCOUNT_KEY, null);
   write(TAG_KEY, null);
   write(SESSION_KEY, null);
   onChange();
@@ -499,21 +520,6 @@ function saveLeftovers(left: ProfileSnapshot): void {
   write(LEFT_KEY, left.favorites.length + left.watched.length > 0 ? JSON.stringify(left) : null);
 }
 
-function accountItems(): string[] {
-  const ids = read<string[]>(ACCOUNT_KEY);
-  return Array.isArray(ids) ? ids : [];
-}
-
-function noteAccountItems(s: ProfileSnapshot | null, ...ids: string[]): void {
-  const all = new Set([...accountItems(), ...(s?.favorites ?? []).map(favoriteId), ...(s?.watched ?? []).map(watchedId), ...ids]);
-  write(ACCOUNT_KEY, JSON.stringify([...all]));
-}
-
-function withoutAccountItems(s: ProfileSnapshot): ProfileSnapshot {
-  const theirs = new Set(accountItems());
-  return filterItems(s, (id) => !theirs.has(id));
-}
-
 function read<T>(key: string): T | null {
   try {
     return JSON.parse(localStorage.getItem(key) ?? "null") as T | null;
@@ -543,7 +549,6 @@ function saveQueue(queue: QueuedWrite[]): void {
 
 /** Queues one write, replacing any queued op on the same item, then sends what is queued. */
 function enqueue(item: string, method: "PUT" | "DELETE", url: string, body?: unknown): void {
-  if (method === "PUT" && !hasMerged()) noteAccountItems(null, item);
   const queue = loadQueue().filter((w) => w.item !== item);
   // Read fresh from localStorage above, so another tab's newer ops are kept.
   queue.push({ item, method, url, body, account: account ?? undefined, id: `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}` });
@@ -589,7 +594,7 @@ function flush(): Promise<void> {
 }
 
 async function sendQueued(): Promise<void> {
-  while (signedIn && !syncing && !retryTimer && !mismatch) {
+  while (signedIn && offered.length > 0 && !syncing && !retryTimer && !mismatch) {
     const op = loadQueue()[0];
     if (!op) return;
     const res = await send(op.method, op.url, op.body, true, op.account);
@@ -614,18 +619,6 @@ async function sendQueued(): Promise<void> {
     // Remove the op just sent, unless a newer op on the same item replaced it meanwhile.
     saveQueue(loadQueue().filter((w) => w.id !== op.id));
   }
-}
-
-export function hasMerged(): boolean {
-  try {
-    return localStorage.getItem(MERGED_KEY) !== null;
-  } catch {
-    return false;
-  }
-}
-
-function writeMarker(merged: boolean): void {
-  write(MERGED_KEY, merged ? "1" : null);
 }
 
 function localSnapshot(): ProfileSnapshot {

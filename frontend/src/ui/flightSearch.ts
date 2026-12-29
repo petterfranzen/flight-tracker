@@ -318,7 +318,6 @@ export function mount(root: HTMLElement, store: AppStore): () => void {
     if (!rows.length && !live.length) return;
     hits.appendChild(
       hitsList({
-        canWatch: store.get("profileState") !== "unavailable",
         rows,
         live,
         watched,
@@ -446,11 +445,7 @@ export function mount(root: HTMLElement, store: AppStore): () => void {
     renderHits();
     renderWatched();
   });
-  // Signed in or out, or sign-in not available: the Watch buttons and the list's place.
-  const unsubscribeProfile = store.subscribe("profileState", () => {
-    renderHits();
-    renderWatched();
-  });
+  const unsubscribeProfile = store.subscribe("profileState", renderWatched);
   // A status refresh from the background poll (watchFollow.ts): only the list shows it.
   const unsubscribeStatus = store.subscribe("watchedStatus", (next) => {
     status = next;

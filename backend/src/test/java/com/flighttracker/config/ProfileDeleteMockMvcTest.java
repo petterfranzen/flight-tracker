@@ -11,7 +11,7 @@ import com.flighttracker.profile.ProfileReader;
 import com.flighttracker.profile.ProfileResolver;
 import com.flighttracker.profile.ProfileService;
 import com.flighttracker.profile.ProfileSessions;
-import com.flighttracker.profile.ProfileWriteRateLimiter;
+import com.flighttracker.profile.ProfileRateLimiter;
 import com.flighttracker.profile.SubjectHash;
 import com.flighttracker.repository.FavoriteRepository;
 import com.flighttracker.repository.ProfileRepository;
@@ -98,7 +98,7 @@ class ProfileDeleteMockMvcTest {
             ProfileRepository.class, ProfileSessionRepository.class, ProfileSessions.class,
             FavoriteRepository.class, WatchedFlightRepository.class,
             ProfileService.class, ProfileReader.class,
-            ProfileWriteRateLimiter.class})
+            ProfileRateLimiter.class})
     static class MinimalApp {
 
         /** A throwaway SQLite file; the app's own schema.sql runs against it at startup. */
@@ -347,7 +347,7 @@ class ProfileDeleteMockMvcTest {
     void aDeleteIsExemptFromTheWriteRateLimit() throws Exception {
         profileWithRows(subject);
         // Use up the minute's writes (the clock is fixed), then one more is refused.
-        for (int i = 0; i < ProfileWriteRateLimiter.MAX_WRITES_PER_MINUTE; i++) {
+        for (int i = 0; i < ProfileRateLimiter.MAX_PER_MINUTE; i++) {
             mvc.perform(delete("/api/profile/favorite").param("kind", "route").param("itemKey", "X-" + i)
                             .with(signedIn()).cookie(csrfToken).header("X-XSRF-TOKEN", csrfToken.getValue()))
                     .andExpect(status().isNoContent());

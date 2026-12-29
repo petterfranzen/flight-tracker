@@ -6,12 +6,11 @@ import type { ScheduledFlight } from "../api/flightApi";
 import type { Store } from "./store";
 
 /**
- * Favourites and watched flights belong to a signed-in profile
- * (section9-hq #575). "signedIn": they work. "signedOut": their controls show
- * but ask to sign in. "unavailable" (sign-in is off, or could not be reached
- * with no session known): their controls are hidden.
+ * Whose favourites and watched flights these are. "local": the server offers no
+ * sign-in, so they are everyone's and kept in the browser. "signedIn": the
+ * account's. "signedOut": there are none, and their controls ask to sign in.
  */
-export type ProfileState = "unavailable" | "signedOut" | "signedIn";
+export type ProfileState = "local" | "signedOut" | "signedIn";
 
 /**
  * The whole app's shared, observable slots — one flat shape every UI module
@@ -61,7 +60,7 @@ export interface AppState extends Record<string, unknown> {
   /** The open airport's tracked flights (selection/airportFlights.ts): null while loading, "failed" when there is nothing to show. */
   airportFlights: AirportFlights | "failed" | null;
 
-  /** Unless "signedIn", the favourite and watched lists below are empty. */
+  /** When "signedOut", the favourite and watched lists below are empty. */
   profileState: ProfileState;
   favoriteRoutes: FavoriteRoute[];
   favoriteAircraft: FavoriteAircraft[];

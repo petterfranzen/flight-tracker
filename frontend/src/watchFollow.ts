@@ -323,7 +323,7 @@ export function createWatchFollow({ store, positions, renderAircraftLayer, selec
   }
 
   function watchFlight(w: WatchedFlight): void {
-    if (store.get("profileState") !== "signedIn") return store.get("requestSignIn")();
+    if (store.get("profileState") === "signedOut") return store.get("requestSignIn")();
     const list = store.get("watchedFlights");
     if (list.some((x) => watchKey(x) === watchKey(w))) return;
     const next = [...list, w];

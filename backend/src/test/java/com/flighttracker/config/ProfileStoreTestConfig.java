@@ -1,5 +1,6 @@
 package com.flighttracker.config;
 
+import com.flighttracker.profile.ProfileRateLimiter;
 import com.flighttracker.profile.ProfileReader;
 import com.flighttracker.profile.ProfileResolver;
 import com.flighttracker.profile.ProfileSessions;
@@ -22,7 +23,7 @@ import java.nio.file.Path;
  * rows: the real profile and session classes over a throwaway SQLite file.
  */
 @TestConfiguration
-@Import({ProfileResolver.class, ProfileReader.class, ProfileSessions.class,
+@Import({ProfileResolver.class, ProfileReader.class, ProfileRateLimiter.class, ProfileSessions.class,
         ProfileRepository.class, ProfileSessionRepository.class,
         FavoriteRepository.class, WatchedFlightRepository.class, ClockConfig.class})
 class ProfileStoreTestConfig {
