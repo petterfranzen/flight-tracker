@@ -35,21 +35,23 @@ Optional sign-in is off until you do this. Design: section9-hq #84; the user
 side is "Optional sign-in" in the main README. Do it after the domain move,
 so the callback URLs are final. `<host>` is the production domain.
 
-1. Google: Cloud Console -> APIs & Services -> Credentials -> Create OAuth
-   client ID -> Web application. Authorized redirect URI:
-   `https://<host>/login/oauth2/code/google`.
+1. Google: Cloud Console -> Google Auth Platform. Audience: External, then
+   Publish app. Clients -> Create client -> Web application, authorized redirect
+   URI `https://<host>/login/oauth2/code/google`. The app asks for `openid` only.
 2. GitHub: Settings -> Developer settings -> OAuth Apps -> New OAuth App.
    Authorization callback URL: `https://<host>/login/oauth2/code/github`.
 3. Add to `/etc/flight-tracker/env` (see `env.example` for the comments):
    `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GITHUB_CLIENT_ID`,
-   `GITHUB_CLIENT_SECRET`, `FLIGHTTRACKER_PUBLIC_BASE_URL=https://<host>`, and a
-   pepper from `openssl rand -base64 32` as `FLIGHTTRACKER_SUBJECT_PEPPER`.
-   A provider with no id and secret simply stays off. Keep the pepper: changing
-   it makes every existing profile unreachable. Never commit any of these.
+   `GITHUB_CLIENT_SECRET`, `FLIGHTTRACKER_PUBLIC_BASE_URL=https://<host>`, and two
+   different values, each from its own `openssl rand -base64 32`, as
+   `FLIGHTTRACKER_SUBJECT_PEPPER` and `FLIGHTTRACKER_RATE_LIMIT_PEPPER` (leave one
+   that is already set). A provider with no id and secret simply stays off. Keep
+   the subject pepper: changing it makes every existing profile unreachable.
+   Never commit any of these.
 4. Decide D3 (whether a further security review is needed; section9-hq #261).
 5. Test sign-in in the iOS home-screen app (section9-hq #485).
 6. Set `FLIGHTTRACKER_PROFILE_ENABLED=true` in the same file. The app refuses
-   to start with the flag on and no pepper, or with a provider set up and no
+   to start with the flag on and either pepper missing, or with a provider set up and no
    https `FLIGHTTRACKER_PUBLIC_BASE_URL`.
 7. `sudo systemctl restart flight-tracker`, then check
    `curl -fsS https://<host>/api/health` reports the expected `version` and
