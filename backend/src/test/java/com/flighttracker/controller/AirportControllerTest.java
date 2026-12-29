@@ -2,6 +2,7 @@ package com.flighttracker.controller;
 
 import com.flighttracker.config.AgentRequestGuard;
 import com.flighttracker.dto.AirportFlights;
+import com.flighttracker.model.Airport;
 import com.flighttracker.repository.AirportRepository;
 import com.flighttracker.service.ClientIpResolver;
 import com.flighttracker.service.live.AirportFlightsRateLimiter;
@@ -51,6 +52,28 @@ class AirportControllerTest {
         mvc.perform(get("/api/airports/info").param("code", tooLong)).andExpect(status().isBadRequest());
 
         verify(airports, never()).findByIataCode(anyString());
+    }
+
+    @Test
+    void search_answersTheOneAirport_orAnEmptyList() throws Exception {
+        when(flights.search("Stockholm")).thenReturn(Optional.of(
+                new Airport("ESSA", "ARN", "Stockholm-Arlanda Airport", "Stockholm", "SE", 59.65, 17.93)));
+
+        mvc.perform(get("/api/airports/search").param("q", " Stockholm ")).andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(1))
+                .andExpect(jsonPath("$[0].iataCode").value("ARN"))
+                .andExpect(jsonPath("$[0].latitude").value(59.65));
+        mvc.perform(get("/api/airports/search").param("q", "nowhere")).andExpect(status().isOk())
+                .andExpect(jsonPath("$").isEmpty());
+    }
+
+    @Test
+    void search_blankOrOverLongTextIsNeverLookedUp() throws Exception {
+        mvc.perform(get("/api/airports/search").param("q", " ")).andExpect(status().isOk()).andExpect(jsonPath("$").isEmpty());
+        mvc.perform(get("/api/airports/search").param("q", "A".repeat(FlightController.MAX_SEARCH_LENGTH + 1)))
+                .andExpect(status().isBadRequest());
+
+        verify(flights, never()).search(anyString());
     }
 
     private static MockHttpServletRequestBuilder flightsOf(String code, String ip) {

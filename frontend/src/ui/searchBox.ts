@@ -1,8 +1,13 @@
-import type { LiveFlight } from "../types/flight";
+import type { AirportSelection, LiveFlight } from "../types/flight";
 import { routeCodes, routeNames } from "./routeText";
 import { h, clear, type Attrs } from "./h";
 
 const DEBOUNCE_MS = 250;
+
+/** A row of the list: a flight, or (the airport box's first row) the airport itself. */
+export type SearchResult = LiveFlight | AirportSelection;
+
+const isFlight = (r: SearchResult): r is LiveFlight => "icao24" in r;
 
 /** The configuration of a SearchBox (the flight-search panel's airport box). */
 export interface SearchBoxConfig {
@@ -11,12 +16,14 @@ export interface SearchBoxConfig {
   listboxId: string;
   /** Result rows get the ids `<optionIdPrefix>-<index>`. */
   optionIdPrefix: string;
-  search: (query: string) => Promise<LiveFlight[]>;
+  search: (query: string) => Promise<SearchResult[]>;
   /** A stable, visually hidden live region for "Searching…" / "No matching flights" / "3 suggestions"; the owner puts it in the document once. */
   status: HTMLElement;
   /** Puts the results list in the document; called when it opens while detached. */
   attach: (list: HTMLElement) => void;
   onChoose: (p: LiveFlight) => void;
+  /** Picking an airport row; needed where `search` returns one. */
+  onChooseAirport?: (ap: AirportSelection) => void;
   onEscape: () => void;
   /**
    * The input is a form field that also works on its own: the list only
@@ -26,7 +33,7 @@ export interface SearchBoxConfig {
   suggestOnly?: boolean;
   /** Rows also spell out the airports of the route, on a line of their own. */
   airportNames?: boolean;
-  /** Whether a row still answers the text being typed: the others go at once, not when the new results arrive. */
+  /** Whether a flight still answers the text being typed: the others go at once, not when the new results arrive. */
   matches?: (p: LiveFlight, query: string) => boolean;
 }
 
@@ -39,8 +46,12 @@ function resultLabel(p: LiveFlight): string {
   return p.callsign?.trim() || p.icao24.toUpperCase();
 }
 
+function airportCells(ap: AirportSelection): HTMLElement[] {
+  return [h("span", { className: "flight-search-callsign" }, ap.name), h("span", { className: "flight-search-route" }, ap.code)];
+}
+
 function setActiveRow(listEl: HTMLElement, activeIdx: number): void {
-  Array.from(listEl.children).forEach((child, i) => {
+  listEl.querySelectorAll("[role=option]").forEach((child, i) => {
     const isActive = i === activeIdx;
     child.classList.toggle("flight-search-option--active", isActive);
     child.setAttribute("aria-selected", String(isActive));
@@ -65,7 +76,7 @@ export class SearchBox {
   readonly list: HTMLElement;
   query = "";
   open = false;
-  private results: LiveFlight[] = [];
+  private results: SearchResult[] = [];
   private loading = false;
   private activeIndex = -1;
   private requestSeq = 0;
@@ -173,7 +184,7 @@ export class SearchBox {
     // Rows of the previous text stay until the new ones arrive, as far as they
     // answer the new text too, but none stays picked.
     const { matches } = this.config;
-    if (matches) this.results = this.results.filter((p) => matches(p, trimmed));
+    if (matches) this.results = this.results.filter((r) => isFlight(r) && matches(r, trimmed));
     if (this.config.suggestOnly) this.activeIndex = -1;
     this.render();
     if (this.loading) this.debounceTimer = setTimeout(() => this.fetchResults(trimmed, seq), DEBOUNCE_MS);
@@ -191,7 +202,7 @@ export class SearchBox {
   }
 
   /** Takes a response, unless a newer query has been sent since. */
-  private setResults(seq: number, list: LiveFlight[]): void {
+  private setResults(seq: number, list: SearchResult[]): void {
     if (seq !== this.requestSeq) return;
     this.results = list;
     this.list.scrollTop = 0;
@@ -207,7 +218,7 @@ export class SearchBox {
     if (e.key === "Enter") {
       if (this.config.suggestOnly && this.activeIndex < 0) return; // the form's submit
       e.preventDefault();
-      this.config.onChoose(this.results[this.activeIndex] ?? this.results[0]);
+      this.choose(this.results[this.activeIndex] ?? this.results[0]);
       return;
     }
     const step = ARROW_STEP.get(e.key);
@@ -219,6 +230,11 @@ export class SearchBox {
     this.list.children[this.activeIndex]?.scrollIntoView({ block: "nearest" });
   }
 
+  private choose(r: SearchResult): void {
+    if (isFlight(r)) this.config.onChoose(r);
+    else this.config.onChooseAirport?.(r);
+  }
+
   /** Marks a row as the picked one, on the rows that are there. */
   private activate(i: number): void {
     this.activeIndex = i;
@@ -228,20 +244,19 @@ export class SearchBox {
 
   private fillList(): void {
     if (!this.list.parentElement) this.config.attach(this.list);
+    this.results.forEach((r, i) => this.list.append(this.resultRow(r, i)));
     const status = this.statusText();
     if (status) this.list.append(statusRow(status));
-    this.results.forEach((p, i) => this.list.append(this.resultRow(p, i)));
   }
 
+  /** What to say when there is no flight to list; an airport row may still stand above it. */
   private statusText(): string | null {
-    if (this.results.length > 0) return null;
+    if (this.results.some(isFlight)) return null;
     return this.loading ? "Searching…" : "No matching flights";
   }
 
-  private resultRow(p: LiveFlight, i: number): HTMLElement {
+  private resultRow(r: SearchResult, i: number): HTMLElement {
     const active = i === this.activeIndex;
-    const route = routeCodes(p);
-    const names = this.config.airportNames ? routeNames(p) : null;
     return h(
       "li",
       {
@@ -263,11 +278,19 @@ export class SearchBox {
           if (this.activeIndex !== i) this.activate(i);
         },
         onMousedown: (e: MouseEvent) => e.preventDefault(),
-        onClick: () => this.config.onChoose(p),
+        onClick: () => this.choose(r),
       },
+      ...(isFlight(r) ? this.flightCells(r) : airportCells(r)),
+    );
+  }
+
+  private flightCells(p: LiveFlight): (HTMLElement | null)[] {
+    const route = routeCodes(p);
+    const names = this.config.airportNames ? routeNames(p) : null;
+    return [
       h("span", { className: "flight-search-callsign" }, resultLabel(p)),
       route ? h("span", { className: "flight-search-route" }, route) : h("span", { className: "flight-search-icao" }, p.icao24.toUpperCase()),
-      names && h("span", { className: "flight-search-airports" }, names),
-    );
+      names ? h("span", { className: "flight-search-airports" }, names) : null,
+    ];
   }
 }

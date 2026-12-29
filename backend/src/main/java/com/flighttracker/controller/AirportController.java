@@ -16,6 +16,7 @@ import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.server.ResponseStatusException;
 
 import java.time.Duration;
+import java.util.List;
 import java.util.Optional;
 
 /**
@@ -64,6 +65,18 @@ public class AirportController {
                 .map(AirportController::toInfo)
                 .map(ResponseEntity::ok)
                 .orElseGet(() -> ResponseEntity.notFound().build());
+    }
+
+    /**
+     * The airport the search box's text means (name, city, IATA or ICAO code), as a list of one, or
+     * an empty one: see AirportFlightsService.search. The box asks this beside
+     * {@code /api/flights/search?airport=}, and too long a text is a 400 as there.
+     */
+    @GetMapping("/search")
+    public List<AirportInfo> search(@RequestParam String q) {
+        String text = FlightController.searchText(q);
+        if (text.isEmpty()) return List.of();
+        return airportFlights.search(text).map(AirportController::toInfo).stream().toList();
     }
 
     /**

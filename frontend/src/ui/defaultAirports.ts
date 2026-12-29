@@ -2,7 +2,9 @@ import type { ExpressionSpecification } from "maplibre-gl";
 import type { FlightMap, MapHit, Point, RenderedAirport } from "../map/map";
 import { AIRPORTS } from "../worldMapData";
 import type { AirportSelection } from "../types/flight";
+import { isPhone } from "./a11y";
 import { canvas, cssToken, drawLabel, measureLabel, serveImages, type LabelStyle } from "../map/glImages";
+import { beats } from "../map/hit";
 import { PLANES_LAYER } from "../map/planes";
 import { ROUTE_BOTTOM_LAYER_ID, ROUTE_LAYER_ID } from "../map/route";
 
@@ -24,6 +26,14 @@ const DOT_BOX_PX = 12;
 const HIT_PX = DOT_BOX_PX / 2 + 1;
 // The code chip starts this far right of the dot's centre.
 const LABEL_LEFT_PX = DOT_BOX_PX / 2 + 4;
+// On a phone an airport is at least this wide and high to the finger.
+const TOUCH_PX = 44;
+// Hit priorities (map/hit.ts; planes are 0 selected, 1 otherwise): a tap on the
+// code itself always means the airport, the dot competes with the planes by
+// distance, and the finger's margin around both never takes a plane's tap.
+const LABEL_PRIORITY = -1;
+const DOT_PRIORITY = 1;
+const MARGIN_PRIORITY = 2;
 
 // The rank filter, in MapLibre zoom (the app's minus one, see map/map.ts):
 // at app zoom level L (floored) airports up to MAX_RANK_BY_ZOOM[L] are drawn.
@@ -75,18 +85,22 @@ export function mount(map: FlightMap, onAirportSelect: (ap: AirportSelection) =>
 /** The airport layer's rendered features, in `box` or everywhere; none until the layer is added. */
 type RenderedQuery = (box?: [[number, number], [number, number]]) => ReturnType<FlightMap["gl"]["queryRenderedFeatures"]>;
 
-/** Serves each airport's dot and code chip as one image, drawn from the theme's airport tokens. */
-function serveAirportImages(map: FlightMap): void {
-  const dotColor = cssToken("--color-airport", "#e2ddc9");
-  const dotFill = cssToken("--color-airport-fill", "#1a1a1a");
-  const label: LabelStyle = {
+function labelStyle(): LabelStyle {
+  return {
     font: `700 10px ${cssToken("--font-data", "monospace")}`,
-    color: dotColor,
+    color: cssToken("--color-airport", "#e2ddc9"),
     background: cssToken("--color-airport-label-bg", "rgba(20, 20, 20, 0.75)"),
     padX: 4,
     padY: 1,
     radius: 2,
   };
+}
+
+/** Serves each airport's dot and code chip as one image, drawn from the theme's airport tokens. */
+function serveAirportImages(map: FlightMap): void {
+  const dotColor = cssToken("--color-airport", "#e2ddc9");
+  const dotFill = cssToken("--color-airport-fill", "#1a1a1a");
+  const label = labelStyle();
   serveImages(
     map,
     IMAGE_PREFIX,
@@ -137,23 +151,38 @@ function addAirportLayer(map: FlightMap): void {
   );
 }
 
-/** The nearest airport dot within HIT_PX of `pt`, as a hit that opens its dossier. */
+/** The airport under `pt`, by its code chip, its dot or (on a phone) the margin around them, as a hit that opens its dossier. */
 function airportHit(map: FlightMap, rendered: RenderedQuery, pt: Point, onAirportSelect: (ap: AirportSelection) => void): MapHit | null {
+  const label = labelStyle();
+  const touch = isPhone() ? TOUCH_PX : 0;
+  const reach = Math.max(HIT_PX, touch / 2);
   let best: MapHit | null = null;
   for (const f of rendered([
-    [pt.x - HIT_PX, pt.y - HIT_PX],
-    [pt.x + HIT_PX, pt.y + HIT_PX],
+    [pt.x - reach, pt.y - reach],
+    [pt.x + reach, pt.y + reach],
   ])) {
     const [lon, lat] = (f.geometry as GeoJSON.Point).coordinates;
-    const at = map.project(lat, lon);
-    // Only the dot is a target (the code chip never blocks a drag or a plane).
-    if (Math.abs(at.x - pt.x) > HIT_PX || Math.abs(at.y - pt.y) > HIT_PX) continue;
-    const distance = Math.hypot(at.x - pt.x, at.y - pt.y);
-    if (best && best.distance <= distance) continue;
     const { code, name } = f.properties as { code: string; name: string };
-    best = { id: `airport:${code}`, priority: 1, distance, activate: () => onAirportSelect({ code, name, lat, lon }) };
+    const at = map.project(lat, lon);
+    const target = airportTarget(pt.x - at.x, pt.y - at.y, measureLabel(code, label), touch);
+    const hit = target && { ...target, id: `airport:${code}`, activate: () => onAirportSelect({ code, name, lat, lon }) };
+    if (hit && beats(hit, best)) best = hit;
   }
   return best;
+}
+
+/** Which part of an airport is hit `dx`, `dy` px from its centre, if any: its code chip, its dot, or the margin. */
+function airportTarget(dx: number, dy: number, chip: { width: number; height: number }, touch: number): Pick<MapHit, "priority" | "distance"> | null {
+  const right = LABEL_LEFT_PX + chip.width;
+  if (dx >= LABEL_LEFT_PX && dx <= right && Math.abs(dy) <= chip.height / 2) {
+    return { priority: LABEL_PRIORITY, distance: Math.hypot(dx - (LABEL_LEFT_PX + right) / 2, dy) };
+  }
+  if (Math.abs(dx) <= HIT_PX && Math.abs(dy) <= HIT_PX) return { priority: DOT_PRIORITY, distance: Math.hypot(dx, dy) };
+  // Dot and chip together, widened to the touch size around their middle.
+  const middle = (right - DOT_BOX_PX / 2) / 2;
+  const halfWidth = Math.max(touch, right + DOT_BOX_PX / 2) / 2;
+  if (Math.abs(dx - middle) > halfWidth || Math.abs(dy) > touch / 2) return null;
+  return { priority: MARGIN_PRIORITY, distance: Math.hypot(dx - middle, dy) };
 }
 
 /** What the airport layer drew, one entry per airport, for tests. */

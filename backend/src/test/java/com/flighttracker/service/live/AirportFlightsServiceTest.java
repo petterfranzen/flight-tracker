@@ -146,6 +146,45 @@ class AirportFlightsServiceTest {
     }
 
     @Test
+    void search_anExactCodeIsThatAirport_withoutReadingTheLiveSet() {
+        when(airports.icaoCodeForExactIataOrIcao("arn")).thenReturn(Optional.of("ESSA"));
+
+        assertThat(service.search("arn")).map(Airport::iataCode).contains("ARN");
+        verifyNoInteractions(live);
+    }
+
+    @Test
+    void search_aCityIsItsAirportWithTheMostTrackedFlights() {
+        when(airports.findMatching("Stockholm")).thenReturn(List.of(
+                new Airport("ESSB", "BMA", "Bromma", "Stockholm", "SE", 59.35, 17.94),
+                new Airport("ESSA", "ARN", "Stockholm-Arlanda", "Stockholm", "SE", ARN_LAT, ARN_LON)));
+        flies("OUT1", "ESSA", "EGLL", 59, false);
+        flies("IN1", "EGLL", "ESSA", 57, false);
+        flies("SMALL1", "ESSB", "EGLL", 59, false);
+
+        assertThat(service.search("Stockholm")).map(Airport::iataCode).contains("ARN");
+    }
+
+    @Test
+    void search_aWordStartingWithTheTextBeatsABusierAirportThatOnlyContainsIt() {
+        when(airports.findMatching("nice")).thenReturn(List.of(
+                new Airport("LIPZ", "VCE", "Venice Marco Polo", "Venezia", "IT", 45.5, 12.35),
+                new Airport("LFMN", "NCE", "Nice-Côte d'Azur", null, "FR", 43.66, 7.21)));
+        flies("BUSY1", "LIPZ", "EGLL", 50, false);
+
+        assertThat(service.search("nice")).map(Airport::iataCode).contains("NCE");
+    }
+
+    @Test
+    void search_leavesOutAnAirportTheSheetCannotOpen() {
+        when(airports.findMatching("strip")).thenReturn(List.of(
+                new Airport("ESXX", null, "Strip One", null, "SE", 60.0, 15.0),
+                new Airport("ESYY", "YYY", "Strip Two", null, "SE", null, null)));
+
+        assertThat(service.search("strip")).isEmpty();
+    }
+
+    @Test
     void anUnknownAirportIsEmpty_withoutReadingTheLiveSet() {
         assertThat(service.forAirport("XYZ")).isEmpty();
         verifyNoInteractions(live);

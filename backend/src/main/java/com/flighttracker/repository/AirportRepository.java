@@ -5,6 +5,7 @@ import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Repository;
 
 import java.util.HashSet;
+import java.util.List;
 import java.util.Locale;
 import java.util.Optional;
 import java.util.Set;
@@ -76,17 +77,29 @@ public class AirportRepository {
     }
 
     public Set<String> findIcaoCodesMatching(String needle) {
-        String like = "%" + needle.toLowerCase(Locale.ROOT)
-                .replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%";
-        return new HashSet<>(jdbcClient.sql("""
-                SELECT icao_code FROM airport
-                WHERE LOWER(icao_code) LIKE :like ESCAPE '\\'
-                   OR LOWER(COALESCE(iata_code, '')) LIKE :like ESCAPE '\\'
-                   OR LOWER(name) LIKE :like ESCAPE '\\'
-                   OR LOWER(COALESCE(municipality, '')) LIKE :like ESCAPE '\\'
-                """)
-                .param("like", like)
+        return new HashSet<>(jdbcClient.sql("SELECT icao_code FROM airport WHERE " + MATCHES)
+                .param("like", likePattern(needle))
                 .query(String.class)
                 .list());
+    }
+
+    /** The same airports as {@link #findIcaoCodesMatching}, whole rows. */
+    public List<Airport> findMatching(String needle) {
+        return jdbcClient.sql("SELECT * FROM airport WHERE " + MATCHES)
+                .param("like", likePattern(needle))
+                .query(AirportRepository::mapRow)
+                .list();
+    }
+
+    private static final String MATCHES = """
+            (LOWER(icao_code) LIKE :like ESCAPE '\\'
+             OR LOWER(COALESCE(iata_code, '')) LIKE :like ESCAPE '\\'
+             OR LOWER(name) LIKE :like ESCAPE '\\'
+             OR LOWER(COALESCE(municipality, '')) LIKE :like ESCAPE '\\')
+            """;
+
+    private static String likePattern(String needle) {
+        return "%" + needle.toLowerCase(Locale.ROOT)
+                .replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%";
     }
 }

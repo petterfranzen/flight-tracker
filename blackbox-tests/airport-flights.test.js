@@ -33,3 +33,19 @@ test("GET /api/airports/flights: an unknown airport is 404, an over-long code 40
   assert.equal((await fetch(apiUrl("/api/airports/flights?code=QQQQ"))).status, 404);
   assert.equal((await fetch(apiUrl("/api/airports/flights?code=TOOLONGCODE"))).status, 400);
 });
+
+// GET /api/airports/search: the one airport a search text means, as a list.
+test("GET /api/airports/search finds an airport by code and by name", async () => {
+  for (const q of ["arn", "ESSA", "Arlanda"]) {
+    const res = await fetch(apiUrl(`/api/airports/search?q=${q}`));
+    assert.equal(res.status, 200);
+    const found = await res.json();
+    assert.deepEqual(found.map((a) => a.iataCode), ["ARN"], q);
+    assert.equal(typeof found[0].latitude, "number");
+  }
+});
+
+test("GET /api/airports/search: no match is an empty list, over-long text a 400", async () => {
+  assert.deepEqual(await (await fetch(apiUrl("/api/airports/search?q=zzqqxx"))).json(), []);
+  assert.equal((await fetch(apiUrl(`/api/airports/search?q=${"A".repeat(65)}`))).status, 400);
+});
