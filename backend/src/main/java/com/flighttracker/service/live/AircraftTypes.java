@@ -99,7 +99,9 @@ final class AircraftTypes {
         if (name.length() < 3) return Optional.empty();
         return modelPattern(name).map(model -> {
             Pattern p = Pattern.compile("(?<![A-Z0-9])" + model);
-            return m -> p.matcher(words(m)).find();
+            // A name typed as the app shows it, with or without its maker, always finds itself.
+            Pattern asShown = Pattern.compile("(?<![A-Z0-9])" + spaced(all) + " ?$");
+            return m -> asShown.matcher(plainWords(m)).find() || p.matcher(words(m)).find();
         });
     }
 
@@ -175,7 +177,10 @@ final class AircraftTypes {
     }
 
     private static String words(String model) {
-        String words = NOT_ALPHANUMERIC.matcher(model.toUpperCase(Locale.ROOT)).replaceAll(" ");
-        return NEXT_GENERATION.matcher(words).replaceAll("");
+        return NEXT_GENERATION.matcher(plainWords(model)).replaceAll("");
+    }
+
+    private static String plainWords(String model) {
+        return NOT_ALPHANUMERIC.matcher(model.toUpperCase(Locale.ROOT)).replaceAll(" ");
     }
 }

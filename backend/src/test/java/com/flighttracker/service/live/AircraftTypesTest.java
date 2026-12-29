@@ -11,6 +11,7 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.stream.Collectors;
@@ -194,6 +195,21 @@ class AircraftTypesTest {
         for (String text : List.of(variant, variant.replace('-', ' '), AircraftTypes.compact(variant))) {
             assertThat(all.stream().filter(model -> matches(text, model))).as(text).containsExactlyInAnyOrderElementsOf(own);
         }
+    }
+
+    /** Typed as the app shows it, and without the maker. */
+    @ParameterizedTest
+    @MethodSource("namesInTheField")
+    void aNameFindsItself(String model) {
+        assertThat(matches(model, model)).isTrue();
+        assertThat(matches(model.toLowerCase(Locale.ROOT), model)).isTrue();
+        assertThat(matches(model.substring(model.indexOf(' ') + 1), model)).isTrue();
+    }
+
+    static Stream<String> namesInTheField() throws IOException {
+        return Stream.concat(
+                variantsInTheField().map(a -> (Set<?>) a.get()[2]).limit(1).flatMap(Set::stream).map(String.class::cast),
+                Stream.of("Boeing 737NG 8AS/W", "Boeing 737NG 84PBCF/W", "Bombardier CRJ 900 LR NG", "Airbus A321 231(P2F)", "Embraer EMB-175 LR"));
     }
 
     static Stream<Arguments> variantsInTheField() throws IOException {
