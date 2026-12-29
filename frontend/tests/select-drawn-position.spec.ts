@@ -1,6 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
 import { mockFlightApi, planeTarget, renderedPlanes, setMapView, waitForMapReady, waitForPlanes, withMap } from "./helpers";
-import type { FlightMap } from "../src/map/map";
 import type { SelectedPosition, TrackStatus } from "../src/types/flight";
 
 // #301: selecting a plane whose gate a provider has since confirmed must centre on the
@@ -241,35 +240,5 @@ test.describe("selecting a plane centres on the drawn point", () => {
     expect(after.lat).toBeCloseTo(before.lat, 6);
     expect(after.lon).toBeCloseTo(before.lon, 6);
     expect(after.zoom).toBeCloseTo(before.zoom, 6);
-  });
-
-  test("the map shrinks during the flight: the plane still ends up in the middle", async ({ page }) => {
-    // What the phone's sheet does when it grows (a status line, the Focus Plane button).
-    await mockFlightApi(page);
-    await page.goto("/");
-    await waitForMapReady(page);
-    await setMapView(page, RUNWAY_END.lat, RUNWAY_END.lon, 12);
-    const container = page.locator(".map-container");
-    const height = (await container.boundingBox())!.height;
-    const inFlight = await container.evaluate(async (el, { lat, lon, zoom, height }) => {
-      const map = (el as unknown as { _flightMap: FlightMap })._flightMap;
-      map.flyTo([lat, lon], zoom, 800);
-      await new Promise<void>((done) => {
-        const under = () => {
-          if (map.getZoom() < 13) return;
-          map.off("move", under);
-          done();
-        };
-        map.on("move", under);
-      });
-      for (const box of [el.parentElement!, el as HTMLElement]) box.style.height = `${height - 66}px`;
-      map.resize();
-      return map.isMoving();
-    }, { ...RUNWAY_END, zoom: GROUND_ZOOM, height });
-    expect(inFlight).toBe(true);
-    expect(await withMap(page, (m) => m.getSize().y)).toBe(Math.round(height - 66));
-    const landed = await framedCamera(page);
-    expect(landed.lat).toBeCloseTo(RUNWAY_END.lat, 6);
-    expect(landed.lon).toBeCloseTo(RUNWAY_END.lon, 6);
   });
 });

@@ -173,8 +173,6 @@ export class FlightMap {
   /** Basemap tiles that failed to load, by z/x/y, until they are asked for again. */
   private failedTiles = new Map<string, TileId>();
   private hitTargets: ((p: Point) => MapHit | null)[] = [];
-  /** The flight in the air (flyTo), until it lands or something else moves the map. */
-  private flight: { at: [number, number]; zoom: number; endsAt: number } | null = null;
 
   /** Test hook (tests/helpers.ts renderedPlanes): every plane drawn in view. Set by map/planes.ts. */
   renderedPlanes: () => RenderedPlane[] = () => [];
@@ -207,14 +205,6 @@ export class FlightMap {
       if (sourceId !== BASEMAP_SOURCE || !tile) return;
       const { z, x, y } = tile.tileID.canonical;
       this.failedTiles.set(`${z}/${x}/${y}`, { z, x, y });
-    });
-    // MapLibre's flyTo keeps aiming at the middle of the size the map had when it
-    // took off: a sheet that grows mid-flight left the plane half its growth off
-    // centre. So on a resize, fly the rest of the way from here.
-    gl.on("moveend", () => (this.flight = null));
-    gl.on("resize", () => {
-      const f = this.flight;
-      if (f && gl.isMoving()) this.flyTo(f.at, f.zoom, Math.max(0, f.endsAt - performance.now()));
     });
     // Planes and airports are drawn by the map itself, so clicks and hovers
     // are hit-tested here (MapLibre fires no click after a drag).
@@ -362,13 +352,8 @@ export class FlightMap {
 
   flyTo([lat, lon]: [number, number], zoom: number, durationMs: number): void {
     // Reduced motion: no flight, the same camera in one jump.
-    if (reducedMotion()) {
-      this.gl.jumpTo({ center: [lon, lat], zoom: toGl(zoom) });
-      return;
-    }
-    this.gl.flyTo({ center: [lon, lat], zoom: toGl(zoom), duration: durationMs });
-    // After the call: it ends any move under way, and that moveend clears this.
-    this.flight = { at: [lat, lon], zoom, endsAt: performance.now() + durationMs };
+    if (reducedMotion()) this.gl.jumpTo({ center: [lon, lat], zoom: toGl(zoom) });
+    else this.gl.flyTo({ center: [lon, lat], zoom: toGl(zoom), duration: durationMs });
   }
 
   panTo([lat, lon]: [number, number], durationMs: number): void {
