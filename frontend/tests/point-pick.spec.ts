@@ -298,6 +298,28 @@ test("iOS: raised before the compass could settle, it says so and still offers p
   await expect(page.locator(".point-pick-heading")).toHaveText("Heading —");
 });
 
+test("iOS: raised while the compass was still far off, the wrong heading is dropped and levelling again puts it right", async ({ page, context }) => {
+  await context.grantPermissions(["geolocation"]);
+  await context.setGeolocation(USER);
+  await stubIosPermission(page);
+  await openWithTraffic(page);
+  await openPointPick(page);
+  const alphaZero = 40;
+  const heading = page.locator(".point-pick-heading");
+  // The compass says 90° too little, and has settled once the phone is up.
+  await streamPhone(page, { azimuth: 250, elevation: -45, alphaZero }, { heading: 160, accuracy: 12 });
+  await expect(heading).toHaveText("Heading 160°");
+  await streamPhone(page, { azimuth: 290, elevation: 6, alphaZero }, { heading: 110, accuracy: 12 });
+  await expect(heading).toHaveText("Heading —", { timeout: 10_000 });
+  await expect(page.locator(".point-pick-status")).toContainText("Lay the phone flat");
+
+  await streamPhone(page, { azimuth: 250, elevation: -45, alphaZero }, { heading: 250, accuracy: 12 });
+  await expect(heading).toHaveText("Heading 250°");
+  await streamPhone(page, { azimuth: 290, elevation: 6, alphaZero }, { heading: 110, accuracy: 12 });
+  await expect(heading).toHaveText("Heading 290°");
+  await expect(page.locator(".point-pick-status")).not.toContainText("Lay the phone flat");
+});
+
 test("a map that does not show the user's surroundings is called out, and nothing is fetched for them", async ({ page, context }) => {
   await context.grantPermissions(["geolocation", "accelerometer", "gyroscope", "magnetometer"]);
   await context.setGeolocation({ latitude: 48.1, longitude: 11.6 }); // Munich; the map shows Stockholm
