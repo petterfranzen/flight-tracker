@@ -37,7 +37,7 @@ export function mount(store: AppStore): void {
     const id = store.get("selectedId");
     if (id === null) return store.get("pendingLink");
     const pos = store.get("selectedPos");
-    return flightLink(pos?.icao24 === id ? pos.callsign : null, id);
+    return pos?.icao24 === id ? flightLink(pos.callsign, id, pos.observedAt) : flightLink(null, id, null);
   }
 
   /** Only when it changed: browsers limit how often a page may do this. */

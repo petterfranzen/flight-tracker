@@ -7,6 +7,13 @@ import type { Link } from "../selection/link";
 import type { Store } from "./store";
 
 /**
+ * Whose favourites and watched flights these are. "local": the server offers no
+ * sign-in, so they are everyone's and kept in the browser. "signedIn": the
+ * account's. "signedOut": there are none, and their controls ask to sign in.
+ */
+export type ProfileState = "local" | "signedOut" | "signedIn";
+
+/**
  * The whole app's shared, observable slots — one flat shape every UI module
  * reads from and writes to via the same Store instance. Action fields
  * (selectAircraft, …) are set once in main.ts and never
@@ -54,10 +61,12 @@ export interface AppState extends Record<string, unknown> {
   /** The open airport's tracked flights (selection/airportFlights.ts): null while loading, "failed" when there is nothing to show. */
   airportFlights: AirportFlights | "failed" | null;
 
+  /** When "signedOut", the favourite and watched lists below are empty. */
+  profileState: ProfileState;
   favoriteRoutes: FavoriteRoute[];
   favoriteAircraft: FavoriteAircraft[];
 
-  /** Watched flights (localStorage, like favorites) and the last schedule row seen for each, keyed by watchKey. */
+  /** Watched flights (part of the profile, like favorites) and the last schedule row seen for each, keyed by watchKey. */
   watchedFlights: WatchedFlight[];
   watchedStatus: Record<string, ScheduledFlight | null>;
   /** FlightDetails for each watched flight, keyed by watchKey.  Null means the fetch returned 204 or failed. */
@@ -69,7 +78,7 @@ export interface AppState extends Record<string, unknown> {
   /** What the page's address linked to, until it is open or given up (ui/openLink.ts). */
   pendingLink: Link | null;
   /** A word about a link: copied, or the linked flight isn't there now (ui/linkNotice.ts). */
-  linkNotice: { text: string } | null;
+  linkNotice: { text: string; action?: { label: string; run: () => void } } | null;
 
   selectAircraft: (p: LiveMarker) => void;
   /** Opens an airport picked by name (search): its sheet, and the map moves there. */
@@ -82,6 +91,8 @@ export interface AppState extends Record<string, unknown> {
   toggleRouteFavorite: () => void;
   removeFavoriteAircraft: (entry: FavoriteAircraft) => void;
   removeFavoriteRoute: (route: FavoriteRoute) => void;
+  /** Opens the sign-in menu, for a control that needs a profile. */
+  requestSignIn: () => void;
   resumeTracking: () => void;
   /** Hide the resume dialog without resuming (Escape / dismiss). */
   dismissResumeDialog: () => void;

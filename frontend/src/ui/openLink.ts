@@ -1,22 +1,9 @@
-import { fetchAirportInfo, fetchFlightLive, searchFlights } from "../api/flightApi";
+import { fetchAircraftDossier, fetchAirportInfo } from "../api/flightApi";
 import { onReachabilityChange } from "../api/reachability";
 import type { FlightLink, Link } from "../selection/link";
+import { findLinkedFlight } from "../selection/linkedFlight";
 import type { AppStore } from "../state/appState";
 import type { AirportSelection, LiveMarker } from "../types/flight";
-
-const callsignOf = (p: LiveMarker): string => p.callsign?.trim().toUpperCase() ?? "";
-
-/**
- * The plane a link means: the one it names while it still flies that flight,
- * else whichever flies it now (an aircraft change, or another day's flight).
- */
-async function findFlight({ flight, plane }: FlightLink): Promise<LiveMarker | null> {
-  const named = plane ? await fetchFlightLive(plane) : null;
-  if (named && (!flight || callsignOf(named) === flight)) return named;
-  if (!flight) return null;
-  const flying = (await searchFlights(flight)).filter((p) => callsignOf(p) === flight);
-  return flying.reduce<LiveMarker | null>((latest, p) => (latest && Date.parse(latest.observedAt) >= Date.parse(p.observedAt) ? latest : p), null);
-}
 
 async function findAirport(code: string): Promise<AirportSelection | null> {
   const info = await fetchAirportInfo(code);
@@ -26,14 +13,42 @@ async function findAirport(code: string): Promise<AirportSelection | null> {
 
 const nameOf = (link: Link): string => (link.kind === "airport" ? link.code : (link.flight ?? link.plane!.toUpperCase()));
 
-/** Looks up what the link means; the answer opens it, or is null when there is no such flight or airport now. */
-async function findTarget(store: AppStore, link: Link): Promise<(() => void) | null> {
-  if (link.kind === "airport") {
-    const airport = await findAirport(link.code);
-    return airport && (() => store.get("goToAirport")(airport));
+/** 2026-12-29 as "29 Dec". */
+const dayText = (day: string): string => new Date(day).toLocaleDateString("en-GB", { day: "numeric", month: "short", timeZone: "UTC" });
+
+const overText = ({ flight, day }: FlightLink): string => `This link was for ${flight} on ${dayText(day!)}. It isn't flying any more.`;
+
+/** Says who flies the linked flight now, by registration once that is known. */
+async function sayFlownBy(store: AppStore, flight: string, icao24: string): Promise<void> {
+  const dossier = await fetchAircraftDossier(icao24).catch(() => null);
+  if (store.get("selectedId") !== icao24) return;
+  store.set("linkNotice", { text: `${flight} is now flown by ${dossier?.registration ?? icao24.toUpperCase()}.` });
+}
+
+async function findFlight(store: AppStore, link: FlightLink): Promise<(() => void) | null> {
+  const found = await findLinkedFlight(link, Date.now());
+  if (!found) return null;
+  const select = (plane: LiveMarker) => (): void => store.get("selectAircraft")(plane);
+  if (found.kind === "over") {
+    const { today } = found;
+    return () => {
+      store.set("pendingLink", null);
+      store.set("linkNotice", { text: overText(link), action: today ? { label: `Show today's ${link.flight}`, run: select(today) } : undefined });
+    };
   }
-  const plane = await findFlight(link);
-  return plane && (() => store.get("selectAircraft")(plane));
+  return () => {
+    select(found.plane)();
+    // After the selection, which dismisses any notice before it.
+    if (found.landed && link.day) store.set("linkNotice", { text: overText(link) });
+    if (found.otherPlane) void sayFlownBy(store, link.flight!, found.plane.icao24);
+  };
+}
+
+/** Looks up what the link means; the answer opens it or says what became of it, or is null when there is no such flight or airport now. */
+async function findTarget(store: AppStore, link: Link): Promise<(() => void) | null> {
+  if (link.kind === "flight") return findFlight(store, link);
+  const airport = await findAirport(link.code);
+  return airport && (() => store.get("goToAirport")(airport));
 }
 
 /**

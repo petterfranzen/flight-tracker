@@ -160,6 +160,7 @@ interface Shell {
   trackedChipRoot: HTMLElement;
   resumeDialogRoot: HTMLElement;
   watchToastRoot: HTMLElement;
+  linkNoticeRoot: HTMLElement;
   mapRoot: HTMLElement;
   dossierRoot: HTMLElement;
 }
@@ -212,10 +213,11 @@ function buildShell(): Shell {
   const trackedChipRoot = h("div", { "aria-live": "polite", "aria-atomic": "true" });
   const resumeDialogRoot = h("div");
   const watchToastRoot = h("div");
+  const linkNoticeRoot = h("div", { className: "link-notice-anchor" }); // between the map and the phone sheet, so it stays above that
   const mapRoot = h("div");
   const dossierRoot = h("div");
   offlineBanner.mount(appShell); // before the drawers, which cover it when open
-  appShell.append(bootScreenRoot, leftOverlayStack, trackedChipRoot, resumeDialogRoot, watchToastRoot, mapRoot, dossierRoot);
+  appShell.append(bootScreenRoot, leftOverlayStack, trackedChipRoot, resumeDialogRoot, watchToastRoot, mapRoot, linkNoticeRoot, dossierRoot);
   rootEl.appendChild(appShell);
 
   // PWA install control (#85), phones and tablets only: shown when the browser offers an
@@ -231,7 +233,7 @@ function buildShell(): Shell {
   const appHeader = h("header", { className: "app-header" }, h("h1", null, "Netwatch Skygrid"), h("p", { className: "app-header-subtitle" }, "Live aircraft positions"));
   leftOverlayStack.appendChild(appHeader);
 
-  return { appShell, appHeader, bootScreenRoot, leftOverlayStack, trackedChipRoot, resumeDialogRoot, watchToastRoot, mapRoot, dossierRoot };
+  return { appShell, appHeader, bootScreenRoot, leftOverlayStack, trackedChipRoot, resumeDialogRoot, watchToastRoot, linkNoticeRoot, mapRoot, dossierRoot };
 }
 
 /** What the data feeds (createFeeds) need from the map scene, which is built after them. */
@@ -468,7 +470,7 @@ function wireStoreActions(store: AppStore, map: FlightMap, actions: SelectionAct
 }
 
 // ---- UI modules ----
-function mountUi(shell: Shell, store: AppStore, map: FlightMap, traffic: TrafficState, actions: SelectionActions): void {
+function mountUi(shell: Shell, store: AppStore, map: FlightMap, traffic: TrafficState, actions: SelectionActions, watchFollow: WatchFollow): void {
   const { leftOverlayStack } = shell;
   scaleBar.mount(map);
   import("./ui/defaultAirports").then((mod) => mod.mount(map, actions.handleSelectAirport));
@@ -488,18 +490,22 @@ function mountUi(shell: Shell, store: AppStore, map: FlightMap, traffic: Traffic
   // "Go to my location" (section9-hq#263): asks the browser, flies the map
   // there and marks it with a GL dot. Nothing leaves the page.
   locate.mount(leftOverlayStack, map);
-  // Optional sign-in (section9-hq #261 step 7): asks GET /api/auth/providers; renders nothing when the flag is off.
-  void profileMenu.mount(leftOverlayStack, shell.appHeader, () => {
-    store.set("favoriteRoutes", loadFavoriteRoutes());
-    store.set("favoriteAircraft", loadFavoriteAircraft());
-    store.set("watchedFlights", loadWatched());
+  // Optional sign-in (section9-hq #261 step 7): asks GET /api/auth/providers; renders nothing when it offers no sign-in.
+  // When it does, favourites and watched flights exist only while signed in (section9-hq #575).
+  const requestSignIn = profileMenu.mount(leftOverlayStack, shell.appHeader, (state) => {
+    const lists = state !== "signedOut";
+    store.set("favoriteRoutes", lists ? loadFavoriteRoutes() : []);
+    store.set("favoriteAircraft", lists ? loadFavoriteAircraft() : []);
+    watchFollow.setWatched(lists ? loadWatched() : []);
+    store.set("profileState", state);
   });
+  store.set("requestSignIn", requestSignIn);
   bootScreen.mount(shell.bootScreenRoot, store);
   resumeDialog.mount(shell.resumeDialogRoot, store);
   dossierPanel.mount(shell.dossierRoot, store);
   panelHistory.mount(store); // Back closes the open panel; the address names it
   watchToast.mount(shell.watchToastRoot, store);
-  linkNotice.mount(shell.watchToastRoot, store);
+  linkNotice.mount(shell.linkNoticeRoot, store);
   flightResume.mount(shell.watchToastRoot, store); // offers the flight open at the last visit
   mountLastFlight(store); // after flightResume has read the stored one
 
@@ -627,7 +633,7 @@ function boot(): void {
   const { map } = scene;
 
   wireStoreActions(store, map, actions, feeds);
-  mountUi(shell, store, map, traffic, actions);
+  mountUi(shell, store, map, traffic, actions, feeds.watchFollow);
   wireFollowSelected(store, scene.followSelected, scene.gate);
   wireStackClip(store);
   wireSelection(store, scene);

@@ -77,18 +77,59 @@ away (`coarseFix` in `map/openingView.ts`). It stays in the browser.
 
 ## Favorites and watched flights
 
-Favorites (routes and aircraft) and the Watch list are stored in the browser
-only — nothing about them reaches the server. Each list is kept in
-`localStorage` (`frontend/src/persist.ts`), which browsers may clear: Safari
-does after seven days without a visit. Earlier versions also copied each list
+What favorites (routes and aircraft) and the Watch list are depends on whether
+the server offers sign-in (see "Optional sign-in"):
+
+- **Sign-in off:** they work for everyone and are stored in the browser only;
+  nothing about them reaches the server.
+- **Sign-in on, signed in:** they belong to the profile on the server, and each
+  change is sent there. A change that cannot be sent waits in the browser and
+  goes later; a failing server never hides a list.
+- **Sign-in on, signed out:** there are none. The favorite and Watch buttons
+  stay, but open the sign-in menu and save nothing.
+
+```mermaid
+flowchart TD
+  L[Page load] --> P{Server offers sign-in?}
+  P -- "no answer" --> K[Go by its last answer here;<br/>never one: as off] --> P2{Offered?}
+  P -- no --> OFF[Browser-only lists, for everyone]
+  P -- yes --> S{Signed in?}
+  P2 -- no --> OFF
+  P2 -- yes --> S
+  S -- no --> ASK[No lists; the buttons ask to sign in]
+  S -- yes --> ACC[The account's lists]
+  ACC --> Q{Lists here that<br/>no account has?}
+  Q -- yes --> ADD[Ask: add to this account, or remove?]
+```
+
+If sign-in is switched off while somebody is signed in, their lists stay in the
+browser and changes wait there until it is on again. A page can lag a switch by
+the five minutes `/api/auth/providers` is cached.
+
+Lists that no account has are never added to one unasked. They are what a browser
+saved while sign-in was off, and what an account never got when its session
+ended (additions still unsent when it expired, or was ended elsewhere). They are
+set aside, unseen, and whoever signs in there is told how many there are and
+asked whether to add them to their account or remove them. Closing the question
+changes nothing, and it is asked again at the next visit. If the account cannot
+take them (a size cap, say), they stay set aside.
+
+Signing out (or deleting the account) removes the account's lists from the
+browser, after sending what was still waiting. If some of it could not be sent, a
+confirm view replaces the menu, with staying signed in first; only its button
+named for the loss drops anything. Deleting the account asks in the same view.
+
+Signed in, the browser's lists are a cache in `localStorage`
+(`frontend/src/persist.ts`); with sign-in off they are the only copy. Browsers may
+clear it: Safari does after seven days without a visit.
+Earlier versions also copied each list
 into a cookie (`ft_…`). Cookies go along on every request, so the page now
 removes those at start, after saving a list only the cookie still holds.
 `server.max-http-request-header-size` is 24 KB so that a browser with three
 full ones can still load the page that removes them.
 
-The optional login API (see the comment above the `profile` table in
-`schema.sql`) keeps the same lists server-side once it ships, and caps what a
-signed-in profile may store. These are the caps in
+The login API (see the comment above the `profile` table in `schema.sql`) caps
+what a profile may store. These are the caps in
 `backend/.../profile/ProfileLimits.java`, checked in the repositories before
 anything is written (nothing is truncated):
 
@@ -101,10 +142,8 @@ anything is written (nothing is truncated):
   count **UTF-16 chars** (`String.length()`, so one emoji counts as two),
   unlike `data`'s byte count.
 
-To clear them: remove the site's cookies and site data in the browser
-(a "clear browsing data" for the origin, or DevTools > Application > Storage
-> Clear site data). Favorites have their own ✕ controls in the Favorites
-panel; watched flights, in the search panel's "Watched flights" list.
+Favorites have their own ✕ controls in the Favorites panel; watched flights, in
+the search panel's "Watched flights" list.
 
 ## Flights at an airport
 
@@ -146,9 +185,10 @@ known), which the search results show.
 ## Optional sign-in
 
 Off by default. With `FLIGHTTRACKER_PROFILE_ENABLED` unset or `false` no
-profile endpoint is wired and the app behaves exactly as before. Turned on, a
-visitor can sign in with Google or GitHub to keep favorites and watched
-flights across devices. Anonymous use is unchanged.
+profile endpoint is wired, and favorites and watched flights are kept in the
+browser. Turned on, they need an account: a visitor signs in with Google or
+GitHub and has them on every device.
+Everything else works without signing in.
 
 **What is stored:** the provider, a keyed hash (HMAC-SHA256 with
 `FLIGHTTRACKER_SUBJECT_PEPPER`) of the provider's subject id, and the two
@@ -171,14 +211,14 @@ a restart has to be started again. To sign everyone out, delete every row of
 | Endpoint | Does |
 |---|---|
 | `GET /api/auth/providers` | `{"enabled":false}` when the flag is off, else `{"enabled":true,"providers":["google","github"]}` (only configured ones); always 200, public, cached 5 min |
-| `GET /oauth2/authorization/{google,github}` | start sign-in (302 to the provider); the provider returns to `/login/oauth2/code/{google,github}`, which redirects to `/` (`/?error` on failure) |
+| `GET /oauth2/authorization/{google,github}` | start sign-in (302 to the provider); the provider returns to `/login/oauth2/code/{google,github}`, which redirects to `/` (`/?error` on failure, `/sign-in-elsewhere` in a browser that did not start it) |
 | `GET /api/profile` | provider, account (an opaque tag, the same for one account always), favorites, watched (503 when the flag is off, 401 when signed out) |
 | `PUT`/`DELETE /api/profile/favorite` | add or remove a favorite (PUT 200, DELETE 204) |
 | `PUT`/`DELETE /api/profile/watched` | add or remove a watched flight (PUT 200, DELETE 204) |
 | `POST /api/profile/merge` | first-sign-in union of the browser lists and the server lists |
 | `GET /api/profile/export` | download everything stored, as JSON |
 | `DELETE /api/profile` | delete the profile and end the session (204) |
-| `POST /api/auth/logout` | sign out (204) |
+| `POST /api/auth/logout` | sign out (204; 412 when `X-Profile-Account` names another account than the session's) |
 
 With the flag off only `GET /api/auth/providers` and `GET /api/profile` (503)
 exist; every other path above is absent.
@@ -189,10 +229,12 @@ SameSite=Lax, 10 min; plain `FT_OAUTH_BIND`, only on the callback path, with
 `SESSION_COOKIE_SECURE=false`: it ties a pending sign-in to the browser
 that started it, and is cleared when the callback is consumed). Writes under
 `/api/profile` and `POST /api/auth/logout` need the CSRF token (403 without
-it); a signed-out call is 401. The app also names the account a write is for
-(`X-Profile-Account`, the `account` tag): in another account's session the answer
-is 412 and nothing changes. Changes waiting in the browser are sent only to the
-account they were made in, and dropped when another one signs in there.
+it); a signed-out call is 401.
+They also say which account they are for (`X-Profile-Account`, the `account` tag
+from `GET /api/profile`): in another account's session, as when somebody else has
+signed in from a second tab, they are 412 and change nothing. Without the header
+they apply to the session's own account. Changes waiting in
+the browser are sent only to the account they were made in.
 
 **Limits:** 200 favorites, 50 watched flights, 2048 bytes per favorite (see
 above); 120 requests per minute per profile (reading the profile, the export,
@@ -489,7 +531,7 @@ these are ordinary, fairly useful log lines.
 - `backend/.../service/live/LiveStateStore.java` — in-memory live aircraft state (upserts, landed-streak logic, estimate clearing).
 - `backend/.../service/UsageService.java` — turns historic positions into distance/airtime figures.
 - `backend/.../service/enrichment/CallsignRouteService.java` — origin/destination per *callsign* (what a flight is), resolved from adsbdb by a paced background walk over every live callsign; backs the dossier's route and the airport search.
-- `frontend/src/main.ts` — boot/wiring; `frontend/src/map/` — the MapLibre map and its adapter (`map.ts`, app zoom units, click hit-testing), planes as symbol layers (`planes.ts`), overlap hiding (`declutter.ts`: where planes overlap, only the first discovered is drawn; there are no clusters), route; `frontend/src/ui/` — one module per UI component (`panelHistory.ts` makes the browser's Back close the topmost dialog, drawer or panel; and keeps the address naming the open flight or airport; `openLink.ts` opens such an address, `share.ts` hands it on, `selection/link.ts` is its format; `offlineBanner.ts` says when the server can't be reached; `bootScreen.ts` lifts the loading screen as soon as the first data and the basemap are in; `flightResume.ts` offers the flight that was open at the last visit, remembered by `selection/lastFlight.ts`); `frontend/src/units.ts` — metric or aviation units, chosen in the legend; design tokens are at the top of each component's adjacent `.css`.
+- `frontend/src/main.ts` — boot/wiring; `frontend/src/map/` — the MapLibre map and its adapter (`map.ts`, app zoom units, click hit-testing), planes as symbol layers (`planes.ts`), overlap hiding (`declutter.ts`: where planes overlap, only the first discovered is drawn; there are no clusters), route; `frontend/src/ui/` — one module per UI component (`panelHistory.ts` makes the browser's Back close the topmost dialog, drawer or panel; and keeps the address naming the open flight or airport; `openLink.ts` opens such an address, `share.ts` hands it on, `selection/link.ts` is its format, `selection/linkedFlight.ts` decides whether the flight it names is still the one in the air; `offlineBanner.ts` says when the server can't be reached; `bootScreen.ts` lifts the loading screen as soon as the first data and the basemap are in; `flightResume.ts` offers the flight that was open at the last visit, remembered by `selection/lastFlight.ts`); `frontend/src/units.ts` — metric or aviation units, chosen in the legend; design tokens are at the top of each component's adjacent `.css`.
 - `frontend/public/sw.js` — the service worker: keeps the built app files (never API answers) so the app opens without a network; how it is updated and switched off is in [`docs/agents/pwa-install.md`](docs/agents/pwa-install.md).
 - `frontend/src/map/gateIndex.ts` + `gateIndexData.ts` — the build-time OSM airport layout index (gates and remote/cargo stands per airport, generated by `scripts/build-gate-index.mjs` and fetched as its own chunk), so a provider-confirmed gate is placed at any zoom; the data is ODbL, © OpenStreetMap contributors.
 - `backend/.../service/training/` — training data for a future landing model. `EstimatorAgent` hands each new coverage gap (an aircraft near the ground or near a landing candidate that went silent) to `TrainingDataService`, which writes one compact `track_end_feature` row, and a `track_end_label` row (landed or airborne) when the aircraft reports again or a provider confirms. `LandingModel` is the hook for the learned model (the default `NoLandingModel` changes nothing).

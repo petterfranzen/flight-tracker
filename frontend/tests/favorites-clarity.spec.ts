@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { findMarkerNear, LIVE_FIXTURE, mockFlightApi, setMapView, waitForMapReady, waitForPlanes } from "./helpers";
+import { findMarkerNear, LIVE_FIXTURE, mockFlightApi, mockSignIn, setMapView, waitForMapReady, waitForPlanes } from "./helpers";
 
 // What "Favorite route" does must be stated on screen, including when it is
 // unavailable, and the Favorites list must say what is (not) actionable.
@@ -18,7 +18,8 @@ async function selectTarget(page: import("@playwright/test").Page) {
 
 test.describe("favorites clarity", () => {
   test("with no known route, the disabled Favorite route button says why", async ({ page }) => {
-    await mockFlightApi(page); // /api/aircraft/* is 404: no dossier, so no route
+    await mockFlightApi(page);
+    await mockSignIn(page); // /api/aircraft/* is 404: no dossier, so no route
     await selectTarget(page);
     const routeButton = page.getByRole("button", { name: "Favorite this route", exact: true });
     await expect(routeButton).toBeDisabled();
@@ -28,6 +29,7 @@ test.describe("favorites clarity", () => {
 
   test("with a known route, the hint names the route and what favoriting does", async ({ page }) => {
     await mockFlightApi(page);
+    await mockSignIn(page);
     await page.route("**/api/aircraft/4aad15*", (route) =>
       route.fulfill({
         json: {
@@ -58,11 +60,8 @@ test.describe("favorites clarity", () => {
   });
 
   test("Favorites list says what is actionable and labels idle rows plainly", async ({ page }) => {
-    await page.addInitScript(() => {
-      localStorage.setItem(
-        "flighttracker:favoriteRoutes",
-        JSON.stringify([{ origin: "ESMQ", originName: "Kalmar", originIata: "KLR", destination: "ESSA", destinationName: "Arlanda", destinationIata: "ARN" }]),
-      );
+    await mockSignIn(page, {
+      routes: [{ origin: "ESMQ", originName: "Kalmar", originIata: "KLR", destination: "ESSA", destinationName: "Arlanda", destinationIata: "ARN" }],
     });
     await mockFlightApi(page);
     // The shared mock answers any airport query with a live flight; here the

@@ -36,8 +36,12 @@
   padding: 0 10px;
 }
 .watch-toast-go { border-color: var(--color-marker-watched); color: var(--color-marker-watched); font-weight: 600; white-space: nowrap; }
+.link-notice .watch-toast-go { white-space: normal; }
+.link-notice .watch-toast-close { flex: none; }
 .watch-toast-go:hover, .watch-toast-close:hover { background: var(--color-panel-border); }
 
 @media (max-width: 768px), (max-height: 500px) {
   .watch-toast { bottom: 16px; }
+  /* A place of no height just above the bottom sheet, however tall that is. */
+  .link-notice-anchor { position: relative; flex: none; height: 0; width: 100%; }
 }
