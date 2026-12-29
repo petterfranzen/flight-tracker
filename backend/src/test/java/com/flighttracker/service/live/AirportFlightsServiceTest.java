@@ -19,6 +19,7 @@ import java.util.Optional;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.tuple;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.clearInvocations;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
@@ -95,6 +96,17 @@ class AirportFlightsServiceTest {
     }
 
     @Test
+    void aFlightBackToWhereItStartedIsListedOnce_asAnArrival() {
+        flies("LOCAL1", "ESSA", "ESSA", 59, false);
+
+        AirportFlights flights = arlanda();
+
+        assertThat(flights.departures()).isEmpty();
+        assertThat(flights.departureCount()).isZero();
+        assertThat(flights.arrivals()).extracting(Flight::callsign).containsExactly("LOCAL1");
+    }
+
+    @Test
     void capsEachList_butCountsThemAll() {
         for (int i = 0; i < AirportFlightsService.LIST_LIMIT + 3; i++) flies("OUT" + i, "ESSA", "EGLL", 59 - i * 0.1, false);
 
@@ -121,6 +133,12 @@ class AirportFlightsServiceTest {
         service.forAirport("arn");
         service.forAirport("ESSA");
         verify(live, times(1)).liveAircraft(any(), any());
+
+        // Asked again by the same codes, the airport isn't looked up either.
+        clearInvocations(airports);
+        arlanda();
+        service.forAirport("ESSA");
+        verifyNoInteractions(airports);
 
         when(clock.instant()).thenReturn(NOW.plus(AirportFlightsService.CACHE_TTL));
         arlanda();

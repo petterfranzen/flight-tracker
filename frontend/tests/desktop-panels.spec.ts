@@ -160,6 +160,23 @@ test("1280x800 with the legend open: the flight number suggestions leave the who
   await expect.poll(() => legend.evaluate((el) => el.scrollHeight - el.clientHeight)).toBeLessThanOrEqual(1);
 });
 
+test("1280x800 with the legend open: airport results get shorter, the search card isn't clipped", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await boot(page);
+  const route = { originAirport: "ESSA", originAirportIata: "ARN", originAirportName: "Stockholm Arlanda Airport", destinationAirport: "LFPG", destinationAirportIata: "CDG", destinationAirportName: "Charles de Gaulle International Airport" };
+  await page.route("**/api/flights/search*", (r) =>
+    r.fulfill({ json: Array.from({ length: 8 }, (_, i) => ({ ...LIVE_FIXTURE[0], ...route, icao24: `4aad1${i}`, callsign: `SAS10${i}` })) }),
+  );
+  await page.locator(".map-legend-toggle").click();
+  await page.locator(".flight-search-airport-input").fill("Arlanda");
+  await expect(page.locator("#flight-search-route-listbox [role=option]")).toHaveCount(8);
+  const search = page.locator(".flight-search-panel");
+  await expect.poll(() => search.evaluate((el) => el.scrollHeight - el.clientHeight)).toBeLessThanOrEqual(1);
+  // Still room for more than two rows.
+  expect(await page.locator("#flight-search-route-listbox").evaluate((el) => el.clientHeight)).toBeGreaterThan(150);
+  await expect.poll(() => columnFaults(page)).toEqual([]);
+});
+
 const TABLET_PORTRAIT = { width: 744, height: 1133 };
 const TABLET_LANDSCAPE = { width: 1133, height: 744 };
 

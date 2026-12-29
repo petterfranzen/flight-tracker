@@ -38,6 +38,9 @@ public class AirportFlightsService {
     private static final double AT_AIRPORT_M = 10_000;
 
     private record Cached(AirportFlights flights, Instant expiresAt) {
+        boolean expired(Instant now) {
+            return !now.isBefore(expiresAt);
+        }
     }
 
     private record Candidate(LiveAircraft aircraft, Route route, double distanceM) {
@@ -53,7 +56,10 @@ public class AirportFlightsService {
     private final AircraftEnrichmentService enrichmentService;
     private final AirportRepository airportRepository;
     private final Clock clock;
+    /** Answers by ICAO code. */
     private final ConcurrentHashMap<String, Cached> cache = new ConcurrentHashMap<>();
+    /** The same answers by the code asked for, so that a reused one costs no airport lookup. */
+    private final ConcurrentHashMap<String, Cached> byCode = new ConcurrentHashMap<>();
 
     public AirportFlightsService(LiveStateStore liveStateStore, AircraftEnrichmentService enrichmentService,
                                  AirportRepository airportRepository, Clock clock) {
@@ -66,16 +72,19 @@ public class AirportFlightsService {
     /** The flights of the airport with this IATA or ICAO code; empty when there is no such airport. */
     public Optional<AirportFlights> forAirport(String code) {
         String upper = code.trim().toUpperCase(Locale.ROOT);
+        Instant now = clock.instant();
+        cache.values().removeIf(c -> c.expired(now));
+        byCode.values().removeIf(c -> c.expired(now));
+        Cached known = byCode.get(upper);
+        if (known != null) return Optional.of(known.flights());
         return airportRepository.findByIataCode(upper)
                 .or(() -> airportRepository.findById(upper))
-                .map(this::cached);
-    }
-
-    private AirportFlights cached(Airport airport) {
-        Instant now = clock.instant();
-        cache.values().removeIf(c -> !now.isBefore(c.expiresAt()));
-        return cache.computeIfAbsent(airport.icaoCode(), k -> new Cached(find(airport, now), now.plus(CACHE_TTL)))
-                .flights();
+                .map(airport -> {
+                    Cached answer = cache.computeIfAbsent(airport.icaoCode(),
+                            k -> new Cached(find(airport, now), now.plus(CACHE_TTL)));
+                    byCode.put(upper, answer);
+                    return answer.flights();
+                });
     }
 
     private AirportFlights find(Airport airport, Instant now) {
@@ -90,8 +99,9 @@ public class AirportFlightsService {
             Candidate c = new Candidate(a, route, distanceM(airport, a));
             // On the ground somewhere else, a departure has already landed.
             boolean landedElsewhere = a.onGround() && !c.atAirport();
-            if (airport.icaoCode().equals(route.originAirport()) && !landedElsewhere) departures.add(c);
+            // A flight back to where it started counts once, as an arrival.
             if (airport.icaoCode().equals(route.destinationAirport())) arrivals.add(c);
+            else if (airport.icaoCode().equals(route.originAirport()) && !landedElsewhere) departures.add(c);
         }
         AirportNames names = new AirportNames(airportRepository);
         return new AirportFlights(nearest(departures, names), departures.size(), nearest(arrivals, names), arrivals.size());

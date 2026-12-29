@@ -119,7 +119,8 @@ known per callsign, so it never calls a provider:
   position, `onGround`, `atAirport` (within 10 km of the airport) and the ICAO
   code, IATA code and name of both ends.
 - Only aircraft heard from in the last 2 hours count, and a departure that is on
-  the ground somewhere else has landed and is left out.
+  the ground somewhere else has landed and is left out. A flight back to the
+  airport it left is listed once, as an arrival.
 - One airport's answer is reused for 15 s, and a client gets 300 requests an
   hour (429 with `Retry-After` above that). An unknown code is 404, one longer
   than 8 characters 400.

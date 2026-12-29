@@ -10,6 +10,29 @@ import { LIVE_FIXTURE, mockFlightApi, waitForMapReady } from "./helpers";
 // FlightControllerTest's job), per this repo's "basic journeys only" rule
 // for UI tests.
 
+/** Results whose airport names wrap, so the list has to scroll. */
+function longResults(count: number) {
+  return Array.from({ length: count }, (_, i) => ({
+    ...LIVE_FIXTURE[0], icao24: `4aad1${i}`, callsign: `SAS10${i}`,
+    originAirport: "ESSA", originAirportIata: "ARN", originAirportName: "Stockholm Arlanda Airport",
+    destinationAirport: "LFPG", destinationAirportIata: "CDG", destinationAirportName: "Charles de Gaulle International Airport",
+  }));
+}
+
+/** How much of a row is cut off by whatever scrolls around it, or by the window. */
+function hiddenPx(row: Element): number {
+  const box = row.getBoundingClientRect();
+  let top = 0;
+  let bottom = window.innerHeight;
+  for (let el = row.parentElement; el; el = el.parentElement) {
+    if (getComputedStyle(el).overflowY === "visible") continue;
+    const clip = el.getBoundingClientRect();
+    top = Math.max(top, clip.top);
+    bottom = Math.min(bottom, clip.bottom);
+  }
+  return Math.max(0, top - box.top, box.bottom - bottom);
+}
+
 test.describe("airport search", () => {
   test("the airport box is always there, under the flight-number box: one input, not separate origin/destination fields", async ({ page }) => {
     await mockFlightApi(page);
@@ -50,4 +73,31 @@ test.describe("airport search", () => {
 
     await expect(page.getByText(`ICAO24 ${target.icao24.toUpperCase()}`)).toBeVisible();
   });
+
+  for (const viewport of [{ width: 1280, height: 800 }, { width: 360, height: 640 }]) {
+    test(`the arrow keys keep the picked result in view at ${viewport.width}x${viewport.height}, wherever the pointer rests`, async ({ page }) => {
+      await page.setViewportSize(viewport);
+      await mockFlightApi(page);
+      await page.goto("/");
+      await waitForMapReady(page);
+      await page.route("**/api/flights/search*", (route) => route.fulfill({ json: longResults(8) }));
+      if (viewport.width < 769) await page.locator(".flight-search-fab").click();
+      const input = page.locator(".flight-search-airport-input");
+      await input.fill("Arlanda");
+      const rows = page.locator("#flight-search-route-listbox [role=option]");
+      await expect(rows).toHaveCount(8);
+      await rows.nth(1).hover();
+      await expect(rows.nth(1)).toHaveAttribute("aria-selected", "true");
+
+      // Down to the last row, round to the first, and back up to the last.
+      for (const [key, picked] of [...[2, 3, 4, 5, 6, 7, 0].map((i) => ["ArrowDown", i] as const), ["ArrowUp", 7] as const]) {
+        await input.press(key);
+        await expect(rows.nth(picked)).toHaveAttribute("aria-selected", "true");
+        await expect(input).toHaveAttribute("aria-activedescendant", (await rows.nth(picked).getAttribute("id"))!);
+        await expect.poll(() => rows.nth(picked).evaluate(hiddenPx)).toBeLessThanOrEqual(1);
+      }
+      await input.press("Enter");
+      await expect(page.getByText("ICAO24 4AAD17")).toBeAttached(); // a phone opens the sheet collapsed
+    });
+  }
 });

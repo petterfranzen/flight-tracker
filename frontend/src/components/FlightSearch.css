@@ -204,6 +204,11 @@
   }
   /* Flex items would otherwise shrink to fit instead of the card scrolling. */
   .flight-search-panel > * { flex-shrink: 0; }
+  /* Except the airport box with results: its list scrolls anyway, so it gets
+     shorter before the card has to scroll. Never below the box and ~100px. */
+  .flight-search-panel > .flight-search-airport:has(.flight-search-option) { flex-shrink: 1; min-height: 140px; }
+  .flight-search-airport > .flight-search-input { flex-shrink: 0; }
+  .flight-search-airport > .flight-search-results { min-height: 0; }
 
   /* A compact form (#551): flight number and "or route" on full rows, From and
      To side by side, then Date beside Search, so the form is ~4 rows rather

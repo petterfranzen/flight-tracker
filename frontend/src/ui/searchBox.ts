@@ -194,6 +194,7 @@ export class SearchBox {
   private setResults(seq: number, list: LiveFlight[]): void {
     if (seq !== this.requestSeq) return;
     this.results = list;
+    this.list.scrollTop = 0;
     this.activeIndex = list.length > 0 && !this.config.suggestOnly ? 0 : -1;
   }
 
@@ -213,8 +214,16 @@ export class SearchBox {
     if (step === undefined) return;
     e.preventDefault();
     const from = this.activeIndex < 0 && step < 0 ? 0 : this.activeIndex; // up from no row: the last one
-    this.activeIndex = (from + step + this.results.length) % this.results.length;
-    this.render();
+    this.activate((from + step + this.results.length) % this.results.length);
+    // The list scrolls: the picked row must be on screen, Enter opens it.
+    this.list.children[this.activeIndex]?.scrollIntoView({ block: "nearest" });
+  }
+
+  /** Marks a row as the picked one, on the rows that are there. */
+  private activate(i: number): void {
+    this.activeIndex = i;
+    setActiveRow(this.list, i);
+    this.input.setAttribute("aria-activedescendant", this.optionId(i));
   }
 
   private fillList(): void {
@@ -248,10 +257,10 @@ export class SearchBox {
         // synthetic in-page click always reached `choose`; a real
         // Playwright `.click()` on this same element never did, until this
         // handler stopped rebuilding the list on every hover).
-        onMouseenter: () => {
-          this.activeIndex = i;
-          setActiveRow(this.list, i);
-          this.input.setAttribute("aria-activedescendant", this.optionId(i));
+        // On mousemove, not mouseenter: the arrow keys scroll the list, and a
+        // row passing under a resting pointer must not take the pick.
+        onMousemove: () => {
+          if (this.activeIndex !== i) this.activate(i);
         },
         onMousedown: (e: MouseEvent) => e.preventDefault(),
         onClick: () => this.config.onChoose(p),
