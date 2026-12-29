@@ -1,0 +1,117 @@
+package com.flighttracker.service.live;
+
+import com.flighttracker.dto.AirportFlights;
+import com.flighttracker.dto.AirportFlights.Flight;
+import com.flighttracker.model.Airport;
+import com.flighttracker.repository.AirportRepository;
+import com.flighttracker.service.LiveVisibilityWindows;
+import com.flighttracker.service.coverage.RunwayIndex;
+import com.flighttracker.service.enrichment.AircraftEnrichmentService;
+import com.flighttracker.service.enrichment.Route;
+import org.springframework.stereotype.Service;
+
+import java.time.Clock;
+import java.time.Duration;
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.List;
+import java.util.Locale;
+import java.util.Optional;
+import java.util.concurrent.ConcurrentHashMap;
+
+/**
+ * Departures and arrivals for the airport sheet, from what is already in memory: live aircraft
+ * matched on the route known for their callsign (AircraftEnrichmentService.knownRoute), never an
+ * upstream call. So it is the flights being tracked now, not the airport's timetable.
+ */
+@Service
+public class AirportFlightsService {
+
+    /** At most this many flights in each list. */
+    public static final int LIST_LIMIT = 20;
+
+    /** One airport's answer is reused this long, however many clients have its sheet open. */
+    static final Duration CACHE_TTL = Duration.ofSeconds(15);
+
+    /** An aircraft on the ground this close to the airport's reference point is at that airport. */
+    private static final double AT_AIRPORT_M = 10_000;
+
+    private record Cached(AirportFlights flights, Instant expiresAt) {
+    }
+
+    private record Candidate(LiveAircraft aircraft, Route route, double distanceM) {
+        boolean atAirport() {
+            return distanceM <= AT_AIRPORT_M;
+        }
+    }
+
+    private static final Comparator<Candidate> NEAREST_FIRST = Comparator.comparingDouble(Candidate::distanceM)
+            .thenComparing(c -> c.aircraft().icao24());
+
+    private final LiveStateStore liveStateStore;
+    private final AircraftEnrichmentService enrichmentService;
+    private final AirportRepository airportRepository;
+    private final Clock clock;
+    private final ConcurrentHashMap<String, Cached> cache = new ConcurrentHashMap<>();
+
+    public AirportFlightsService(LiveStateStore liveStateStore, AircraftEnrichmentService enrichmentService,
+                                 AirportRepository airportRepository, Clock clock) {
+        this.liveStateStore = liveStateStore;
+        this.enrichmentService = enrichmentService;
+        this.airportRepository = airportRepository;
+        this.clock = clock;
+    }
+
+    /** The flights of the airport with this IATA or ICAO code; empty when there is no such airport. */
+    public Optional<AirportFlights> forAirport(String code) {
+        String upper = code.trim().toUpperCase(Locale.ROOT);
+        return airportRepository.findByIataCode(upper)
+                .or(() -> airportRepository.findById(upper))
+                .map(this::cached);
+    }
+
+    private AirportFlights cached(Airport airport) {
+        Instant now = clock.instant();
+        cache.values().removeIf(c -> !now.isBefore(c.expiresAt()));
+        return cache.computeIfAbsent(airport.icaoCode(), k -> new Cached(find(airport, now), now.plus(CACHE_TTL)))
+                .flights();
+    }
+
+    private AirportFlights find(Airport airport, Instant now) {
+        // Only what has reported lately: the map keeps silent aircraft for
+        // many hours more, but those flights are no longer arriving anywhere.
+        Instant since = now.minus(LiveVisibilityWindows.ACTIVE_TRAFFIC_WINDOW);
+        List<Candidate> departures = new ArrayList<>();
+        List<Candidate> arrivals = new ArrayList<>();
+        for (LiveAircraft a : liveStateStore.liveAircraft(since, since)) {
+            Route route = enrichmentService.knownRoute(a.icao24(), a.callsign()).orElse(null);
+            if (route == null) continue;
+            Candidate c = new Candidate(a, route, distanceM(airport, a));
+            // On the ground somewhere else, a departure has already landed.
+            boolean landedElsewhere = a.onGround() && !c.atAirport();
+            if (airport.icaoCode().equals(route.originAirport()) && !landedElsewhere) departures.add(c);
+            if (airport.icaoCode().equals(route.destinationAirport())) arrivals.add(c);
+        }
+        AirportNames names = new AirportNames(airportRepository);
+        return new AirportFlights(nearest(departures, names), departures.size(), nearest(arrivals, names), arrivals.size());
+    }
+
+    private static double distanceM(Airport airport, LiveAircraft a) {
+        if (airport.latitude() == null || airport.longitude() == null) return Double.MAX_VALUE;
+        return RunwayIndex.distanceM(airport.latitude(), airport.longitude(), a.displayLatitude(), a.displayLongitude());
+    }
+
+    private static List<Flight> nearest(List<Candidate> candidates, AirportNames names) {
+        return candidates.stream().sorted(NEAREST_FIRST).limit(LIST_LIMIT).map(c -> toFlight(c, names)).toList();
+    }
+
+    private static Flight toFlight(Candidate c, AirportNames names) {
+        LiveAircraft a = c.aircraft();
+        Route r = c.route();
+        return new Flight(a.icao24(), a.callsign(), a.displayLatitude(), a.displayLongitude(), a.headingDeg(),
+                a.onGround(), c.atAirport(),
+                r.originAirport(), names.iata(r.originAirport()), names.name(r.originAirport(), r.originAirportName()),
+                r.destinationAirport(), names.iata(r.destinationAirport()), names.name(r.destinationAirport(), r.destinationAirportName()));
+    }
+}

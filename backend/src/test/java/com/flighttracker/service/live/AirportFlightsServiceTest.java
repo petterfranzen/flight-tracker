@@ -1,0 +1,135 @@
+package com.flighttracker.service.live;
+
+import com.flighttracker.dto.AirportFlights;
+import com.flighttracker.dto.AirportFlights.Flight;
+import com.flighttracker.model.Airport;
+import com.flighttracker.repository.AirportRepository;
+import com.flighttracker.service.enrichment.AircraftEnrichmentService;
+import com.flighttracker.service.enrichment.Route;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+
+import java.time.Clock;
+import java.time.Duration;
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Optional;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.tuple;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.when;
+
+/** Which live aircraft count as an airport's departures and arrivals, in what order, and how often they are worked out. */
+class AirportFlightsServiceTest {
+
+    private static final double ARN_LAT = 59.65;
+    private static final double ARN_LON = 17.92;
+
+    private final LiveStateStore live = mock(LiveStateStore.class);
+    private final AircraftEnrichmentService enrichment = mock(AircraftEnrichmentService.class);
+    private final AirportRepository airports = mock(AirportRepository.class);
+    private static final Instant NOW = Instant.parse("2026-12-29T08:00:00Z");
+
+    private final Clock clock = mock(Clock.class);
+    private final AirportFlightsService service = new AirportFlightsService(live, enrichment, airports, clock);
+    private final List<LiveAircraft> aircraft = new ArrayList<>();
+
+    @BeforeEach
+    void setUp() {
+        when(clock.instant()).thenReturn(NOW);
+        Airport arlanda = new Airport("ESSA", "ARN", "Stockholm Arlanda", null, "SE", ARN_LAT, ARN_LON);
+        when(airports.findByIataCode("ARN")).thenReturn(Optional.of(arlanda));
+        when(airports.findById("ESSA")).thenReturn(Optional.of(arlanda));
+        when(airports.findById("EGLL")).thenReturn(Optional.of(
+                new Airport("EGLL", "LHR", "London Heathrow", null, "GB", 51.47, -0.45)));
+        when(live.liveAircraft(any(), any())).thenReturn(aircraft);
+    }
+
+    private void flies(String callsign, String from, String to, double latitude, boolean onGround) {
+        String icao24 = "id" + callsign;
+        aircraft.add(new LiveAircraft(1L, icao24, callsign, NOW, latitude, ARN_LON,
+                null, null, null, null, onGround, "opensky", null, null, null, null, null));
+        when(enrichment.knownRoute(icao24, callsign))
+                .thenReturn(Optional.of(new Route(from, null, null, null, to, null, null, null)));
+    }
+
+    private AirportFlights arlanda() {
+        return service.forAirport("ARN").orElseThrow();
+    }
+
+    @Test
+    void splitsByDirection_nearestFirst_withTheOtherEndNamed() {
+        flies("FAR1", "ESSA", "EGLL", 55, false);
+        flies("NEAR1", "ESSA", "EGLL", 59, false);
+        flies("IN1", "EGLL", "ESSA", 57, false);
+        flies("OTHER1", "EGLL", "ESMQ", 59.6, false);
+
+        AirportFlights flights = arlanda();
+
+        assertThat(flights.departures()).extracting(Flight::callsign).containsExactly("NEAR1", "FAR1");
+        assertThat(flights.arrivals()).extracting(Flight::callsign).containsExactly("IN1");
+        assertThat(flights.departures().getFirst().destinationAirportIata()).isEqualTo("LHR");
+        assertThat(flights.departures().getFirst().destinationAirportName()).isEqualTo("London Heathrow");
+    }
+
+    @Test
+    void onTheGround_aDepartureThatHasLandedElsewhereIsLeftOut_andTheRestSayWhereTheyStand() {
+        flies("GATE1", "ESSA", "EGLL", ARN_LAT, true);
+        flies("GONE1", "ESSA", "EGLL", 51.47, true);
+        flies("HERE1", "EGLL", "ESSA", ARN_LAT, true);
+        flies("THERE1", "EGLL", "ESSA", 51.47, true);
+
+        AirportFlights flights = arlanda();
+
+        assertThat(flights.departures()).extracting(Flight::callsign).containsExactly("GATE1");
+        assertThat(flights.arrivals()).extracting(Flight::callsign, Flight::atAirport)
+                .containsExactly(tuple("HERE1", true),
+                        tuple("THERE1", false));
+    }
+
+    @Test
+    void capsEachList_butCountsThemAll() {
+        for (int i = 0; i < AirportFlightsService.LIST_LIMIT + 3; i++) flies("OUT" + i, "ESSA", "EGLL", 59 - i * 0.1, false);
+
+        AirportFlights flights = arlanda();
+
+        assertThat(flights.departures()).hasSize(AirportFlightsService.LIST_LIMIT);
+        assertThat(flights.departureCount()).isEqualTo(AirportFlightsService.LIST_LIMIT + 3);
+    }
+
+    @Test
+    void readsOnlyAircraftHeardFromLately_andNeverCallsOutForARoute() {
+        flies("OUT1", "ESSA", "EGLL", 59, false);
+
+        arlanda();
+
+        Instant twoHoursAgo = NOW.minus(Duration.ofHours(2));
+        verify(live).liveAircraft(twoHoursAgo, twoHoursAgo);
+        verify(enrichment, never()).routeFor(any(), any(), any());
+    }
+
+    @Test
+    void anAirportsAnswerIsReusedUntilItExpires_byEitherCode() {
+        arlanda();
+        service.forAirport("arn");
+        service.forAirport("ESSA");
+        verify(live, times(1)).liveAircraft(any(), any());
+
+        when(clock.instant()).thenReturn(NOW.plus(AirportFlightsService.CACHE_TTL));
+        arlanda();
+        verify(live, times(2)).liveAircraft(any(), any());
+    }
+
+    @Test
+    void anUnknownAirportIsEmpty_withoutReadingTheLiveSet() {
+        assertThat(service.forAirport("XYZ")).isEmpty();
+        verifyNoInteractions(live);
+    }
+}
