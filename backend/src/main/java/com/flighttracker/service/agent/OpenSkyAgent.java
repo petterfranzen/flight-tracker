@@ -169,12 +169,12 @@ public class OpenSkyAgent implements FlightDataAgent {
         return "opensky";
     }
 
-    /** Hot poll: whatever's currently on someone's screen (see ViewportService). */
+    /** Hot poll: whatever's currently on someone's screen, and just past its edge (see ViewportService.feedArea). */
     @Override
     public List<RawPositionReport> poll() {
         if (!enabled) return List.of();
-        Bounds b = viewportService.current();
-        double area = (b.latMax() - b.latMin()) * (b.lonMax() - b.lonMin());
+        Bounds b = viewportService.feedArea();
+        double area = b.areaSqDeg();
         if (area > MAX_HOT_POLL_AREA_SQ_DEG) {
             log.debug("Viewport too large for the hot poll ({} sq-deg > {}) — relying on the global sweep this cycle", area, MAX_HOT_POLL_AREA_SQ_DEG);
             return List.of();

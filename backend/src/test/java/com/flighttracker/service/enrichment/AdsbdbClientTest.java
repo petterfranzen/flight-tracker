@@ -233,4 +233,38 @@ class AdsbdbClientTest {
         assertThat(unreachable.lookupAircraft("4ac9e5").status()).isEqualTo(LookupStatus.FAILED);
         assertThat(unreachable.fetchAircraftInfo("4ac9e5")).isEmpty();
     }
+
+    /**
+     * adsbdb sometimes returns the manufacturer inside the type as well
+     * ("Boeing" with type "BOEING 737-8200"). The model then shows it once,
+     * spelled as the manufacturer field spells it. A type that merely opens
+     * with the same letters ("Air" / "Airbus A320") is not a repetition.
+     */
+    @ParameterizedTest(name = "\"{1}\" + \"{0}\" -> \"{2}\"")
+    @CsvSource(delimiter = '|', value = {
+            "BOEING 737-8200 | Boeing | Boeing 737-8200",
+            "Boeing 737-8200 | Boeing | Boeing 737-8200",
+            "Boeing 737-8200 | BOEING | BOEING 737-8200",
+            "A320 251N       | Airbus | Airbus A320 251N",
+            "Airbus A320     | Air    | Air Airbus A320",
+    })
+    void model_showsTheManufacturerOnceWhenTheTypeRepeatsIt(String type, String manufacturer, String expected) {
+        adsbdb.reply(200, new AircraftJson("\"" + type + "\"", "\"" + manufacturer + "\"", "\"SE-ROA\"", "null").body());
+
+        assertThat(client.fetchAircraftInfo("4ac9e5").orElseThrow().model()).isEqualTo(expected);
+    }
+
+    @Test
+    void model_isTheTypeAloneWhenTheManufacturerIsMissing() {
+        adsbdb.reply(200, new AircraftJson("\"A320 251N\"", "null", "\"SE-ROA\"", "null").body());
+
+        assertThat(client.fetchAircraftInfo("4ac9e5").orElseThrow().model()).isEqualTo("A320 251N");
+    }
+
+    @Test
+    void model_isNullWhenTheTypeIsMissing() {
+        adsbdb.reply(200, new AircraftJson("null", "\"Airbus\"", "\"SE-ROA\"", "null").body());
+
+        assertThat(client.fetchAircraftInfo("4ac9e5").orElseThrow().model()).isNull();
+    }
 }

@@ -1,5 +1,5 @@
 import { expect, test, type ConsoleMessage, type Page } from "@playwright/test";
-import { LIVE_FIXTURE, freezeClock, mockFlightApi, setMapView, waitForMapReady, waitForPlanes } from "./helpers";
+import { LIVE_FIXTURE, freezeClock, mockFlightApi, renderedPlanes, setMapView, waitForMapReady, waitForPlanes } from "./helpers";
 
 // subscribeLiveFeed (src/api/flightApi.ts): what the browser client does
 // when /ws/live keeps dropping it.
@@ -183,5 +183,35 @@ test.describe("live feed reconnect", () => {
     await waitForMapReady(page);
     await page.waitForTimeout(1_000);
     expect(errors).toEqual([]);
+  });
+});
+
+test.describe("a plane leaving the view", () => {
+  // At street zoom one report carries a plane past the view and its margin at
+  // once. That frame used to be ignored, so the plane stood still inside the
+  // edge until the next /live reconcile, 72 s later.
+  test("a frame beyond the drawn area moves the plane off the map", async ({ page }) => {
+    const at = (icao24: string, longitude: number, msAgo: number) => ({
+      ...LIVE_FIXTURE[0], icao24, callsign: icao24.toUpperCase(), latitude: 47, longitude, onGround: false,
+      observedAt: new Date(Date.now() - msAgo).toISOString(),
+    });
+    const leaving = at("aaa001", 8.0, 20_000);
+    const staying = at("aaa002", 7.99, 20_000);
+    await mockFlightApi(page);
+    await page.route("**/api/flights/live?*", (r) => r.fulfill({ json: [leaving, staying] }));
+    let push: ((m: unknown) => void) | null = null;
+    await page.routeWebSocket("**/ws/live", (ws) => {
+      push = (m) => ws.send(JSON.stringify(m));
+    });
+    await page.goto("/");
+    await waitForMapReady(page);
+    await setMapView(page, 47, 8, 14);
+    const drawn = async () => (await renderedPlanes(page)).map((p) => p.icao24).sort();
+    await expect.poll(drawn, { timeout: 10_000 }).toEqual(["aaa001", "aaa002"]);
+
+    await expect.poll(() => push !== null, { timeout: 10_000 }).toBe(true);
+    push!(at("aaa001", 8.12, 0)); // ~9 km east; the view is ~0.11 degrees wide
+    push!(at("aaa003", 8.12, 0)); // never on this map: stays ignored
+    await expect.poll(drawn, { timeout: 10_000 }).toEqual(["aaa002"]);
   });
 });

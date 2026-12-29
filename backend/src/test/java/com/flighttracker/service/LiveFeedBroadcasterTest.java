@@ -2,6 +2,7 @@ package com.flighttracker.service;
 
 import tools.jackson.databind.json.JsonMapper;
 import tools.jackson.databind.ObjectMapper;
+import com.flighttracker.dto.Bounds;
 import com.flighttracker.model.FlightPosition;
 import com.flighttracker.service.live.PositionsPersistedEvent;
 import org.junit.jupiter.api.AfterEach;
@@ -30,6 +31,7 @@ import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.timeout;
 import static org.mockito.Mockito.verify;
 
 /**
@@ -94,6 +96,27 @@ class LiveFeedBroadcasterTest {
         assertThat(publishMs).as("publisher thread must not wait on any client").isLessThan(1_000);
         assertThat(allDelivered.await(5, TimeUnit.SECONDS)).as("healthy client gets every frame despite the stalled one").isTrue();
         assertThat(received).hasSize(50);
+    }
+
+    /** A plane that has just left the view must still be reported once, or its marker freezes inside the edge. */
+    @Test
+    void aPositionJustOutsideTheReportedViewportIsSent() throws Exception {
+        WebSocketSession healthy = session("healthy");
+        List<String> received = new CopyOnWriteArrayList<>();
+        doAnswer(inv -> {
+            received.add(((TextMessage) inv.getArgument(0)).getPayload());
+            return null;
+        }).when(healthy).sendMessage(any(WebSocketMessage.class));
+        broadcaster.afterConnectionEstablished(healthy);
+        viewport.report(new Bounds(58, 60, 15, 20));
+
+        FlightPosition justLeft = position("aaaaaa", 59.0, 20.08); // ~4.6 km past the edge: one 18 s poll at 500 kt
+        FlightPosition farOff = position("bbbbbb", 59.0, 20.5);
+        broadcaster.onPositionsPersisted(new PositionsPersistedEvent(List.of(justLeft, farOff)));
+
+        verify(healthy, timeout(5_000).atLeastOnce()).sendMessage(any(WebSocketMessage.class));
+        Thread.sleep(300);
+        assertThat(received).singleElement().asString().contains("aaaaaa");
     }
 
     @Test
