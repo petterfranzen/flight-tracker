@@ -1,5 +1,8 @@
 package com.flighttracker.config;
 
+import java.util.List;
+import java.util.ArrayList;
+import jakarta.servlet.http.HttpServletRequest;
 import org.junit.jupiter.api.Test;
 import jakarta.servlet.http.Cookie;
 import org.springframework.mock.web.MockHttpServletRequest;
@@ -48,8 +51,15 @@ class BoundedAuthorizationRequestRepositoryTest {
 
     /** Starts a login for {@code state} and returns its callback, carrying the cookie the start set. */
     private static MockHttpServletRequest start(BoundedAuthorizationRequestRepository repository, String state) {
+        return start(repository, state, "203.0.113.1");
+    }
+
+    private static MockHttpServletRequest start(BoundedAuthorizationRequestRepository repository, String state,
+            String client) {
+        MockHttpServletRequest start = new MockHttpServletRequest();
+        start.setRemoteAddr(client);
         MockHttpServletResponse started = response();
-        repository.saveAuthorizationRequest(request(state), new MockHttpServletRequest(), started);
+        repository.saveAuthorizationRequest(request(state), start, started);
         MockHttpServletRequest callback = callback(state);
         callback.setCookies(started.getCookie(BoundedAuthorizationRequestRepository.SECURE_COOKIE_NAME));
         return callback;
@@ -74,7 +84,7 @@ class BoundedAuthorizationRequestRepositoryTest {
     @Test
     void startingALoginSetsAShortLivedHardenedBindingCookie() {
         MockHttpServletResponse started = response();
-        new BoundedAuthorizationRequestRepository(true)
+        new BoundedAuthorizationRequestRepository()
                 .saveAuthorizationRequest(request("state-1"), new MockHttpServletRequest(), started);
 
         String header = started.getHeader("Set-Cookie");
@@ -139,15 +149,71 @@ class BoundedAuthorizationRequestRepositoryTest {
         }
 
         assertThat(repository.loadAuthorizationRequest(first))
-                .as("the least-recently-used entry is evicted").isNull();
+                .as("the oldest entry is evicted").isNull();
         assertThat(repository.loadAuthorizationRequest(last))
                 .as("the newest entry is kept").isNotNull();
     }
 
     @Test
+    void oneClientPastItsShareReplacesOnlyItsOwnOldest() {
+        BoundedAuthorizationRequestRepository repository = new BoundedAuthorizationRequestRepository();
+        MockHttpServletRequest other = start(repository, "other", "198.51.100.7");
+        List<MockHttpServletRequest> own = new ArrayList<>();
+        for (int i = 0; i <= BoundedAuthorizationRequestRepository.MAX_PENDING_PER_CLIENT; i++) {
+            own.add(start(repository, "own-" + i));
+        }
+
+        assertThat(repository.loadAuthorizationRequest(own.get(0))).as("its oldest went").isNull();
+        assertThat(repository.loadAuthorizationRequest(own.get(1))).as("its second oldest stays").isNotNull();
+        assertThat(repository.loadAuthorizationRequest(own.getLast())).isNotNull();
+
+        for (int i = 0; i <= BoundedAuthorizationRequestRepository.MAX_PENDING; i++) {
+            start(repository, "more-" + i);
+        }
+        assertThat(repository.loadAuthorizationRequest(other)).as("another client's sign-in is untouched").isNotNull();
+    }
+
+    @Test
+    void aFullStoreDropsTheOldestOfTheClientHoldingTheMost() {
+        BoundedAuthorizationRequestRepository repository = new BoundedAuthorizationRequestRepository();
+        MockHttpServletRequest single = start(repository, "single", "198.51.100.7");
+        MockHttpServletRequest firstOfTwo = start(repository, "two-a", "198.51.100.8");
+        MockHttpServletRequest secondOfTwo = start(repository, "two-b", "198.51.100.8");
+        for (int i = 3; i < BoundedAuthorizationRequestRepository.MAX_PENDING; i++) {
+            start(repository, "filler-" + i, "client-" + i);
+        }
+        assertThat(repository.loadAuthorizationRequest(firstOfTwo)).as("the store is exactly full").isNotNull();
+
+        MockHttpServletRequest newcomer = start(repository, "newcomer", "192.0.2.1");
+
+        assertThat(repository.loadAuthorizationRequest(newcomer)).isNotNull();
+        assertThat(repository.loadAuthorizationRequest(firstOfTwo)).isNull();
+        assertThat(repository.loadAuthorizationRequest(secondOfTwo)).isNotNull();
+        assertThat(repository.loadAuthorizationRequest(single)).as("the oldest entry of all stays").isNotNull();
+    }
+
+    @Test
+    void aFullStoreDropsWhatHasExpiredFirst() {
+        TestClock clock = new TestClock();
+        BoundedAuthorizationRequestRepository repository =
+                new BoundedAuthorizationRequestRepository(clock, true, HttpServletRequest::getRemoteAddr);
+        for (int i = 0; i < BoundedAuthorizationRequestRepository.MAX_PENDING - 2; i++) {
+            start(repository, "old-" + i, "client-" + i);
+        }
+        clock.advance(BoundedAuthorizationRequestRepository.TTL.plusSeconds(1));
+        MockHttpServletRequest first = start(repository, "a", "198.51.100.7");
+        MockHttpServletRequest second = start(repository, "b", "198.51.100.7");
+
+        start(repository, "c", "192.0.2.1");
+
+        assertThat(repository.loadAuthorizationRequest(first)).as("the biggest live holder keeps both").isNotNull();
+        assertThat(repository.loadAuthorizationRequest(second)).isNotNull();
+    }
+
+    @Test
     void aPendingRequestExpiresAfterItsTtl() {
         TestClock clock = new TestClock();
-        BoundedAuthorizationRequestRepository repository = new BoundedAuthorizationRequestRepository(clock, true);
+        BoundedAuthorizationRequestRepository repository = new BoundedAuthorizationRequestRepository(clock, true, HttpServletRequest::getRemoteAddr);
         MockHttpServletRequest callback = start(repository, "state-1");
 
         clock.advance(BoundedAuthorizationRequestRepository.TTL.plusSeconds(1));

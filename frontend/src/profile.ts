@@ -72,6 +72,9 @@ let flushing = false;
 /** A flush was asked for while one was running: run again when it ends. */
 let flushAgain = false;
 let listening = false;
+let retryTimer: number | undefined;
+
+const RETRY_MS = 60_000;
 
 export function isSignedIn(): boolean {
   return signedIn;
@@ -213,6 +216,7 @@ function withQueued(snapshot: ProfileSnapshot): ProfileSnapshot {
  * Sends the queued writes one at a time, oldest first, until the queue is
  * empty or the network fails. A 5xx or network error stops the replay at that
  * op; later writes stay queued behind it and go on the next `online` or load.
+ * A 429 stops it too, and the replay goes on by itself a minute later.
  */
 async function flush(): Promise<void> {
   if (flushing) {
@@ -227,6 +231,10 @@ async function flush(): Promise<void> {
       const res = await send(op.method, op.url, op.body);
       // Offline or a server error: keep it for the `online` event or the next load.
       if (!res || res.status >= 500) return;
+      if (res.status === 429) {
+        retryLater();
+        return;
+      }
       // send() handled a 401 (signed out, queue cleared).
       if (res.status === 401) return;
       if (!res.ok) console.warn(`profile: ${op.method} ${op.url} answered ${res.status}; dropped`);
@@ -240,6 +248,15 @@ async function flush(): Promise<void> {
       void flush();
     }
   }
+}
+
+/** One pending retry at a time; the server's allowance is per minute. */
+function retryLater(): void {
+  if (retryTimer !== undefined) return;
+  retryTimer = window.setTimeout(() => {
+    retryTimer = undefined;
+    void flush();
+  }, RETRY_MS);
 }
 
 function hasMerged(): boolean {

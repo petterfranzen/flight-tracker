@@ -52,7 +52,7 @@ import java.io.IOException;
  * Spring Security's chain (registered at {@code -100}), so the headers land on
  * the responses the chain itself writes — the {@code 401}, the CSRF {@code 403},
  * the two OAuth {@code 302}s, the StrictHttpFirewall {@code 400} and an
- * unknown-registration {@code 500} — not only on the ones that reach MVC. With
+ * failed-login {@code 302} — not only on the ones that reach MVC. With
  * the flag off the chain writes nothing its container did not already write, so
  * the served headers are identical.
  */
