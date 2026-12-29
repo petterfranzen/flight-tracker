@@ -8,6 +8,7 @@ import {
   aircraftFields,
   field,
   fieldContext,
+  isLongSilent,
   isStale,
   statusLine,
   writeUpdatedLine,
@@ -29,6 +30,7 @@ export function mount(root: HTMLElement, store: AppStore): () => void {
   // every other change (a new selection, dossier arriving, favorites,
   // expand/collapse, …) rebuilds the panel outright.
   let updatedLineEl: HTMLElement | null = null;
+  let renderedAge = "";
 
   // A polite live region that exists from mount and only ever changes its
   // text (#421): one inserted together with its message is not reliably
@@ -53,6 +55,7 @@ export function mount(root: HTMLElement, store: AppStore): () => void {
     if (selectedPos) {
       const built = renderAircraftPanel(store);
       updatedLineEl = built.updatedLine;
+      renderedAge = ageClass(store.get("selectedPos")!, store.get("nowMs"));
       host.appendChild(built.panel);
     } else if (airportDossier) {
       host.appendChild(renderAirportPanel(store));
@@ -94,9 +97,8 @@ export function mount(root: HTMLElement, store: AppStore): () => void {
     const selectedPos = store.get("selectedPos");
     if (!selectedPos) return;
     const nowMs = store.get("nowMs");
-    const stale = isStale(selectedPos.observedAt, nowMs);
-    // Going stale changes how speed, climb and ETA read, not just this line.
-    if (stale !== updatedLineEl.classList.contains("details-panel-updated--stale")) {
+    // Going stale changes how speed, climb and ETA read, not just this line; hours of silence hides them.
+    if (ageClass(selectedPos, nowMs) !== renderedAge) {
       renderAll();
       return;
     }
@@ -124,6 +126,12 @@ export function mount(root: HTMLElement, store: AppStore): () => void {
     detachEscape();
     clear(root);
   };
+}
+
+/** Which way the panel's values read for a report this old. */
+function ageClass({ observedAt }: SelectedPosition, nowMs: number): string {
+  if (isLongSilent(observedAt, nowMs)) return "long-silent";
+  return isStale(observedAt, nowMs) ? "stale" : "fresh";
 }
 
 /** The part of the panel that scrolls. */
@@ -318,7 +326,7 @@ function renderAircraftPanel(store: AppStore): { panel: HTMLElement; updatedLine
   const dossier = store.get("dossier");
   const status = store.get("trackStatus");
   const route = routeInfo(store, dossier);
-  const stale = isStale(selectedPos.observedAt, store.get("nowMs"));
+  const nowMs = store.get("nowMs");
 
   const focusButton = store.get("planeOffScreen")
     ? h("button", { type: "button", className: "details-panel-focus-toggle", onClick: () => store.get("requestFocusPlane")() }, "⌖ Focus Plane")
@@ -339,8 +347,8 @@ function renderAircraftPanel(store: AppStore): { panel: HTMLElement; updatedLine
       h("p", { className: "details-panel-favorite-hint" }, favoriteHint(route)),
       h("p", { className: "details-panel-meta details-panel-meta--secondary" }, `ICAO24 ${selectedPos.icao24.toUpperCase()} · last leg traced above`),
       updatedLine,
-      statusLine(status, store.get("gateApproximate") === true),
-      aircraftFields(fieldContext(selectedPos, dossier, status, stale, store.get("units"))),
+      statusLine(status, { approximate: store.get("gateApproximate") === true, longSilent: isLongSilent(selectedPos.observedAt, nowMs) }),
+      aircraftFields(fieldContext(selectedPos, dossier, status, nowMs, store.get("units"))),
     ],
   });
   return { panel, updatedLine };

@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { findMarkerNear, getMapLatLngToContainerPoint, getUncertaintyRings, renderedPlanes, LIVE_FIXTURE, mockFlightApi, setMapView, waitForPlanes } from "./helpers";
+import { clockAtFixtures, findMarkerNear, getMapLatLngToContainerPoint, getUncertaintyRings, renderedPlanes, LIVE_FIXTURE, mockFlightApi, setMapView, waitForPlanes } from "./helpers";
 import type { TrackStatus } from "../src/types/flight";
 
 // The coverage-gap status: the dossier's status line and the uncertainty cone
@@ -30,8 +30,10 @@ function status(overrides: Partial<TrackStatus>): TrackStatus {
 
 const LANDING = { airportIcao: "ESSA", runway: "19R", touchdownAt: "2026-10-12T11:03:10Z" };
 
-async function open(page: Page, served: () => TrackStatus | null, requests?: { count: number }, opts?: { noLivePoll?: boolean }) {
+async function open(page: Page, served: () => TrackStatus | null, requests?: { count: number }, opts?: { noLivePoll?: boolean; dossier?: Record<string, unknown> }) {
+  await clockAtFixtures(page);
   await mockFlightApi(page);
+  if (opts?.dossier) await page.route("**/api/aircraft/4d00d9", (route) => route.fulfill({ json: { icao24: "4d00d9", ...opts.dossier } }));
   // The /live poll would put the plane back at the fixture position; with it off, only the status moves it.
   if (opts?.noLivePoll) await page.route("**/api/flights/4d00d9/live*", (route) => route.fulfill({ status: 404, json: null }));
   await page.route("**/api/flights/4d00d9/status", (route) => {
@@ -172,6 +174,37 @@ test.describe("coverage-gap status line", () => {
     const updated = page.locator(".details-panel-updated");
     await expect(updated).toHaveText(/^⚠ Last updated .* ago$/);
   });
+
+  test("hours after the last report it says where the plane was last seen, not a radius or fields it can't fill", async ({ page }) => {
+    let lastSeenAirport: string | null = "ARN";
+    const dossier = { model: "Airbus A320", flightPhase: "LANDING", etaMinutes: 3, flightMinutes: 40 };
+    await open(page, () => status({ lastSeenAirport, landing: LANDING, estimate: { ...status({}).estimate!, radiusM: 2_349_000 } }), undefined, { dossier });
+    const labels = page.locator(".details-panel-fields dt");
+    const updated = page.locator(".details-panel-updated");
+    await expect(statusLine(page)).toContainText("est. ±2349 km");
+    await expect(updated).toHaveText("⚠ Last updated 20m ago");
+    await expect(labels.filter({ hasText: /^(ETA|Phase|Speed|Operator)$/ })).toHaveCount(4);
+
+    await page.clock.fastForward(4 * 3_600_000);
+    await expect(updated).toHaveText(/^⚠ Last seen at ARN 4h.* ago$/);
+    await expect(statusLine(page)).toHaveText("Coverage lost");
+    await expect(labels.filter({ hasText: /^(ETA|Phase|Speed|Vertical rate|Altitude|Operator)$/ })).toHaveCount(0);
+    await expect(labels.filter({ hasText: /^Type$/ })).toHaveCount(1);
+    await expect(page.locator(".details-panel-fields dd").filter({ hasText: /^—$/ })).toHaveCount(0);
+
+    // Last seen away from any airport: only when.
+    lastSeenAirport = null;
+    await page.clock.runFor(15_000);
+    await expect(updated).toHaveText(/^⚠ Last seen 4h.* ago$/);
+  });
+
+  test("the phase agrees with a landed status", async ({ page }) => {
+    await open(page, () => status({ state: "AT_GATE", source: "swedavia", sourceKind: "confirmed", gate: "B14", estimate: null }), undefined, { dossier: { model: "Airbus A320", flightPhase: "LANDING" } });
+    await expect(statusLine(page)).toContainText("At gate B14");
+    const field = (name: string) => page.locator(".details-panel-fields dt", { hasText: new RegExp(`^${name}$`) }).locator("+ dd");
+    await expect(field("Type")).toHaveText("Airbus A320"); // the dossier has loaded
+    await expect(field("Phase")).toHaveText("On ground");
+  });
 });
 
 test.describe("uncertainty cone", () => {
@@ -234,7 +267,6 @@ test.describe("uncertainty cone", () => {
 
 test.describe("status polling", () => {
   test("refetches every 15 s while coverage is lost, and stops once it is not", async ({ page }) => {
-    await page.clock.install(); // before the page starts its timers; time still flows until we jump it
     const requests = { count: 0 };
     let served = status({});
     await open(page, () => served, requests);
@@ -258,7 +290,6 @@ test.describe("status polling", () => {
   });
 
   test("refetches every 60 s while the landing is inferred, so a confirmation appears without reselecting", async ({ page }) => {
-    await page.clock.install();
     const requests = { count: 0 };
     let served = status({ state: "LANDED_INFERRED", confidence: 0.92, landing: LANDING });
     await open(page, () => served, requests);
@@ -277,7 +308,6 @@ test.describe("status polling", () => {
   });
 
   test("refetches every 60 s while the landing is confirmed but the gate is not known, so the gate appears without reselecting", async ({ page }) => {
-    await page.clock.install();
     const requests = { count: 0 };
     let served = status({ state: "LANDED_CONFIRMED", source: "mock", sourceKind: "confirmed", estimate: null, landing: LANDING });
     await open(page, () => served, requests);
@@ -295,7 +325,6 @@ test.describe("status polling", () => {
   });
 
   test("deselecting stops the refetching and clears the status and cone", async ({ page }) => {
-    await page.clock.install();
     const requests = { count: 0 };
     await open(page, () => status({}), requests);
     await expect.poll(() => getUncertaintyRings(page).then((r) => r.length), { timeout: 5_000 }).toBe(1);
@@ -330,7 +359,6 @@ test.describe("selected marker follows the estimate", () => {
   };
 
   test("is drawn at the estimate after each 15 s status refresh", async ({ page }) => {
-    await page.clock.install();
     const requests = { count: 0 };
     let served = status({});
     await open(page, () => served, requests, { noLivePoll: true });

@@ -160,7 +160,8 @@ The response is 200 with the JSON below, or 404 when the aircraft is not in the 
   },
   "gate": null,
   "terminal": null,
-  "confirmedAt": null
+  "confirmedAt": null,
+  "lastSeenAirport": "ARN"
 }
 ```
 
@@ -171,6 +172,7 @@ The response is 200 with the JSON below, or 404 when the aircraft is not in the 
 - `estimate` is null unless the state is `COVERAGE_LOST` or `LANDED_INFERRED`. `radiusM` is the ~95% horizontal radius, and `at` is the time the estimate was computed.
 - `landing` is null when no runway or airport candidate was found. `touchdownAt` is the predicted time while `COVERAGE_LOST`, and the inferred time once `LANDED_INFERRED`.
 - `gate`, `terminal` and `confirmedAt` are filled from Phase 3 on (`confirmedAt` is the actual "on" or "in" time).
+- `lastSeenAirport` is the code (IATA, else ICAO) of the airport the last report was at, on the ground or low over it. It is null when it was at none.
 
 UI labels (the dossier status line):
 
@@ -182,6 +184,10 @@ UI labels (the dossier status line):
 | ON_GROUND | `On ground (ADS-B)` |
 | LANDED_CONFIRMED | `Landed (confirmed · <source>)` |
 | AT_GATE | `At gate B14 (confirmed)` |
+
+Two hours after the last report (`DIM_AFTER_MS`) the dossier says
+`Coverage lost` without the estimate, `Last seen at ARN 4h ago` instead of
+`Last updated 4h ago`, and leaves out the fields it has no value for.
 
 The frontend fetches the status when a plane is selected and on every
 selected-plane poll. While the state is `COVERAGE_LOST`, it refetches every 15 s,

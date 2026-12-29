@@ -9,6 +9,7 @@ import tools.jackson.databind.ObjectMapper;
 import com.flighttracker.dto.TrackStatus;
 import com.flighttracker.model.Airport;
 import com.flighttracker.model.FlightPosition;
+import com.flighttracker.service.coverage.LastSeenAirport;
 import com.flighttracker.service.coverage.GapEstimate;
 import com.flighttracker.service.coverage.TrackState;
 import org.springframework.http.ResponseEntity;
@@ -69,11 +70,13 @@ class FlightControllerTest {
     private AircraftEnrichmentService enrichmentService;
     @Mock
     private AirportRepository airportRepository;
+    @Mock
+    private LastSeenAirport lastSeenAirport;
     private final ConfirmationStore confirmationStore = new ConfirmationStore(120, 100);
 
     private FlightController controller() {
         return new FlightController(liveStateStore, positionRepository, viewportService, confirmationStore,
-                new LiveFlightSearch(liveStateStore, enrichmentService, airportRepository));
+                new LiveFlightSearch(liveStateStore, enrichmentService, airportRepository), lastSeenAirport);
     }
 
     // LiveAircraft has no public constructor test helper of its own (it's a
@@ -332,6 +335,14 @@ class FlightControllerTest {
     }
 
     @Test
+    void status_namesTheAirportTheLastReportWasAt() throws Exception {
+        LiveAircraft a = withGap(false, null);
+        when(lastSeenAirport.codeFor(a)).thenReturn("ARN");
+
+        assertThat(statusJson(a).get("lastSeenAirport").asText()).isEqualTo("ARN");
+    }
+
+    @Test
     void status_unknownAircraft_is404() {
         when(liveStateStore.get("000000")).thenReturn(Optional.empty());
 
@@ -345,7 +356,7 @@ class FlightControllerTest {
         assertThat(values(json, JsonNode::asText, "state", "source", "sourceKind", "lastSeenAt"))
                 .containsExactly("LIVE", "adsb", "observed", "2026-10-12T11:00:00Z");
         assertThat(json.get("confidence").isNull()).isTrue();
-        for (String k : List.of("estimate", "landing", "gate", "terminal", "confirmedAt")) {
+        for (String k : List.of("estimate", "landing", "gate", "terminal", "confirmedAt", "lastSeenAirport")) {
             assertThat(json.has(k)).as(k).isTrue();
             assertThat(json.get(k).isNull()).as(k).isTrue();
         }

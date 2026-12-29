@@ -7,7 +7,7 @@ const KINDS = ["observed", "inferred", "confirmed"];
 const TOP_LEVEL_KEYS = [
   "icao24", "state", "confidence", "source", "sourceKind",
   "lastSeenAt", "lastSeenLat", "lastSeenLon",
-  "estimate", "landing", "gate", "terminal", "confirmedAt",
+  "estimate", "landing", "gate", "terminal", "confirmedAt", "lastSeenAirport",
 ];
 
 function assertIso(value, what) {

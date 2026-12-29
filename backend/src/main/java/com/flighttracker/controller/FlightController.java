@@ -8,6 +8,7 @@ import com.flighttracker.dto.LiveOverview;
 import com.flighttracker.dto.TrackStatus;
 import com.flighttracker.model.FlightPosition;
 import com.flighttracker.repository.FlightPositionRepository;
+import com.flighttracker.service.coverage.LastSeenAirport;
 import com.flighttracker.service.LiveVisibilityWindows;
 import com.flighttracker.service.ViewportService;
 import com.flighttracker.service.confirmation.ConfirmationStore;
@@ -36,17 +37,20 @@ public class FlightController {
     private final ViewportService viewportService;
     private final ConfirmationStore confirmationStore;
     private final LiveFlightSearch flightSearch;
+    private final LastSeenAirport lastSeenAirport;
 
     public FlightController(LiveStateStore liveStateStore,
                              FlightPositionRepository positionRepository,
                              ViewportService viewportService,
                              ConfirmationStore confirmationStore,
-                             LiveFlightSearch flightSearch) {
+                             LiveFlightSearch flightSearch,
+                             LastSeenAirport lastSeenAirport) {
         this.liveStateStore = liveStateStore;
         this.positionRepository = positionRepository;
         this.viewportService = viewportService;
         this.confirmationStore = confirmationStore;
         this.flightSearch = flightSearch;
+        this.lastSeenAirport = lastSeenAirport;
     }
 
     /**
@@ -141,7 +145,8 @@ public class FlightController {
     public ResponseEntity<TrackStatus> status(@PathVariable String icao24) {
         icao24 = normalizeIcao24(icao24);
         return liveStateStore.get(icao24)
-                .map(a -> ResponseEntity.ok(TrackStatus.from(a, confirmationStore.forAircraft(a))))
+                .map(a -> ResponseEntity.ok(TrackStatus.from(a, confirmationStore.forAircraft(a))
+                        .withLastSeenAirport(lastSeenAirport.codeFor(a))))
                 .orElseGet(() -> ResponseEntity.notFound().build());
     }
 

@@ -1,4 +1,5 @@
 import type { AircraftDossier, SelectedPosition, TrackStatus } from "../types/flight";
+import { DIM_AFTER_MS } from "../map/staleness";
 import { formatAltitude, formatSpeed, formatVerticalRate, type Units } from "../units";
 import { h, clear } from "./h";
 
@@ -95,7 +96,9 @@ function creditedProvider(status: TrackStatus): ProviderDisplay | null {
 const landingRunway = (status: TrackStatus): string =>
   status.landing ? [status.landing.airportIcao, status.landing.runway].filter(Boolean).join(" ") : "";
 
-function coverageLostLabel(status: TrackStatus): string {
+function coverageLostLabel(status: TrackStatus, { longSilent }: LabelOptions): string {
+  // Hours on, the estimate has grown to thousands of km: the last report says more (see writeUpdatedLine).
+  if (longSilent) return "Coverage lost";
   const estimate = status.estimate ? ` · est. ±${formatRadius(status.estimate.radiusM)}` : "";
   const landing = status.landing ? ` · landing ~${formatClockTime(status.landing.touchdownAt)} ${landingRunway(status)}` : "";
   return `Coverage lost${estimate}${landing}`;
@@ -107,14 +110,21 @@ function landedInferredLabel(status: TrackStatus): string {
   return `Landed${confidence} (inferred)${runway ? ` · ${runway}` : ""}`;
 }
 
-function atGateLabel(status: TrackStatus, approximate: boolean): string {
+function atGateLabel(status: TrackStatus, { approximate }: LabelOptions): string {
   const credit = creditedProvider(status);
   // A guess is not the gate: say so on the line that names it.
   const approx = approximate ? " · approx. position" : "";
   return `At gate${status.gate ? ` ${status.gate}` : ""} (confirmed${credit ? ` · ${credit.name}` : ""}${approx})`;
 }
 
-const STATUS_LABELS: Partial<Record<TrackStatus["state"], (status: TrackStatus, approximate: boolean) => string>> = {
+interface LabelOptions {
+  /** The gate shown is a guess. */
+  approximate?: boolean;
+  /** Not heard from for hours (isLongSilent). */
+  longSilent?: boolean;
+}
+
+const STATUS_LABELS: Partial<Record<TrackStatus["state"], (status: TrackStatus, options: LabelOptions) => string>> = {
   COVERAGE_LOST: coverageLostLabel,
   LANDED_INFERRED: landedInferredLabel,
   ON_GROUND: () => "On ground (ADS-B)",
@@ -123,8 +133,8 @@ const STATUS_LABELS: Partial<Record<TrackStatus["state"], (status: TrackStatus, 
 };
 
 /** The dossier's status line for an aircraft that is not live; null when there is nothing to say (LIVE). */
-export function statusLabel(status: TrackStatus, approximate = false): string | null {
-  return STATUS_LABELS[status.state]?.(status, approximate) ?? null;
+export function statusLabel(status: TrackStatus, options: LabelOptions = {}): string | null {
+  return STATUS_LABELS[status.state]?.(status, options) ?? null;
 }
 
 /** The label's text with the credited provider's name turned into a link to its site. */
@@ -141,8 +151,8 @@ function creditedContent(text: string, status: TrackStatus): (string | HTMLEleme
 }
 
 /** The status line's element, or null when there is no status or the aircraft is live. */
-export function statusLine(status: TrackStatus | null, approximate = false): HTMLElement | null {
-  const text = status && statusLabel(status, approximate);
+export function statusLine(status: TrackStatus | null, options: LabelOptions = {}): HTMLElement | null {
+  const text = status && statusLabel(status, options);
   if (!status || !text) return null;
   return h(
     "p",
@@ -155,6 +165,11 @@ export function isStale(observedAtIso: string, nowMs: number): boolean {
   return nowMs - new Date(observedAtIso).getTime() > STALE_POSITION_WARN_MS;
 }
 
+/** Not heard from for hours: the map dims such a plane, and its last values say nothing about now. */
+export function isLongSilent(observedAtIso: string, nowMs: number): boolean {
+  return nowMs - new Date(observedAtIso).getTime() > DIM_AFTER_MS;
+}
+
 export interface UpdatedLineInput {
   observedAt: string;
   nowMs: number;
@@ -162,12 +177,17 @@ export interface UpdatedLineInput {
   status: TrackStatus | null;
 }
 
-/** (Re)writes the "Last updated …" line, with the stale warning past STALE_POSITION_WARN_MS. */
+/**
+ * (Re)writes the "Last updated …" line, with the stale warning past
+ * STALE_POSITION_WARN_MS; "Last seen at ARN …" once the plane has been silent for hours.
+ */
 export function writeUpdatedLine(el: HTMLElement, { observedAt, nowMs, staleExplanation, status }: UpdatedLineInput): void {
   const stale = isStale(observedAt, nowMs);
   el.className = `details-panel-updated${stale ? " details-panel-updated--stale" : ""}`;
   clear(el);
-  el.append(stale ? "⚠ " : "", `Last updated ${formatAgo(observedAt, nowMs)}`, stale ? staleSuffix(staleExplanation, status) : "");
+  const airport = status?.lastSeenAirport ? ` at ${status.lastSeenAirport}` : "";
+  const what = isLongSilent(observedAt, nowMs) ? `Last seen${airport}` : "Last updated";
+  el.append(stale ? "⚠ " : "", `${what} ${formatAgo(observedAt, nowMs)}`, stale ? staleSuffix(staleExplanation, status) : "");
 }
 
 const LANDED_STATES = new Set<TrackStatus["state"]>(["LANDED_INFERRED", "LANDED_CONFIRMED", "AT_GATE"]);
@@ -178,6 +198,7 @@ interface FieldContext {
   /** The flight has landed, or sat on the ground with nothing heard for a while. */
   over: boolean;
   stale: boolean;
+  longSilent: boolean;
   onGround: boolean;
   units: Units;
 }
@@ -185,17 +206,26 @@ interface FieldContext {
 // Speed, climb and ETA describe a flight in progress. Once it has landed
 // (or sits on the ground with nothing heard for a while) the last airborne
 // values are history, not its state: "—". Stale but still flying, they are
-// shown as what they were at the last report.
-export function fieldContext(pos: SelectedPosition, dossier: AircraftDossier | null, status: TrackStatus | null, stale: boolean, units: Units): FieldContext {
+// shown as what they were at the last report. After hours of silence even
+// that is history: only the fields that still say something are listed.
+export function fieldContext(pos: SelectedPosition, dossier: AircraftDossier | null, status: TrackStatus | null, nowMs: number, units: Units): FieldContext {
+  const stale = isStale(pos.observedAt, nowMs);
   const landed = status != null && LANDED_STATES.has(status.state);
   const over = landed || (stale && Boolean(pos.onGround));
   const onGround = over || Boolean(pos.onGround) || status?.state === "ON_GROUND";
-  return { pos, dossier, over, stale, onGround, units };
+  return { pos, dossier, over, stale, longSilent: isLongSilent(pos.observedAt, nowMs), onGround, units };
 }
 
 function motion(ctx: FieldContext, text: string | null): string {
-  if (text == null || ctx.over) return "—";
+  if (text == null || ctx.over || ctx.longSilent) return "—";
   return ctx.stale ? `${text} (at last report)` : text;
+}
+
+// The phase comes from the altitude trend; a landed status outranks it, so the
+// panel never says "Landing" beside "Landed" or "At gate".
+function phase(ctx: FieldContext): string {
+  if (ctx.onGround) return FLIGHT_PHASE_LABELS.ON_GROUND;
+  return ctx.longSilent ? "—" : formatFlightPhase(ctx.dossier?.flightPhase);
 }
 
 const orDash = <T>(value: T | null | undefined, format: (v: T) => string): string => (value != null ? format(value) : "—");
@@ -216,11 +246,11 @@ const AIRCRAFT_FIELDS: FieldSpec[] = [
     wide: true,
     value: ({ dossier }) => formatAirport(dossier?.destinationAirportName, dossier?.destinationAirport, dossier?.destinationAirportIata),
   },
-  { label: "Phase", value: ({ dossier }) => formatFlightPhase(dossier?.flightPhase) },
+  { label: "Phase", value: phase },
   // Clamped at 0: barometric altitude reads a few meters negative on the
   // ground fairly often (sensor noise), and "-23 m" for a parked
   // aircraft reads as a bug, not as a precision artifact.
-  { label: "Altitude", value: ({ pos, units }) => orDash(pos.altitudeM, (m) => formatAltitude(Math.max(0, m), units)) },
+  { label: "Altitude", value: ({ pos, units, longSilent }) => orDash(longSilent ? null : pos.altitudeM, (m) => formatAltitude(Math.max(0, m), units)) },
   // Never below zero: that's a barometric reading on a high-pressure day, not a cruise.
   { label: "Cruising altitude", value: ({ dossier, units }) => orDash(dossier?.cruisingAltitudeM, (m) => (m > 0 ? formatAltitude(m, units) : "—")) },
   { label: "Speed", value: (ctx) => motion(ctx, orNull(ctx.pos.velocityMs, (v) => formatSpeed(v, ctx.units))) },
@@ -236,5 +266,6 @@ function orNull<T>(value: T | null | undefined, format: (v: T) => string): strin
 }
 
 export function aircraftFields(ctx: FieldContext): HTMLElement {
-  return h("dl", { className: "details-panel-fields" }, AIRCRAFT_FIELDS.map((f) => field(f.label, f.value(ctx), f.wide)));
+  const fields = AIRCRAFT_FIELDS.map((f) => ({ ...f, text: f.value(ctx) })).filter((f) => !(ctx.longSilent && f.text === "—"));
+  return h("dl", { className: "details-panel-fields" }, fields.map((f) => field(f.label, f.text, f.wide)));
 }

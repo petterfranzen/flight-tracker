@@ -1,6 +1,7 @@
 package com.flighttracker.controller;
 
 import com.flighttracker.model.FlightPosition;
+import com.flighttracker.service.coverage.TrackState;
 import com.flighttracker.service.live.LiveStateStore;
 import com.flighttracker.service.schedule.DetailsRateLimiter;
 import com.flighttracker.service.schedule.FlightDetailsService;
@@ -16,6 +17,7 @@ import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.util.List;
+import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -92,13 +94,48 @@ class ScheduleControllerTest {
         assertThat(body).containsExactly(near.withLive("cccccc"), later, noCallsign);
     }
 
+    @Test
+    void aPlaneThatHasLandedIsNotTheFlightInTheAir() {
+        ScheduledFlight f = flight("BAW778", Instant.now());
+        when(schedule.byFlightNumber(eq("BA778"), eq(TODAY), eq(List.of()), any())).thenReturn(List.of(f));
+        when(live.searchByCallsign(eq("BAW778"), any(), any(), anyInt()))
+                .thenReturn(List.of(position("cccccc", "BAW778", false)));
+
+        for (TrackState landed : List.of(TrackState.LANDED_INFERRED, TrackState.LANDED_CONFIRMED, TrackState.AT_GATE)) {
+            when(live.trackState("cccccc")).thenReturn(Optional.of(landed));
+            assertThat(controller.search("BA778", null, null, null, null).getBody()).as(landed.name()).containsExactly(f);
+        }
+        when(live.trackState("cccccc")).thenReturn(Optional.of(TrackState.COVERAGE_LOST));
+        assertThat(controller.search("BA778", null, null, null, null).getBody()).containsExactly(f.withLive("cccccc"));
+    }
+
+    @Test
+    void aPlaneSilentForHoursIsTheFlightOnlyOnceTheBoardSaysItLeft() {
+        ScheduledFlight scheduled = flight("BAW778", Instant.now(), "SCH");
+        ScheduledFlight departed = flight("BAW778", Instant.now(), "DEP");
+        when(schedule.byFlightNumber(eq("BA778"), eq(TODAY), eq(List.of()), any())).thenReturn(List.of(scheduled, departed));
+        when(live.searchByCallsign(eq("BAW778"), any(), any(), anyInt()))
+                .thenReturn(List.of(position("cccccc", "BAW778", false, Instant.now().minus(Duration.ofHours(4)))));
+
+        assertThat(controller.search("BA778", null, null, null, null).getBody())
+                .containsExactly(scheduled, departed.withLive("cccccc"));
+    }
+
     private static ScheduledFlight flight(String callsign, Instant scheduled) {
+        return flight(callsign, scheduled, null);
+    }
+
+    private static ScheduledFlight flight(String callsign, Instant scheduled, String statusCode) {
         return new ScheduledFlight("BA778", callsign, "A", "ARN", "LHR", "ARN",
-                scheduled, null, null, null, null, null, null, null, false);
+                scheduled, null, null, null, null, statusCode, null, null, false);
     }
 
     private static FlightPosition position(String icao24, String callsign, boolean onGround) {
-        return new FlightPosition(icao24, callsign, Instant.now(), 59.6, 17.9, 1000.0, 100.0, 0.0, 0.0, onGround, "test");
+        return position(icao24, callsign, onGround, Instant.now());
+    }
+
+    private static FlightPosition position(String icao24, String callsign, boolean onGround, Instant observedAt) {
+        return new FlightPosition(icao24, callsign, observedAt, 59.6, 17.9, 1000.0, 100.0, 0.0, 0.0, onGround, "test");
     }
 
     private static void assertStatus(Runnable call, HttpStatus status) {

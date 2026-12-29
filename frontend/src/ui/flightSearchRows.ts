@@ -1,7 +1,7 @@
 import type { FlightDetails, FlightEnd, ScheduledFlight } from "../api/flightApi";
 import type { FlightPosition } from "../types/flight";
 import { watchKey, type WatchedFlight } from "../watchlist";
-import { watchDetail } from "../watchStatus";
+import { notDepartedYet, watchDetail } from "../watchStatus";
 import { NOTIFY_ENABLED, notificationPermission, showOsNotification } from "../notify/notifier";
 import { notifyStateFor, setFlightEnabled } from "../notify/state";
 import { h } from "./h";
@@ -41,21 +41,29 @@ function endLine(label: string, end: FlightEnd | null): string {
   return parts.join(" · ");
 }
 
+/**
+ * The status to show for a flight. The board can lag the plane: one we see in
+ * the air is not "Scheduled", whatever the board still says.
+ */
+const boardStatus = (status: string | null, airborne: boolean): string | null =>
+  airborne && notDepartedYet(status) ? "in the air now" : status;
+
 /** The aircraft line: "B738 · EI-ABC · Scheduled" — each part only when known. */
-function aircraftLine(d: FlightDetails): string {
+function aircraftLine(d: FlightDetails, airborne: boolean): string {
   const parts: string[] = [];
   if (d.aircraftModel) parts.push(d.aircraftModel);
   if (d.registration) parts.push(d.registration);
-  if (d.status) parts.push(d.status);
+  const status = boardStatus(d.status, airborne);
+  if (status) parts.push(status);
   return parts.join(" · ");
 }
 
 /** Build the detail lines DOM for a watched flight from its FlightDetails. */
-function detailsDom(d: FlightDetails): DocumentFragment {
+function detailsDom(d: FlightDetails, airborne: boolean): DocumentFragment {
   const f = document.createDocumentFragment();
   const dep = endLine("dep", d.departure);
   const arr = endLine("arr", d.arrival);
-  const ac = aircraftLine(d);
+  const ac = aircraftLine(d, airborne);
   if (dep) f.appendChild(h("span", { className: "flight-search-detail-data" }, dep));
   if (arr) f.appendChild(h("span", { className: "flight-search-detail-data" }, arr));
   if (ac) f.appendChild(h("span", { className: "flight-search-detail-ac" }, ac));
@@ -65,7 +73,7 @@ function detailsDom(d: FlightDetails): DocumentFragment {
 export function describe(f: ScheduledFlight): string {
   const est = f.estimated && f.estimated !== f.scheduled ? ` → est ${timeOf(f.estimated)}` : "";
   const gate = f.gate ? ` · gate ${f.gate}` : "";
-  return `${f.direction === "arrivals" ? "arr" : "dep"} ${timeOf(f.scheduled)}${est}${gate} · ${f.status ?? "no status"}`;
+  return `${f.direction === "arrivals" ? "arr" : "dep"} ${timeOf(f.scheduled)}${est}${gate} · ${boardStatus(f.status, isAirborne(f)) ?? "no status"}`;
 }
 
 export const routeOf = (f: ScheduledFlight): string => `${f.departureIata ?? "?"} → ${f.arrivalIata ?? "?"}`;
@@ -170,7 +178,7 @@ export function watchedRow(o: WatchedRowOptions): HTMLElement {
   const { w, flight } = o;
   return h("li", { className: `flight-search-item${o.finished ? " flight-search-item--finished" : ""}` },
     h("span", { className: "flight-search-name" }, `${w.flightNumber} ${w.label} - ${w.date}`),
-    o.details ? detailsDom(o.details) : h("span", { className: "flight-search-detail" }, flight ? describe(flight) : "no data yet"),
+    o.details ? detailsDom(o.details, isAirborne(flight)) : h("span", { className: "flight-search-detail" }, flight ? describe(flight) : "no data yet"),
     h("div", { className: "flight-search-actions" },
       gotoOrGround(o),
       bellButton(o),

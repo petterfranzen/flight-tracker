@@ -97,6 +97,23 @@ test("an airborne schedule result offers Go to, which selects its plane", async 
     .toBe(true);
 });
 
+test("a plane in the air is never called Scheduled, though the board still says so", async ({ page }) => {
+  await mockFlightApi(page);
+  let airborne = true;
+  await page.route("**/api/schedule/search*", (route) =>
+    route.fulfill({ json: [{ ...row(airborne), statusCode: "SCH", status: "Scheduled" }] }),
+  );
+  await page.goto("/");
+  await waitForMapReady(page);
+
+  const hit = await searchFlight(page, "SK527", "SK527 ARN → LHR");
+  await expect(hit).toContainText("in the air now");
+  await expect(hit).not.toContainText("Scheduled");
+
+  airborne = false;
+  await expect(await searchFlight(page, "SK528", "SK527 ARN → LHR")).toContainText("Scheduled");
+});
+
 test("a callsign no board lists still finds the live plane", async ({ page }) => {
   await mockFlightApi(page);
   await page.route("**/api/schedule/search*", (route) => route.fulfill({ json: [] }));

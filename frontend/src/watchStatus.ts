@@ -28,6 +28,9 @@ export const REMOVE_AFTER_MS = DAY_MS;
 /** A watch with no status at all is dropped once it is this many days old. */
 export const STALE_NO_STATUS_DAYS = 2;
 
+/** The board says the flight is still at the gate, or says nothing at all. */
+export const notDepartedYet = (status: string | null | undefined): boolean => norm(status) === "" || BEFORE_DEPARTURE.has(norm(status));
+
 const norm = (status: string | null | undefined): string => (status ?? "").trim().toLowerCase();
 
 /** The instant a watched flight's row is best known to be (actual, else estimated, else scheduled). */

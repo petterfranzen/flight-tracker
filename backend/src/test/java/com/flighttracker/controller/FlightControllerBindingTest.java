@@ -3,6 +3,7 @@ package com.flighttracker.controller;
 import com.flighttracker.dto.Bounds;
 import com.flighttracker.dto.LiveOverview;
 import com.flighttracker.repository.FlightPositionRepository;
+import com.flighttracker.service.coverage.LastSeenAirport;
 import com.flighttracker.service.ViewportService;
 import com.flighttracker.service.confirmation.ConfirmationStore;
 import com.flighttracker.service.live.ActiveTrafficQuery;
@@ -44,7 +45,8 @@ class FlightControllerBindingTest {
     private final ViewportService viewportService = mock(ViewportService.class);
     private final MockMvc mvc = MockMvcBuilders
             .standaloneSetup(new FlightController(liveStateStore, mock(FlightPositionRepository.class),
-                    viewportService, new ConfirmationStore(120, 100), mock(LiveFlightSearch.class)))
+                    viewportService, new ConfirmationStore(120, 100), mock(LiveFlightSearch.class),
+                    mock(LastSeenAirport.class)))
             .setCustomArgumentResolvers(new QueryParamsResolver())
             .build();
 

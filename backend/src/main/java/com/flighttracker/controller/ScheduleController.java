@@ -2,6 +2,7 @@ package com.flighttracker.controller;
 
 import com.flighttracker.model.FlightPosition;
 import com.flighttracker.service.LiveVisibilityWindows;
+import com.flighttracker.service.coverage.TrackState;
 import com.flighttracker.service.live.LiveStateStore;
 import com.flighttracker.service.schedule.DetailsRateLimiter;
 import com.flighttracker.service.schedule.FlightDetails;
@@ -21,9 +22,11 @@ import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.format.DateTimeParseException;
+import java.util.EnumSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Optional;
+import java.util.Set;
 import java.util.regex.Pattern;
 
 /**
@@ -38,6 +41,11 @@ public class ScheduleController {
 
     /** A callsign repeats every day; only a flight within this window of now can be the one in the air. */
     static final Duration MATCH_WINDOW = Duration.ofHours(12);
+
+    private static final Set<TrackState> LANDED = EnumSet.of(TrackState.ON_GROUND, TrackState.LANDED_INFERRED,
+            TrackState.LANDED_CONFIRMED, TrackState.AT_GATE);
+    /** Swedavia's codes for a flight still at the gate (scheduled, plan filed, sequenced), or no code at all. */
+    private static final Set<String> NOT_LEFT = Set.of("", "SCH", "FPL", "SEQ");
 
     /** "ok", "stale" (an older board stood in for one that failed) or "incomplete" (a board is missing). */
     public static final String STATUS_HEADER = "X-Schedule-Status";
@@ -138,12 +146,23 @@ public class ScheduleController {
         throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "give flight, or from and to");
     }
 
+    /**
+     * Whether this plane is the flight in the air. Not one that has landed, by its own report, the
+     * estimator or a provider. And while the board says the flight hasn't left, a plane silent for
+     * hours is more likely yesterday's flight with the same callsign.
+     */
+    private boolean isFlying(ScheduledFlight f, FlightPosition p, Instant now) {
+        if (p.onGround() || liveStateStore.trackState(p.icao24()).filter(LANDED::contains).isPresent()) return false;
+        return !NOT_LEFT.contains(f.statusCode() == null ? "" : f.statusCode())
+                || p.observedAt().isAfter(now.minus(LiveVisibilityWindows.ACTIVE_TRAFFIC_WINDOW));
+    }
+
     private ScheduledFlight withLive(ScheduledFlight f) {
         if (f.callsign() == null || !withinMatchWindow(f.bestTime())) return f;
         Instant now = Instant.now();
         return liveStateStore.searchByCallsign(f.callsign(), now.minus(LiveVisibilityWindows.STALE_AIRBORNE_BOUND),
                         now.minus(LiveVisibilityWindows.LANDED_VISIBILITY), 10).stream()
-                .filter(p -> f.callsign().equalsIgnoreCase(p.callsign()) && !p.onGround())
+                .filter(p -> f.callsign().equalsIgnoreCase(p.callsign()) && isFlying(f, p, now))
                 .findFirst().map(FlightPosition::icao24).map(f::withLive).orElse(f);
     }
 

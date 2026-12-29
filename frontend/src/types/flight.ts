@@ -154,6 +154,8 @@ export interface TrackStatus {
   gate: string | null;
   terminal: string | null;
   confirmedAt: string | null;
+  /** Code of the airport the last report was at (on the ground or low over it); absent or null when it was at none. */
+  lastSeenAirport?: string | null;
 }
 
 /** Static reference details for one airport — see AirportInfo.java. */
