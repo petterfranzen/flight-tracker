@@ -24,6 +24,14 @@ import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatCode;
+import static org.mockito.ArgumentMatchers.anyList;
+import static org.mockito.ArgumentMatchers.argThat;
+import static org.mockito.Mockito.doCallRealMethod;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.spy;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 
 class RepeatedMakerNameCleanupTest {
 
@@ -107,6 +115,39 @@ class RepeatedMakerNameCleanupTest {
         save("aaa001", "Boeing BOEING 737-8200");
         cleanup.run();
         assertThat(model("aaa001")).isEqualTo("Boeing 737-8200");
+    }
+
+    @Test
+    void anErrorThatIsNotFromTheDatabaseDoesNotStopTheAppEither() {
+        AppStateRepository broken = mock(AppStateRepository.class);
+        when(broken.get(RepeatedMakerNameCleanup.DONE_KEY)).thenThrow(new IllegalStateException("broken"));
+        assertThatCode(new RepeatedMakerNameCleanup(aircraft, broken)::run).doesNotThrowAnyException();
+    }
+
+    @Test
+    void savesInBatches_andTheNextStartContinuesAfterOneFailed() {
+        int rows = 2 * RepeatedMakerNameCleanup.BATCH_ROWS + 1;
+        jdbc.sql("""
+                WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < ?)
+                INSERT INTO aircraft (icao24, model, first_seen_at, last_seen_at)
+                SELECT printf('%06x', i), 'Boeing BOEING 737-8200', 0, 0 FROM n""").param(rows).update();
+        AircraftRepository batches = spy(aircraft);
+        doCallRealMethod().doThrow(new IllegalStateException("cut short")).doCallRealMethod()
+                .when(batches).applyModelChanges(anyList());
+        cleanup = new RepeatedMakerNameCleanup(batches, appState);
+
+        cleanup.run();
+        assertThat(corrected()).isEqualTo(RepeatedMakerNameCleanup.BATCH_ROWS);
+        assertThat(appState.get(RepeatedMakerNameCleanup.DONE_KEY)).isEmpty();
+
+        cleanup.run();
+        assertThat(corrected()).isEqualTo(rows);
+        assertThat(appState.get(RepeatedMakerNameCleanup.DONE_KEY)).contains(String.valueOf(rows - RepeatedMakerNameCleanup.BATCH_ROWS));
+        verify(batches, times(4)).applyModelChanges(argThat(b -> b.size() <= RepeatedMakerNameCleanup.BATCH_ROWS));
+    }
+
+    private int corrected() {
+        return jdbc.sql("SELECT count(*) FROM aircraft WHERE model = 'Boeing 737-8200'").query(Integer.class).single();
     }
 
     private void save(String icao24, String model) {
