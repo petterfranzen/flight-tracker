@@ -7,12 +7,12 @@ const WORKER = "sw.js";
 /** The line in public/sw.js this replaces; there it lists nothing, so the dev server's worker stays out of the way. */
 const PLACEHOLDER = 'const SHELL = { version: "dev", files: [] };';
 
-/** The two pages, under the URLs they are opened by. */
+/** The pages kept, under the URLs they are opened by. */
 const PAGES: Record<string, string> = { "index.html": "/", "privacy.html": "/privacy" };
 
-/** The legacy .woff copies are only for browsers too old for this worker. */
+/** The legacy .woff copies are only for browsers too old for this worker; a page about signing in is no use offline. */
 function belongsInShell(file: string): boolean {
-  return file !== WORKER && !file.endsWith(".woff") && !file.endsWith(".map");
+  return file !== WORKER && file !== "sign-in-elsewhere.html" && !file.endsWith(".woff") && !file.endsWith(".map");
 }
 
 /**

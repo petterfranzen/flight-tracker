@@ -1,8 +1,8 @@
 import { expect, test } from "@playwright/test";
-import { findMarkerNear, LIVE_FIXTURE, mockFlightApi, setMapView, waitForMapReady, waitForPlanes } from "./helpers";
+import { findMarkerNear, LIVE_FIXTURE, mockFlightApi, mockSignIn, setMapView, waitForMapReady, waitForPlanes } from "./helpers";
 
 // One basic journey, covering the aircraft-favorite path end to end
-// (toggle from the details panel -> persists to localStorage -> shows up
+// (signed in: toggle from the details panel -> saved to the profile -> shows up
 // live in the favorites panel -> selectable from there -> removable).
 // Route favoriting shares all the same underlying mechanics (favorites.ts,
 // FavoritesPanel's rendering/liveness-check) but needs a real dossier
@@ -14,6 +14,7 @@ import { findMarkerNear, LIVE_FIXTURE, mockFlightApi, setMapView, waitForMapRead
 test.describe("favorites", () => {
   test("favoriting an aircraft persists it, shows it live in the panel, and it can be selected and removed from there", async ({ page }) => {
     await mockFlightApi(page);
+    const profile = await mockSignIn(page);
     await page.goto("/");
     await waitForMapReady(page);
 
@@ -31,7 +32,8 @@ test.describe("favorites", () => {
     await aircraftToggle.click();
     await expect(aircraftToggle).toHaveText("★ Favorite aircraft");
 
-    // Persisted client-side (see favorites.ts) — a reload must not lose it.
+    // Saved to the profile: a reload must not lose it.
+    await expect.poll(() => [...profile.favorites.keys()]).toEqual(["aircraft|4aad15"]);
     await page.reload();
     await waitForMapReady(page);
 
@@ -50,6 +52,7 @@ test.describe("favorites", () => {
 
     await favoriteItem.locator(".favorites-panel-item-remove").click();
     await expect(page.locator(".favorites-panel-item")).toHaveCount(0);
+    await expect.poll(() => profile.favorites.size).toBe(0);
 
     // The toggle's label only reflects open/closed state, not the
     // favorite count (see FavoritesPanel.tsx) — it still reads "Hide

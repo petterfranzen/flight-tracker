@@ -1,6 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import {
-  clickAirport, freezeClock, LIVE_FIXTURE, mockFlightApi, planeTarget, renderedAirports, setMapView, settledBox, waitForMapReady, waitForPlanes,
+  clickAirport, freezeClock, LIVE_FIXTURE, mockFlightApi, mockSignIn, planeTarget, renderedAirports, setMapView, settledBox, waitForMapReady, waitForPlanes,
 } from "./helpers";
 
 /**
@@ -43,6 +43,7 @@ async function mockDossier(page: Page, destination: string | null): Promise<void
 async function open(page: Page, size: { width: number; height: number }, destination: string | null = "ARN"): Promise<void> {
   await page.setViewportSize(size);
   await mockFlightApi(page);
+  await mockSignIn(page); // the Favourites drawer needs an account
   await mockDossier(page, destination);
   await page.route(`**${BEFORE}`, (route) => route.fulfill({ contentType: "text/html", body: "<title>before</title>" }));
   await page.goto(BEFORE);

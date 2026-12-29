@@ -90,7 +90,7 @@ test("the app opens without its server, says so, and keeps no answer of the API"
   const files = Object.values(await keptShells(page)).flat();
   expect(files).toContain("/");
   expect(files).toContain("/privacy");
-  expect(files.filter((path) => path.startsWith("/api") || path === "/sw.js")).toEqual([]);
+  expect(files.filter((path) => path.startsWith("/api") || path.startsWith("/sign-in") || path === "/sw.js")).toEqual([]);
 
   server.down = true;
   await page.reload();
