@@ -163,6 +163,11 @@ class AirportFlightsServiceTest {
         flies("SMALL1", "KBHM", "EGLL", 59, false);
 
         assertThat(service.search("Birmingham")).map(Airport::iataCode).contains("BHX");
+
+        // The answer follows the traffic, so it cannot come from the order of the names.
+        flies("OUT2", "KBHM", "EGLL", 59, false);
+        flies("IN2", "EGLL", "KBHM", 57, false);
+        assertThat(service.search("Birmingham")).map(Airport::iataCode).contains("BHM");
     }
 
     @Test
