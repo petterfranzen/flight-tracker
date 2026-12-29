@@ -1,5 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import { mockFlightApi, planeTarget, renderedPlanes, setMapView, waitForMapReady, waitForPlanes, withMap } from "./helpers";
+import type { FlightMap } from "../src/map/map";
 import type { SelectedPosition, TrackStatus } from "../src/types/flight";
 
 // #301: selecting a plane whose gate a provider has since confirmed must centre on the
@@ -82,26 +83,17 @@ function coverageLost(observedAtMs: number, at: { lat: number; lon: number }): T
 
 const settled = (page: Page) => expect.poll(() => withMap(page, (m) => m.isMoving()), { timeout: 10_000 }).toBe(false);
 const camera = (page: Page) => withMap(page, (map) => ({ ...map.getCenter(), zoom: map.getZoom() }));
+/** The zoom a selection flies to for a plane on the ground (GROUND_SELECTED_ZOOM in src/map/map.ts). */
+const GROUND_ZOOM = 16;
 /**
- * The camera once it has stopped changing *on its own* — the selection's fly-to, the
- * mobile sheet mounting and panning to keep the marker above it. Sampling until two
- * readings agree is a wait for state: the selection's own move is not the pan under
- * test, and a baseline taken mid-move would read the app's own camera work as one.
+ * The camera once the selection's own flight has landed. "Not moving" alone is not enough:
+ * the flight waits for a fresh position, so the map also stands still *before* it, and a
+ * baseline taken there reads the flight itself as the move under test.
  */
-async function settleCamera(page: Page) {
-  let last = await camera(page);
-  await expect
-    .poll(
-      async () => {
-        const now = await camera(page);
-        const quiet = Math.abs(now.lat - last.lat) < 1e-7 && Math.abs(now.lon - last.lon) < 1e-7 && Math.abs(now.zoom - last.zoom) < 1e-7;
-        last = now;
-        return quiet;
-      },
-      { timeout: 20_000 },
-    )
-    .toBe(true);
-  return last;
+async function framedCamera(page: Page) {
+  await expect.poll(async () => (await camera(page)).zoom, { timeout: 20_000 }).toBeCloseTo(GROUND_ZOOM, 6);
+  await settled(page);
+  return camera(page);
 }
 const selectedPlane = async (page: Page) => (await renderedPlanes(page)).find((p) => p.icao24 === ICAO && p.selected);
 
@@ -159,7 +151,7 @@ test.describe("selecting a plane centres on the drawn point", () => {
     let release!: () => void;
     const holdStatus = new Promise<void>((r) => (release = r));
     await open(page, { lastReportMs: last, status: atGate(last), holdStatus });
-    await settled(page);
+    await framedCamera(page);
 
     const box = (await page.locator(".map-container").boundingBox())!;
     const x = box.x + box.width / 2;
@@ -228,7 +220,7 @@ test.describe("selecting a plane centres on the drawn point", () => {
     await expect.poll(async () => (await selectedPlane(page)) !== undefined, { timeout: 10_000 }).toBe(true);
     const focusButton = page.locator(".details-panel-focus-toggle"); // the app's own "it left the view"
     await expect(focusButton).toHaveCount(0);
-    const before = await settleCamera(page);
+    const before = await framedCamera(page);
 
     // The next report, ~6 km away: an ordinary position tick, and createFollowSelected's
     // "an ordinary position tick does not recenter" is what must hold here.
@@ -249,5 +241,35 @@ test.describe("selecting a plane centres on the drawn point", () => {
     expect(after.lat).toBeCloseTo(before.lat, 6);
     expect(after.lon).toBeCloseTo(before.lon, 6);
     expect(after.zoom).toBeCloseTo(before.zoom, 6);
+  });
+
+  test("the map shrinks during the flight: the plane still ends up in the middle", async ({ page }) => {
+    // What the phone's sheet does when it grows (a status line, the Focus Plane button).
+    await mockFlightApi(page);
+    await page.goto("/");
+    await waitForMapReady(page);
+    await setMapView(page, RUNWAY_END.lat, RUNWAY_END.lon, 12);
+    const container = page.locator(".map-container");
+    const height = (await container.boundingBox())!.height;
+    const inFlight = await container.evaluate(async (el, { lat, lon, zoom, height }) => {
+      const map = (el as unknown as { _flightMap: FlightMap })._flightMap;
+      map.flyTo([lat, lon], zoom, 800);
+      await new Promise<void>((done) => {
+        const under = () => {
+          if (map.getZoom() < 13) return;
+          map.off("move", under);
+          done();
+        };
+        map.on("move", under);
+      });
+      for (const box of [el.parentElement!, el as HTMLElement]) box.style.height = `${height - 66}px`;
+      map.resize();
+      return map.isMoving();
+    }, { ...RUNWAY_END, zoom: GROUND_ZOOM, height });
+    expect(inFlight).toBe(true);
+    expect(await withMap(page, (m) => m.getSize().y)).toBe(Math.round(height - 66));
+    const landed = await framedCamera(page);
+    expect(landed.lat).toBeCloseTo(RUNWAY_END.lat, 6);
+    expect(landed.lon).toBeCloseTo(RUNWAY_END.lon, 6);
   });
 });
