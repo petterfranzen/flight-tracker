@@ -1,5 +1,6 @@
 import type { AppState } from "./appState";
 import { loadFavoriteAircraft, loadFavoriteRoutes } from "../favorites";
+import { loadUnits } from "../units";
 import { loadWatched } from "../watchlist";
 
 /** The initial shared AppState, before boot() replaces the placeholder actions. */
@@ -9,6 +10,7 @@ export function createInitialState(): AppState {
     trackedCount: 0,
     seenCount: 0,
     firstLoadDone: false,
+    units: loadUnits(),
     basemapReady: false,
     showResumeDialog: false,
 

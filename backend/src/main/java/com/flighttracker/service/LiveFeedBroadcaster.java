@@ -235,10 +235,10 @@ public class LiveFeedBroadcaster extends TextWebSocketHandler implements SmartLi
     @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT, fallbackExecution = true)
     public void onPositionsPersisted(PositionsPersistedEvent event) {
         if (sessions.isEmpty()) return;
-        Bounds viewport = viewportService.currentCached();
+        Bounds area = viewportService.feedArea();
         List<TextMessage> messages = new ArrayList<>();
         for (FlightPosition position : event.positions()) {
-            if (!viewport.contains(position.latitude(), position.longitude())) continue;
+            if (!area.contains(position.latitude(), position.longitude())) continue;
             try {
                 messages.add(new TextMessage(mapper.writeValueAsString(LiveFrame.of(position))));
             } catch (JacksonException e) {
