@@ -1,4 +1,4 @@
-"""Which source knows the route of live airline callsigns? Usage: routes.py <data-dir> <site.json> <sample size>
+"""Which source knows the route of live airline callsigns? Usage: routes.py <data-dir> <site.json> <sample size> [earlier adsbdb.json to leave out]
 VRS standing data (routes.csv, airports.csv; CC0) against adsbdb, asked for a random sample, slowly."""
 import csv, json, math, pathlib, random, re, subprocess, sys, time
 D = pathlib.Path(sys.argv[1]); UA = "Mozilla/5.0 (compatible; data-comparison)"
@@ -18,6 +18,7 @@ latest = max(a["observedAt"] for a in site)
 site = [a for a in site if a["callsign"] and a["observedAt"] >= time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime(time.mktime(time.strptime(latest[:19], "%Y-%m-%dT%H:%M:%S")) - 600))]
 line = {a["callsign"].strip(): a for a in site if re.fullmatch(r"[A-Z]{3}\d[0-9A-Z]{0,4}", a["callsign"].strip())}
 print("fresh airborne with callsign", len(site), "| airline-style", len(line), "| of those in VRS", sum(c in vrs for c in line))
+if len(sys.argv) > 4: line = {c: a for c, a in line.items() if c not in json.load(open(sys.argv[4]))}
 random.seed(536); sample = random.sample(sorted(line), min(int(sys.argv[3]), len(line)))
 cache = D / "adsbdb.json"; got = json.loads(cache.read_text()) if cache.exists() else {}
 for c in sample:
