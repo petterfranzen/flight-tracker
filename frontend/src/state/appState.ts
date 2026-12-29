@@ -1,3 +1,4 @@
+import type { Units } from "../units";
 import type { AircraftDossier, AirportInfo, AirportSelection, LiveMarker, SelectedPosition, TrackStatus } from "../types/flight";
 import type { FavoriteAircraft, FavoriteRoute } from "../favorites";
 import type { WatchedFlight } from "../watchlist";
@@ -19,6 +20,8 @@ export interface AppState extends Record<string, unknown> {
   /** Every aircraft the server still holds, parked or silent included (the chip's "Seen"). */
   seenCount: number;
   firstLoadDone: boolean;
+  /** What altitude, speed and climb are shown in (units.ts); chosen in the legend, kept on the device. */
+  units: Units;
   /** The basemap has drawn its first view . The boot screen waits on it. */
   basemapReady: boolean;
   showResumeDialog: boolean;

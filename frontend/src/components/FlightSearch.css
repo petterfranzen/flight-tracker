@@ -247,6 +247,8 @@
 .flight-search-pick .point-pick { margin-top: 0; }
 
 .flight-search-form { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+/* Suggestions under the flight number, across the desktop grid's six columns. */
+.flight-search-form > .flight-search-results { grid-column: 1 / -1; flex: none; margin: 0; }
 /* The route fields; the flight-number field keeps the primary .flight-search-input look. */
 .flight-search-form input:not(.flight-search-input) {
   box-sizing: border-box;

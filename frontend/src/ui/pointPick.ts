@@ -1,4 +1,5 @@
 import type { AppStore } from "../state/appState";
+import { noteDeviceFix } from "../map/savedView";
 import type { Bounds, LiveMarker } from "../types/flight";
 import { activateModal, type ModalHandle } from "./a11y";
 import { createCameraHeading, turnDeg, type CameraHeading } from "./cameraHeading";
@@ -313,6 +314,7 @@ export function mount(root: HTMLElement, store: AppStore, livePlanes: () => Iter
     geoWatch = geo.watchPosition(
       (pos) => {
         user = { lat: pos.coords.latitude, lon: pos.coords.longitude };
+        noteDeviceFix(user); // so a map view around it is never saved
         geoNote = "";
         scheduleRender();
       },
