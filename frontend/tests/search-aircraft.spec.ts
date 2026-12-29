@@ -36,6 +36,8 @@ async function boot(page: Page): Promise<string[]> {
   return scheduleSearches;
 }
 
+const KNOWN_ONLY = "Type and registration are known only for planes looked up here before.";
+
 for (const { name, viewport } of [
   { name: "phone", viewport: { width: 390, height: 844 } },
   { name: "desktop", viewport: { width: 1280, height: 800 } },
@@ -67,7 +69,9 @@ for (const { name, viewport } of [
       await expect(suggestions(page)).toHaveCount(0);
       await expect(page.getByRole("status").filter({ hasText: "No live flight matches" })).toHaveCount(1); // read out too
       await field(page).fill("Concorde");
-      await expect(list(page)).toHaveText("No live flight matches");
+      await expect(list(page)).toHaveText(`No live flight matches. ${KNOWN_ONLY}`);
+      await field(page).fill("A350"); // a type, or flight 50 of A3
+      await expect(list(page)).toHaveText(`No live flight matches. ${KNOWN_ONLY} Press Search to look in the schedule.`);
       await field(page).press("Escape");
       await expect(list(page)).toHaveCount(0);
       await expect(field(page)).toBeVisible(); // Escape took the list, not the panel
@@ -86,11 +90,14 @@ test("Search lists the planes with their type and registration, and asks the sch
   await expect(hit.locator(".flight-search-detail")).toHaveText("on the ground now · Airbus A320 251N · SE-ROA");
   await field(page).fill("Concorde");
   await field(page).press("Enter");
-  await expect(message(page)).toHaveText("No matching flights");
+  await expect(message(page)).toHaveText(`No matching flights. ${KNOWN_ONLY}`);
   expect(scheduleSearches).toEqual([]);
   await field(page).fill("ba 784");
   await field(page).press("Enter");
   await expect.poll(() => scheduleSearches).toEqual(["ba 784"]);
+  await field(page).fill("SK9999");
+  await field(page).press("Enter");
+  await expect(message(page)).toHaveText("No matching flights"); // surely a flight number: nothing to explain
 });
 
 test("a search that failed is not called an empty one", async ({ page }) => {

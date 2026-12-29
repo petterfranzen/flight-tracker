@@ -119,6 +119,19 @@ function searchError(
 /** Whether the text can be a flight number on the schedule boards ("SK528"), as the backend sees it; not "A380-800" or "Emirates". */
 const isFlightNumber = (text: string): boolean => /^(?=.*[A-Z])[A-Z0-9]{2,3}\d{1,4}[A-Z]?$/.test(text.replace(/\s+/g, "").toUpperCase());
 
+/** The status line when neither lookup found anything. */
+function nothingFound(query: ScheduleQuery): string {
+  const note = query.flight ? detailsNote(query.flight) : "";
+  return note ? `No matching flights.${note}` : "No matching flights";
+}
+
+/**
+ * Said after an empty answer to a text that may be a type, a registration or an airline, so that "no A380"
+ * isn't read as none in the air. "A380" could be a flight number too (A3 80); "SK528" is nothing else.
+ */
+const detailsNote = (text: string): string =>
+  isFlightNumber(text) && !/^\s*[A-Z]\s*\d/i.test(text) ? "" : " Type and registration are known only for planes looked up here before.";
+
 /** Both lookups for one query: the schedule (Swedavia boards) unless the text can't be on one, and live planes for the text. */
 async function runSearch(query: ScheduleQuery): Promise<{ rows: ScheduledFlight[]; live: LiveFlight[]; error: string }> {
   const [schedule, live] = await Promise.allSettled([
@@ -170,7 +183,7 @@ function flightSuggestBox(status: HTMLElement, attach: (list: HTMLElement) => vo
     search: async (q) => (await searchFlights(q.toUpperCase())).slice(0, MAX_SUGGESTIONS),
     matches: stillMatches,
     aircraft: true,
-    emptyText: (q) => (isFlightNumber(q) ? "No live flight matches. Press Search to look in the schedule." : "No live flight matches"),
+    emptyText: (q) => `No live flight matches.${detailsNote(q)}${isFlightNumber(q) ? " Press Search to look in the schedule." : ""}`,
     status,
     attach,
     onChoose,
@@ -271,7 +284,7 @@ export function mount(root: HTMLElement, store: AppStore): () => void {
     if (seq !== searchSeq) return; // a newer search has been sent since
     ({ rows, live } = result);
     searchedDate = query.date;
-    message = result.error || (rows.length || live.length ? "" : "No matching flights");
+    message = result.error || (rows.length || live.length ? "" : nothingFound(query));
     renderHits();
   }
 

@@ -170,7 +170,7 @@ test("typing on takes the suggestions that no longer match, before the new ones 
   await flightField(page).press("ArrowDown");
   await flightField(page).press("Enter"); // nothing to pick: the form's search
   await page.clock.runFor(1000);
-  await expect(page.locator(".flight-search-message")).toHaveText("No matching flights");
+  await expect(page.locator(".flight-search-message")).toHaveText("No matching flights. Type and registration are known only for planes looked up here before.");
   await expect(page.locator(".details-panel")).toHaveCount(0);
 });
 
