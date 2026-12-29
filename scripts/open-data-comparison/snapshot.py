@@ -42,6 +42,7 @@ for a in site:
 allsite = {a["icao24"]: a for a in site}
 result = {"at": stamp, "site_total": len(site), "site_bytes": size,
           "site_air_10min": sum(1 for a in site if not a["onGround"] and a["age"] <= 600), "regions": {}, "airports": {}}
+if result["site_air_10min"] < 3000: sys.exit("stop: the site has too few fresh planes (just deployed?), try again in 15 minutes")
 lol_ground, lolbytes = {}, 0
 for region, circles in REGIONS.items():
     lol, near = {}, lambda a, b: any(km(a, b, *c) <= INNER_KM for c in circles)
