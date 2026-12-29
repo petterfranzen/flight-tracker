@@ -8,6 +8,7 @@ import {
   aircraftFields,
   field,
   fieldContext,
+  formatDurationMinutes,
   isStale,
   statusLine,
   writeUpdatedLine,
@@ -379,9 +380,9 @@ function airportFlightLists(store: AppStore): Child[] {
   if (flights === null) return [h("p", { className: "details-panel-flights-note" }, "Loading flights…")];
   if (flights === "failed") return [h("p", { className: "details-panel-flights-note" }, "Flights can't be shown right now")];
   return [
-    airportFlightList(store, "Departures", flights.departures, flights.departureCount),
     airportFlightList(store, "Arrivals", flights.arrivals, flights.arrivalCount),
-    h("p", { className: "details-panel-flights-note" }, "Flights tracked now with a known route, nearest first. Not the airport's timetable."),
+    airportFlightList(store, "Departures", flights.departures, flights.departureCount),
+    h("p", { className: "details-panel-flights-note" }, "Flights tracked now with a known route. Not the airport's timetable."),
   ];
 }
 
@@ -395,8 +396,14 @@ function airportFlightList(store: AppStore, title: "Departures" | "Arrivals", fl
   );
 }
 
+/** Where a plane that isn't flying is; null in the air. */
+function groundText(f: AirportFlight): string | null {
+  if (f.onGround) return f.atAirport ? "On the ground here" : "On the ground elsewhere";
+  return f.landed ? "Landed" : null;
+}
+
 function airportFlightRow(store: AppStore, f: AirportFlight): HTMLElement {
-  const ground = f.onGround ? (f.atAirport ? "On the ground here" : "On the ground elsewhere") : null;
+  const ground = groundText(f);
   return h(
     "li",
     null,
@@ -406,6 +413,8 @@ function airportFlightRow(store: AppStore, f: AirportFlight): HTMLElement {
       h("span", { className: "details-panel-flight-callsign" }, f.callsign?.trim() || f.icao24.toUpperCase()),
       " ",
       h("span", { className: "details-panel-flight-route" }, routeCodes(f)),
+      f.etaMinutes != null && " ",
+      f.etaMinutes != null && h("span", { className: "details-panel-flight-eta" }, `ETA ${formatDurationMinutes(f.etaMinutes)}`),
       ground && " ",
       ground && h("span", { className: "details-panel-flight-ground" }, ground),
     ),

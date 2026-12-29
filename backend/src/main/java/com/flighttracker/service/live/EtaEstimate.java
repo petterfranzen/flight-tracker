@@ -1,10 +1,9 @@
-package com.flighttracker.controller;
+package com.flighttracker.service.live;
 
-import com.flighttracker.model.Aircraft;
 import com.flighttracker.model.FlightPosition;
 
 /**
- * The dossier's ETA: great-circle distance to the destination over the
+ * The ETA the dossier and the airport sheet show: great-circle distance to the destination over the
  * current groundspeed.
  *
  * <p>No staleness cutoff here: most flights land within their ETA window
@@ -13,7 +12,7 @@ import com.flighttracker.model.FlightPosition;
  * same call as EstimatedPositionService dead-reckoning a stale fix forward
  * instead of giving up on it.
  */
-final class EtaEstimate {
+public final class EtaEstimate {
 
     // Below this, dividing distance by groundspeed stops being a
     // meaningful ETA and starts being a wild guess — taxiing speed, a
@@ -27,17 +26,13 @@ final class EtaEstimate {
     }
 
     /** Minutes to the destination, or null without a destination fix or a meaningful groundspeed. */
-    static Long minutes(FlightPosition current, Aircraft a) {
+    public static Long minutes(FlightPosition current, Double destinationLat, Double destinationLon) {
         if (current == null) return null;
-        if (!hasDestinationFix(a) || !isMovingAirborne(current)) return null;
+        if (destinationLat == null || destinationLon == null || !isMovingAirborne(current)) return null;
         double distanceM = haversineMeters(
                 current.latitude(), current.longitude(),
-                a.destinationAirportLat(), a.destinationAirportLon());
+                destinationLat, destinationLon);
         return Math.round(distanceM / current.velocityMs() / 60.0);
-    }
-
-    private static boolean hasDestinationFix(Aircraft a) {
-        return a.destinationAirportLat() != null && a.destinationAirportLon() != null;
     }
 
     private static boolean isMovingAirborne(FlightPosition p) {

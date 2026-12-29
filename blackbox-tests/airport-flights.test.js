@@ -23,9 +23,16 @@ for (const code of ["ARN", "essa"]) {
         assert.equal(typeof f.latitude, "number");
         assert.equal(typeof f.onGround, "boolean");
         assert.equal(typeof f.atAirport, "boolean");
+        assert.equal(typeof f.landed, "boolean");
+        assert.ok("etaMinutes" in f);
+        assert.notEqual(f.originAirport, f.destinationAirport, "a flight back to where it started is not listed");
         assert.ok(ROUTE_FIELDS.every((field) => field in f), "every route field is there");
       }
     }
+    // Soonest first, those without an ETA after them, what is on the ground last.
+    const ranks = body.arrivals.map((f) => (f.onGround || f.landed ? Infinity : (f.etaMinutes ?? Number.MAX_VALUE)));
+    assert.deepEqual(ranks, ranks.toSorted((a, b) => (a < b ? -1 : a > b ? 1 : 0)));
+    for (const f of body.arrivals.filter((f) => f.onGround || f.landed).concat(body.departures)) assert.equal(f.etaMinutes, null);
   });
 }
 

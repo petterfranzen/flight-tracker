@@ -4,6 +4,8 @@ import com.flighttracker.dto.AirportFlights;
 import com.flighttracker.dto.AirportFlights.Flight;
 import com.flighttracker.model.Airport;
 import com.flighttracker.repository.AirportRepository;
+import com.flighttracker.service.coverage.GapEstimate;
+import com.flighttracker.service.coverage.TrackState;
 import com.flighttracker.service.enrichment.AircraftEnrichmentService;
 import com.flighttracker.service.enrichment.Route;
 import org.junit.jupiter.api.BeforeEach;
@@ -53,12 +55,29 @@ class AirportFlightsServiceTest {
         when(live.liveAircraft(any(), any())).thenReturn(aircraft);
     }
 
-    private void flies(String callsign, String from, String to, double latitude, boolean onGround) {
+    private LiveAircraft flies(String callsign, String from, String to, double latitude, boolean onGround) {
+        return flies(callsign, from, to, latitude, onGround, null, null);
+    }
+
+    /** Heading for Arlanda at this speed; with a gap, silent, its position an estimate. */
+    private LiveAircraft inbound(String callsign, double latitude, Double velocityMs, GapEstimate gap) {
+        return flies(callsign, "EGLL", "ESSA", latitude, false, velocityMs, gap);
+    }
+
+    private LiveAircraft flies(String callsign, String from, String to, double latitude, boolean onGround,
+                               Double velocityMs, GapEstimate gap) {
         String icao24 = "id" + callsign;
-        aircraft.add(new LiveAircraft(1L, icao24, callsign, NOW, latitude, ARN_LON,
-                null, null, null, null, onGround, "opensky", null, null, null, null, null));
-        when(enrichment.knownRoute(icao24, callsign))
-                .thenReturn(Optional.of(new Route(from, null, null, null, to, null, null, null)));
+        LiveAircraft a = new LiveAircraft(1L, icao24, callsign, NOW, latitude, ARN_LON,
+                null, velocityMs, null, null, onGround, "opensky", null, null, null, null, gap);
+        aircraft.add(a);
+        boolean toArlanda = "ESSA".equals(to);
+        when(enrichment.knownRoute(icao24, callsign)).thenReturn(Optional.of(new Route(from, null, null, null,
+                to, null, toArlanda ? ARN_LAT : null, toArlanda ? ARN_LON : null)));
+        return a;
+    }
+
+    private static GapEstimate silent(TrackState state) {
+        return new GapEstimate(state, 0.5, 0.5, 0, 0, 1000, NOW, null, null, null, null, "test");
     }
 
     private AirportFlights arlanda() {
@@ -96,14 +115,65 @@ class AirportFlightsServiceTest {
     }
 
     @Test
-    void aFlightBackToWhereItStartedIsListedOnce_asAnArrival() {
+    void arrivals_theSoonestToLandFirst_thenThoseWithoutAnEta_thenWhatIsOnTheGround() {
+        flies("HERE1", "EGLL", "ESSA", ARN_LAT, true);
+        inbound("NOSPEED1", 59, null, null);
+        inbound("SLOW1", 58.65, 50.0, null);
+        inbound("FAST1", 57.65, 250.0, null);
+        when(live.stateOf(inbound("DOWN1", 59.6, 80.0, silent(TrackState.LANDED_INFERRED))))
+                .thenReturn(TrackState.LANDED_INFERRED);
+
+        // FAST1 is twice as far away as SLOW1 and lands first: 222 km at 250 m/s, 111 km at 50 m/s.
+        assertThat(arlanda().arrivals()).extracting(Flight::callsign, Flight::etaMinutes, Flight::landed)
+                .containsExactly(tuple("FAST1", 15L, false), tuple("SLOW1", 37L, false),
+                        tuple("NOSPEED1", null, false), tuple("HERE1", null, false), tuple("DOWN1", null, true));
+    }
+
+    @Test
+    void arrivals_aSilentAircraftWhoseEstimateHasReachedTheAirportHasNoEta() {
+        inbound("LOST1", ARN_LAT, 80.0, silent(TrackState.COVERAGE_LOST));
+        inbound("LOST2", 58.65, 200.0, silent(TrackState.COVERAGE_LOST));
+        inbound("LANDING1", ARN_LAT, 80.0, null);
+
+        assertThat(arlanda().arrivals()).extracting(Flight::callsign, Flight::etaMinutes)
+                .containsExactly(tuple("LANDING1", 0L), tuple("LOST2", 9L), tuple("LOST1", null));
+    }
+
+    @Test
+    void arrivals_aFullListKeepsTheSoonest_notTheOnesAlreadyParked() {
+        for (int i = 0; i < AirportFlightsService.LIST_LIMIT; i++) flies("PARKED" + i, "EGLL", "ESSA", ARN_LAT, true);
+        inbound("IN1", 55, 200.0, null);
+
+        AirportFlights flights = arlanda();
+
+        assertThat(flights.arrivals().getFirst().callsign()).isEqualTo("IN1");
+        assertThat(flights.arrivalCount()).isEqualTo(AirportFlightsService.LIST_LIMIT + 1);
+    }
+
+    @Test
+    void departures_inTheAirFirst_withoutAnEta_andOneThatHasLandedElsewhereIsLeftOut() {
+        flies("GATE1", "ESSA", "EGLL", ARN_LAT, true);
+        flies("OUT1", "ESSA", "EGLL", 58, false, 200.0, null);
+        when(live.stateOf(flies("LANDED1", "ESSA", "EGLL", 51.5, false, 80.0, silent(TrackState.LANDED_CONFIRMED))))
+                .thenReturn(TrackState.LANDED_CONFIRMED);
+
+        AirportFlights flights = arlanda();
+
+        assertThat(flights.departures()).extracting(Flight::callsign, Flight::etaMinutes)
+                .containsExactly(tuple("OUT1", null), tuple("GATE1", null));
+        assertThat(flights.departureCount()).isEqualTo(2);
+    }
+
+    @Test
+    void aFlightBackToWhereItStartedIsNotListed() {
         flies("LOCAL1", "ESSA", "ESSA", 59, false);
 
         AirportFlights flights = arlanda();
 
         assertThat(flights.departures()).isEmpty();
         assertThat(flights.departureCount()).isZero();
-        assertThat(flights.arrivals()).extracting(Flight::callsign).containsExactly("LOCAL1");
+        assertThat(flights.arrivals()).isEmpty();
+        assertThat(flights.arrivalCount()).isZero();
     }
 
     @Test

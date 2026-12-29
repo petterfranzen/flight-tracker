@@ -7,6 +7,7 @@ import com.flighttracker.repository.AirportOtherNames;
 import com.flighttracker.repository.AirportRepository;
 import com.flighttracker.service.LiveVisibilityWindows;
 import com.flighttracker.service.coverage.RunwayIndex;
+import com.flighttracker.service.coverage.TrackState;
 import com.flighttracker.service.enrichment.AircraftEnrichmentService;
 import com.flighttracker.service.enrichment.Route;
 import org.springframework.stereotype.Service;
@@ -16,12 +17,14 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.EnumSet;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.regex.Pattern;
 
@@ -48,13 +51,28 @@ public class AirportFlightsService {
         }
     }
 
-    private record Candidate(LiveAircraft aircraft, Route route, double distanceM) {
+    /** Said by a provider or inferred, for an aircraft whose last report was still from the air. */
+    private static final Set<TrackState> LANDED =
+            EnumSet.of(TrackState.LANDED_INFERRED, TrackState.LANDED_CONFIRMED, TrackState.AT_GATE);
+
+    /** etaMinutes is null for a departure, and for an arrival that is down or whose ETA isn't known. */
+    private record Candidate(LiveAircraft aircraft, Route route, double distanceM, boolean landed, Long etaMinutes) {
         boolean atAirport() {
             return distanceM <= AT_AIRPORT_M;
         }
+
+        boolean down() {
+            return landed || aircraft.onGround();
+        }
     }
 
-    private static final Comparator<Candidate> NEAREST_FIRST = Comparator.comparingDouble(Candidate::distanceM)
+    /**
+     * In the air before on the ground; then the soonest to land, those without an ETA after the
+     * others; then the nearest. A departure has no ETA, so departures are nearest first.
+     */
+    private static final Comparator<Candidate> LIST_ORDER = Comparator.comparing(Candidate::down)
+            .thenComparing(Candidate::etaMinutes, Comparator.nullsLast(Comparator.naturalOrder()))
+            .thenComparingDouble(Candidate::distanceM)
             .thenComparing(c -> c.aircraft().icao24());
 
     private final LiveStateStore liveStateStore;
@@ -146,15 +164,33 @@ public class AirportFlightsService {
         for (LiveAircraft a : liveStateStore.liveAircraft(since, since)) {
             Route route = enrichmentService.knownRoute(a.icao24(), a.callsign()).orElse(null);
             if (route == null) continue;
-            Candidate c = new Candidate(a, route, distanceM(airport, a));
+            boolean arriving = airport.icaoCode().equals(route.destinationAirport());
+            boolean departing = airport.icaoCode().equals(route.originAirport());
+            // Not one of this airport's flights, or one back to where it started ("ARN → ARN").
+            if (arriving == departing) continue;
+            Candidate c = candidate(airport, a, route, arriving);
             // On the ground somewhere else, a departure has already landed.
-            boolean landedElsewhere = a.onGround() && !c.atAirport();
-            // A flight back to where it started counts once, as an arrival.
-            if (airport.icaoCode().equals(route.destinationAirport())) arrivals.add(c);
-            else if (airport.icaoCode().equals(route.originAirport()) && !landedElsewhere) departures.add(c);
+            boolean landedElsewhere = c.down() && !c.atAirport();
+            if (arriving) arrivals.add(c);
+            else if (!landedElsewhere) departures.add(c);
         }
         AirportNames names = new AirportNames(airportRepository);
-        return new AirportFlights(nearest(departures, names), departures.size(), nearest(arrivals, names), arrivals.size());
+        return new AirportFlights(list(departures, names), departures.size(), list(arrivals, names), arrivals.size());
+    }
+
+    private Candidate candidate(Airport airport, LiveAircraft a, Route route, boolean arriving) {
+        boolean landed = LANDED.contains(liveStateStore.stateOf(a));
+        return new Candidate(a, route, distanceM(airport, a), landed, arriving && !landed ? etaMinutes(a, route) : null);
+    }
+
+    /**
+     * The dossier's ETA, but unknown for a silent aircraft whose estimated position has already
+     * reached the airport: it is not about to land, nobody has heard whether it did.
+     */
+    private static Long etaMinutes(LiveAircraft a, Route route) {
+        Long minutes = EtaEstimate.minutes(LiveStateStore.toFlightPosition(a),
+                route.destinationAirportLat(), route.destinationAirportLon());
+        return minutes != null && minutes == 0 && a.gap() != null ? null : minutes;
     }
 
     private static double distanceM(Airport airport, LiveAircraft a) {
@@ -162,15 +198,15 @@ public class AirportFlightsService {
         return RunwayIndex.distanceM(airport.latitude(), airport.longitude(), a.displayLatitude(), a.displayLongitude());
     }
 
-    private static List<Flight> nearest(List<Candidate> candidates, AirportNames names) {
-        return candidates.stream().sorted(NEAREST_FIRST).limit(LIST_LIMIT).map(c -> toFlight(c, names)).toList();
+    private static List<Flight> list(List<Candidate> candidates, AirportNames names) {
+        return candidates.stream().sorted(LIST_ORDER).limit(LIST_LIMIT).map(c -> toFlight(c, names)).toList();
     }
 
     private static Flight toFlight(Candidate c, AirportNames names) {
         LiveAircraft a = c.aircraft();
         Route r = c.route();
         return new Flight(a.icao24(), a.callsign(), a.observedAt(), a.displayLatitude(), a.displayLongitude(), a.headingDeg(),
-                a.onGround(), c.atAirport(),
+                a.onGround(), c.atAirport(), c.landed(), c.etaMinutes(),
                 r.originAirport(), names.iata(r.originAirport()), names.name(r.originAirport(), r.originAirportName()),
                 r.destinationAirport(), names.iata(r.destinationAirport()), names.name(r.destinationAirport(), r.destinationAirportName()));
     }

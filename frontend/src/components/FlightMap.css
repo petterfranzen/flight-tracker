@@ -961,6 +961,8 @@ html.standalone .app-shell {
 }
 .details-panel-flight:hover { background: var(--color-panel-border); }
 .details-panel-flight-callsign { font-weight: 700; }
+.details-panel-flight-route { margin-left: auto; }
+.details-panel-flight-eta { min-width: 10ch; text-align: right; }
 .details-panel-flight-ground {
   flex-basis: 100%;
   font-size: 11px;

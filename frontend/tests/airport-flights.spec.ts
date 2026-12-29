@@ -11,14 +11,20 @@ const LHR = { destinationAirport: "EGLL", destinationAirportIata: "LHR", destina
 const FROM_OSD = { originAirport: "ESNZ", originAirportIata: "OSD", originAirportName: "Åre Östersund" };
 
 type Row = Record<string, unknown>;
-const flight = (icao24: string, callsign: string, over: Row): Row => ({ ...PLANE, icao24, callsign, onGround: false, atAirport: false, ...over });
+const flight = (icao24: string, callsign: string, over: Row): Row => ({ ...PLANE, icao24, callsign, onGround: false, atAirport: false, landed: false, etaMinutes: null, ...over });
 const many = (n: number, over: Row): Row[] => Array.from({ length: n }, (_, i) => flight(`4b00${10 + i}`, `SAS${200 + i}`, over));
 
 const FLIGHTS = {
-  departures: [flight("4aad99", "SAS901", { ...ARN, ...LHR, onGround: true, atAirport: true }), flight(PLANE.icao24, PLANE.callsign!, { ...ARN, ...LHR })],
+  departures: [flight(PLANE.icao24, PLANE.callsign!, { ...ARN, ...LHR }), flight("4aad99", "SAS901", { ...ARN, ...LHR, onGround: true, atAirport: true })],
   departureCount: 2,
-  arrivals: [flight("4aad98", "SAS902", { ...FROM_OSD, ...TO_ARN }), flight("4aad97", "SAS903", { ...FROM_OSD, ...TO_ARN, onGround: true })],
-  arrivalCount: 2,
+  arrivals: [
+    flight("4aad95", "SAS905", { ...FROM_OSD, ...TO_ARN, etaMinutes: 3 }),
+    flight("4aad96", "SAS904", { ...FROM_OSD, ...TO_ARN, etaMinutes: 74 }),
+    flight("4aad98", "SAS902", { ...FROM_OSD, ...TO_ARN }),
+    flight("4aad97", "SAS903", { ...FROM_OSD, ...TO_ARN, onGround: true }),
+    flight("4aad94", "SAS906", { ...FROM_OSD, ...TO_ARN, landed: true }),
+  ],
+  arrivalCount: 5,
 };
 
 const list = (page: Page, name: "Departures" | "Arrivals") => page.getByRole("region", { name: new RegExp(`^${name}`) });
@@ -42,13 +48,20 @@ async function openArlanda(page: Page, answer: () => { status?: number; json: un
   return asked;
 }
 
-test("the airport sheet lists departures and arrivals with their routes, and a row opens its plane", async ({ page }) => {
+test("the airport sheet lists arrivals with the minutes to landing, then departures, and a row opens its plane", async ({ page }) => {
   await openArlanda(page, () => ({ json: FLIGHTS }));
-  await expect(rows(page, "Departures")).toHaveText([/^SAS901 ARN → LHR On the ground here$/, new RegExp(`^${PLANE.callsign} ARN → LHR$`)]);
-  await expect(rows(page, "Arrivals")).toHaveText([/^SAS902 OSD → ARN$/, /^SAS903 OSD → ARN On the ground elsewhere$/]);
+  await expect(page.locator(".details-panel-flights h3")).toHaveText(["Arrivals 5", "Departures 2"]);
+  await expect(rows(page, "Arrivals")).toHaveText([
+    /^SAS905 OSD → ARN ETA 3m$/,
+    /^SAS904 OSD → ARN ETA 1h 14m$/,
+    /^SAS902 OSD → ARN$/,
+    /^SAS903 OSD → ARN On the ground elsewhere$/,
+    /^SAS906 OSD → ARN Landed$/,
+  ]);
+  await expect(rows(page, "Departures")).toHaveText([new RegExp(`^${PLANE.callsign} ARN → LHR$`), /^SAS901 ARN → LHR On the ground here$/]);
   await expect(page.locator(".details-panel")).toContainText("Not the airport's timetable");
 
-  await rows(page, "Departures").nth(1).click();
+  await rows(page, "Departures").first().click();
   await expect(page.getByText(`ICAO24 ${PLANE.icao24.toUpperCase()}`)).toBeVisible();
   await expect(list(page, "Departures")).toHaveCount(0);
 });
