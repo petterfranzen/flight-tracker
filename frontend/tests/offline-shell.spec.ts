@@ -1,7 +1,8 @@
 import { test, expect, type Page } from "@playwright/test";
-import { mkdtempSync, rmSync } from "node:fs";
+import { copyFileSync, cpSync, appendFileSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { writeShell } from "../scripts/offlineShell";
 import { stubBasemapTiles, waitForMapReady } from "./helpers";
 import { buildRelease, entryScript, patchedWorker, ReleaseServer } from "./offlineShellServer";
 
@@ -157,6 +158,27 @@ test("a deploy that is only half there leaves the previous shell whole", async (
 
   server.serve(releaseB);
   server.missing.add(entryScript(releaseB));
+  expect(await updateWorker(page)).toBe("redundant");
+  expect(await keptShells(page)).toEqual(before);
+
+  server.down = true;
+  await page.reload();
+  await expectAppOpen(page, releaseA);
+});
+
+test("a deploy that changes only the worker, cut short, leaves the shell in use whole", async ({ page }) => {
+  const workerOnly = join(root, "worker-only");
+  cpSync(releaseA, workerOnly, { recursive: true });
+  copyFileSync(new URL("../public/sw.js", import.meta.url), join(workerOnly, "sw.js"));
+  appendFileSync(join(workerOnly, "sw.js"), "\n// changed\n");
+  writeShell(workerOnly);
+
+  await page.goto(url);
+  await waitForShell(page, releaseA);
+  const before = await keptShells(page);
+
+  server.serve(workerOnly);
+  server.missing.add("/manifest.json");
   expect(await updateWorker(page)).toBe("redundant");
   expect(await keptShells(page)).toEqual(before);
 

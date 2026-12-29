@@ -12,7 +12,7 @@
  *  - A page is always fetched from the network first. The kept copy is used
  *    only when the server can't be reached.
  *  - Each build's files are kept together, in a cache named after their
- *    content. The build writes the list and that name in here
+ *    content and this file's. The build writes the list and that name in here
  *    (scripts/offlineShell.ts), so every new build is a new worker. It takes
  *    over only once it has every file; if one is missing (a deploy under way,
  *    a lost connection), the previous, complete set stays in use.
@@ -65,7 +65,7 @@ async function keepShell() {
 /** Deletes old shells, or all when switched off. The one just before stays: a page still open from it may yet ask for its files. */
 async function dropOldShells() {
   const shells = (await caches.keys()).filter((name) => name.startsWith(CACHE_PREFIX));
-  // Switched off, this build's own shell goes too: it may have been kept by the same build switched on.
+  // Switched off, everything goes, whatever it is named.
   const drop = enabled ? shells.filter((name) => name !== CACHE).slice(0, -1) : shells;
   await Promise.all(drop.map((name) => caches.delete(name)));
 }
