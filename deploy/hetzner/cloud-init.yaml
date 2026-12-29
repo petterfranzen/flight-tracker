@@ -336,6 +336,7 @@ write_files:
       # the callback URL above. TLS terminates at Cloudflare, so the request the app itself
       # sees is http; without this the callback would be http and the provider would reject
       # it. No trailing slash. Example: https://flight.marblehouse.tech
+      # Required once sign-in is on: the app refuses to start unless it is an https address.
       # FLIGHTTRACKER_PUBLIC_BASE_URL=
       # GOOGLE_CLIENT_ID=
       # GOOGLE_CLIENT_SECRET=

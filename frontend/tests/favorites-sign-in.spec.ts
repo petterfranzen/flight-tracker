@@ -1,6 +1,8 @@
 import { expect, test, type Locator, type Page, type Route } from "@playwright/test";
 import { LIVE_FIXTURE, mockFlightApi, mockSignIn, renderedWatchedAirports, searchFlight, waitForMapReady, type MockProfile, type ProfileLists } from "./helpers";
 import { cookieNameFor } from "../src/persist";
+import { LAST_FLIGHT_KEY } from "../src/selection/lastFlight";
+import { UNITS_KEY } from "../src/units";
 
 // Favourites and watched flights belong to a signed-in profile (section9-hq
 // #575). Signed out, their controls ask to sign in and save nothing; with no
@@ -210,6 +212,9 @@ for (const viewport of [DESKTOP, PHONE]) {
       [NOTIFY_KEY, "SK527|2099-11-07|ARN"],
     );
     await expect.poll(async () => (await renderedWatchedAirports(page)).length + (await page.locator(".flight-search-item").count())).toBeGreaterThan(0);
+    // The browser's own, not the account's: these stay.
+    const own = { [LAST_FLIGHT_KEY]: JSON.stringify({ icao24: target.icao24, callsign: target.callsign, savedAt: Date.now() }), [UNITS_KEY]: "aviation" };
+    await page.evaluate((items) => Object.entries(items).forEach(([key, value]) => localStorage.setItem(key, value)), own);
 
     await signOut(page);
     await expect(accountButton(page)).toHaveAccessibleName("Sign in");
@@ -221,6 +226,7 @@ for (const viewport of [DESKTOP, PHONE]) {
     await expect(page.locator(".favorites-panel-item")).toHaveCount(0);
     expect(await storedLists(page)).toEqual({});
     expect(await page.evaluate((key) => localStorage.getItem(key), NOTIFY_KEY)).toBe("{}");
+    expect(await page.evaluate((keys) => Object.fromEntries(keys.map((key) => [key, localStorage.getItem(key)])), Object.keys(own))).toEqual(own);
   });
 }
 

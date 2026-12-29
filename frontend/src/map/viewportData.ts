@@ -170,7 +170,8 @@ export function createViewportData(deps: ViewportDataDeps): ViewportData {
    * that's the thinned-out overview only — never /live, whose size grows with
    * the whole tracked fleet; at or above it, /live for exactly the current
    * viewport (deliberately unpadded: its bbox is what the OpenSky hot poll
-   * covers, and a bigger area costs more credits). Cached views are drawn
+   * covers, and a bigger area costs more credits; the server adds its own
+   * narrow edge band to the poll and the feed). Cached views are drawn
    * first (see ViewCache) and a fresh one skips the request entirely. One
    * request at a time: a newer viewport aborts the one in flight, and a
    * poll tick that finds one in flight skips (see fetchFreshData), so

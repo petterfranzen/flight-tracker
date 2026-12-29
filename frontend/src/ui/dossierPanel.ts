@@ -1,7 +1,8 @@
 import type { AppStore } from "../state/appState";
-import type { AircraftDossier, SelectedPosition } from "../types/flight";
+import type { AircraftDossier, AirportFlight, SelectedPosition } from "../types/flight";
 import { isAircraftFavorited, isRouteFavorited } from "../favorites";
 import { h, clear, type Child } from "./h";
+import { routeCodes } from "./routeText";
 import { closeOnEscape, modalOpen } from "./a11y";
 import {
   aircraftFields,
@@ -44,6 +45,7 @@ export function mount(root: HTMLElement, store: AppStore): () => void {
 
   function renderAll(): void {
     const focus = focusInside(host);
+    const scrollTop = scroller(host)?.scrollTop ?? 0;
     clear(host);
     updatedLineEl = null;
     const selectedPos = store.get("selectedPos");
@@ -57,6 +59,8 @@ export function mount(root: HTMLElement, store: AppStore): () => void {
     }
     const key = selectionKey(store);
     if (key === shownKey) {
+      const inner = scroller(host);
+      if (inner) inner.scrollTop = scrollTop;
       if (focus) restoreFocus(host, focus);
       return;
     }
@@ -109,7 +113,7 @@ export function mount(root: HTMLElement, store: AppStore): () => void {
 
   renderAll();
   const unsubscribeStructural = store.subscribeMany(
-    ["selectedPos", "airportDossier", "dossier", "trackStatus", "gateApproximate", "dossierExpanded", "planeOffScreen", "airportInfo", "profileState", "favoriteAircraft", "favoriteRoutes"],
+    ["selectedPos", "airportDossier", "dossier", "trackStatus", "gateApproximate", "dossierExpanded", "planeOffScreen", "airportInfo", "airportFlights", "profileState", "favoriteAircraft", "favoriteRoutes", "units"],
     renderAll,
   );
   const unsubscribeNowMs = store.subscribe("nowMs", updateNowMs);
@@ -120,6 +124,11 @@ export function mount(root: HTMLElement, store: AppStore): () => void {
     detachEscape();
     clear(root);
   };
+}
+
+/** The part of the panel that scrolls. */
+function scroller(host: HTMLElement): HTMLElement | null {
+  return host.querySelector<HTMLElement>(".details-panel-inner");
 }
 
 function selectionKey(store: AppStore): string | null {
@@ -165,6 +174,8 @@ function isShown(el: HTMLElement): boolean {
 interface PanelFocus {
   className: string;
   index: number;
+  /** The flight a list row stands for: the rows change places as the flights move. */
+  flight?: string;
 }
 
 function focusInside(container: HTMLElement): PanelFocus | null {
@@ -172,7 +183,7 @@ function focusInside(container: HTMLElement): PanelFocus | null {
   if (!active || !container.contains(active)) return null;
   const className = active.classList[0];
   if (!className) return { className: "details-panel-title", index: 0 };
-  return { className, index: Array.from(container.getElementsByClassName(className)).indexOf(active) };
+  return { className, index: Array.from(container.getElementsByClassName(className)).indexOf(active), flight: active.dataset.flight };
 }
 
 /**
@@ -180,8 +191,9 @@ function focusInside(container: HTMLElement): PanelFocus | null {
  * focus the same control in the new panel, or the heading if it is gone.
  */
 function restoreFocus(container: HTMLElement, focus: PanelFocus): void {
-  const matches = container.getElementsByClassName(focus.className);
-  const target = (matches[focus.index] ?? matches[0] ?? container.querySelector(".details-panel-title")) as HTMLElement | null;
+  const matches = Array.from(container.getElementsByClassName(focus.className)) as HTMLElement[];
+  const same = focus.flight ? matches.find((el) => el.dataset.flight === focus.flight) : (matches[focus.index] ?? matches[0]);
+  const target = (same ?? container.querySelector(".details-panel-title")) as HTMLElement | null;
   target?.focus({ preventScroll: true });
 }
 
@@ -267,6 +279,12 @@ function favoriteHint(route: RouteInfo, signedIn: boolean): string {
 const favoriteToggleClass = (active: boolean): string =>
   `details-panel-favorite-toggle${active ? " details-panel-favorite-toggle--active" : ""}`;
 
+/** The collapsed phone sheet's route line, when both ends are known; the full Origin/Destination fields replace it elsewhere (FlightMap.css). */
+function routeLine(route: RouteInfo): HTMLElement | null {
+  if (!route.known) return null;
+  return h("p", { className: "details-panel-route" }, h("span", { className: "visually-hidden" }, "Route "), route.label);
+}
+
 function favoriteToggles(store: AppStore, selectedPos: SelectedPosition, route: RouteInfo): HTMLElement {
   const aircraftFavorited = isAircraftFavorited(store.get("favoriteAircraft"), selectedPos.icao24);
   const aircraftToggle = h(
@@ -317,6 +335,7 @@ function renderAircraftPanel(store: AppStore): { panel: HTMLElement; updatedLine
     eyebrow: "Aircraft Details",
     body: [
       heading(selectedPos.callsign?.trim() || selectedPos.icao24.toUpperCase()),
+      routeLine(route),
       focusButton,
       ...(profileState === "unavailable"
         ? []
@@ -327,7 +346,7 @@ function renderAircraftPanel(store: AppStore): { panel: HTMLElement; updatedLine
       h("p", { className: "details-panel-meta details-panel-meta--secondary" }, `ICAO24 ${selectedPos.icao24.toUpperCase()} · last leg traced above`),
       updatedLine,
       statusLine(status, store.get("gateApproximate") === true),
-      aircraftFields(fieldContext(selectedPos, dossier, status, stale)),
+      aircraftFields(fieldContext(selectedPos, dossier, status, stale, store.get("units"))),
     ],
   });
   return { panel, updatedLine };
@@ -354,7 +373,47 @@ function renderAirportPanel(store: AppStore): HTMLElement {
     body: [
       heading(airportDossier.name || airportDossier.code),
       h("p", { className: "details-panel-meta" }, `${airportInfo?.iataCode || airportDossier.code}${airportInfo?.icaoCode ? ` / ${airportInfo.icaoCode}` : ""}`),
+      ...airportFlightLists(store),
       fields,
     ],
   });
+}
+
+/** The airport's departures and arrivals among the flights being tracked right now: not its timetable, and it says so. */
+function airportFlightLists(store: AppStore): Child[] {
+  const flights = store.get("airportFlights");
+  if (flights === null) return [h("p", { className: "details-panel-flights-note" }, "Loading flights…")];
+  if (flights === "failed") return [h("p", { className: "details-panel-flights-note" }, "Flights can't be shown right now")];
+  return [
+    airportFlightList(store, "Departures", flights.departures, flights.departureCount),
+    airportFlightList(store, "Arrivals", flights.arrivals, flights.arrivalCount),
+    h("p", { className: "details-panel-flights-note" }, "Flights tracked now with a known route, nearest first. Not the airport's timetable."),
+  ];
+}
+
+function airportFlightList(store: AppStore, title: "Departures" | "Arrivals", flights: AirportFlight[], count: number): HTMLElement {
+  const headingId = `airport-${title.toLowerCase()}-heading`;
+  return h(
+    "section",
+    { className: "details-panel-flights", "aria-labelledby": headingId },
+    h("h3", { id: headingId }, title, " ", h("span", { className: "details-panel-flights-count" }, count > flights.length ? `${flights.length} of ${count}` : String(count))),
+    flights.length > 0 ? h("ul", null, ...flights.map((f) => airportFlightRow(store, f))) : h("p", { className: "details-panel-flights-note" }, "None tracked right now"),
+  );
+}
+
+function airportFlightRow(store: AppStore, f: AirportFlight): HTMLElement {
+  const ground = f.onGround ? (f.atAirport ? "On the ground here" : "On the ground elsewhere") : null;
+  return h(
+    "li",
+    null,
+    h(
+      "button",
+      { type: "button", className: "details-panel-flight", "data-flight": f.icao24, onClick: () => store.get("selectAircraft")(f) },
+      h("span", { className: "details-panel-flight-callsign" }, f.callsign?.trim() || f.icao24.toUpperCase()),
+      " ",
+      h("span", { className: "details-panel-flight-route" }, routeCodes(f)),
+      ground && " ",
+      ground && h("span", { className: "details-panel-flight-ground" }, ground),
+    ),
+  );
 }

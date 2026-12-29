@@ -36,7 +36,7 @@ test("the boot screen waits for the basemap's tiles, then lifts", async ({ page 
   await mockFlightApi(page, { realTiles: true });
   // Aircraft data is long in (it's mocked); only the basemap is outstanding.
   // Looked at by a page timer started the moment the screen goes up, due 3 s
-  // later: past its own minimum (2.6 s) and before the basemap cap (5 s from
+  // later: well past the mocked data and before the basemap cap (5 s from
   // the same boot). Timers run in due order, so it runs first however busy
   // the machine is; anything started from the test, after goto, could land
   // past the cap.

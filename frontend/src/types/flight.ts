@@ -167,6 +167,33 @@ export interface AirportInfo {
   longitude: number | null;
 }
 
+/** Both ends of a flight as far as they are known: ICAO code, IATA code and name (see LiveFlight.java, AirportFlights.java). */
+export interface KnownRoute {
+  originAirport: string | null;
+  originAirportIata: string | null;
+  originAirportName: string | null;
+  destinationAirport: string | null;
+  destinationAirportIata: string | null;
+  destinationAirportName: string | null;
+}
+
+/** One search result: the aircraft's position and its known route. */
+export interface LiveFlight extends FlightPosition, KnownRoute {}
+
+/** A flight on an airport's sheet. `atAirport`: within a few kilometres of that airport. */
+export interface AirportFlight extends LiveMarker, KnownRoute {
+  onGround: boolean;
+  atAirport: boolean;
+}
+
+/** The tracked flights to and from one airport, nearest first (AirportFlights.java). The lists are capped, the counts are not. */
+export interface AirportFlights {
+  departures: AirportFlight[];
+  departureCount: number;
+  arrivals: AirportFlight[];
+  arrivalCount: number;
+}
+
 export interface PollingStatus {
   active: boolean;
   secondsRemaining: number;

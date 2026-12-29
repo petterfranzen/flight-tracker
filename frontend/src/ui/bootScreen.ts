@@ -9,10 +9,6 @@ const STATUS_LINES = [
   "Syncing live aircraft feed…",
 ];
 
-// Kept visible at least this long even if the real fetch resolves almost
-// instantly — a boot sequence that flashes for 40ms reads as a glitch, not
-// as "fast."
-const MIN_VISIBLE_MS = 2600;
 const STATUS_LINE_INTERVAL_MS = 700;
 
 function buildNoise(): string {
@@ -33,7 +29,6 @@ function buildNoise(): string {
  */
 function runBootSequence(root: HTMLElement, store: AppStore): () => void {
   const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-  const mountedAt = Date.now();
   let lineIndex = 0;
   let pct = 0;
   let dismissing = false;
@@ -66,7 +61,6 @@ function runBootSequence(root: HTMLElement, store: AppStore): () => void {
 
   let lineTimer: ReturnType<typeof setTimeout> | null = null;
   let pctTimer: ReturnType<typeof setInterval> | null = null;
-  let dismissTimer: ReturnType<typeof setTimeout> | null = null;
   let hideTimer: ReturnType<typeof setTimeout> | null = null;
 
   function scheduleLine(): void {
@@ -98,18 +92,17 @@ function runBootSequence(root: HTMLElement, store: AppStore): () => void {
     // Both the aircraft data and the basemap: dismissing on data alone let
     // the map be seen still loading its tiles right after the screen lifted.
     if (dismissing || !store.get("firstLoadDone") || !store.get("basemapReady")) return;
-    const elapsed = Date.now() - mountedAt;
-    const delay = Math.max(0, MIN_VISIBLE_MS - elapsed);
-    dismissTimer = setTimeout(() => {
-      dismissing = true;
-      stopFill();
-      pct = 100;
-      barFill.style.width = "100%";
-      pctEl.textContent = "100%";
-      statusEl.textContent = "Uplink established.";
-      screen.classList.add("boot-screen--hidden");
-      hideTimer = setTimeout(() => screen.remove(), 450);
-    }, delay);
+    // No minimum time: the map is usable now, so the screen stops catching
+    // taps at once (boot-screen--hidden) and only its fade is left to play.
+    dismissing = true;
+    if (lineTimer) clearTimeout(lineTimer);
+    stopFill();
+    pct = 100;
+    barFill.style.width = "100%";
+    pctEl.textContent = "100%";
+    statusEl.textContent = "Uplink established.";
+    screen.classList.add("boot-screen--hidden");
+    hideTimer = setTimeout(() => screen.remove(), 450);
   }
   tryDismiss();
   const unsubscribe = store.subscribeMany(["firstLoadDone", "basemapReady"], tryDismiss);
@@ -117,7 +110,6 @@ function runBootSequence(root: HTMLElement, store: AppStore): () => void {
   return () => {
     if (lineTimer) clearTimeout(lineTimer);
     if (pctTimer) clearInterval(pctTimer);
-    if (dismissTimer) clearTimeout(dismissTimer);
     if (hideTimer) clearTimeout(hideTimer);
     unsubscribe();
     screen.remove();

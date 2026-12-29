@@ -1,11 +1,13 @@
 package com.flighttracker.controller;
 
+import com.flighttracker.dto.LiveFlight;
 import com.flighttracker.dto.LiveOverview;
 import tools.jackson.databind.json.JsonMapper;
 import tools.jackson.databind.cfg.DateTimeFeature;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 import com.flighttracker.dto.TrackStatus;
+import com.flighttracker.model.Airport;
 import com.flighttracker.model.FlightPosition;
 import com.flighttracker.service.coverage.GapEstimate;
 import com.flighttracker.service.coverage.TrackState;
@@ -99,9 +101,9 @@ class FlightControllerTest {
         when(enrichmentService.knownRoute("def456", "SAS100"))
                 .thenReturn(Optional.of(route("ESSA", "Stockholm Arlanda", "EGLL", "London Heathrow")));
 
-        List<FlightPosition> result = controller().search("SAS123", "Kalmar");
+        List<LiveFlight> result = controller().search("SAS123", "Kalmar");
 
-        assertThat(result).extracting(FlightPosition::icao24).containsExactly("abc123");
+        assertThat(result).extracting(f -> f.position().icao24()).containsExactly("abc123");
         verify(liveStateStore, never()).searchByCallsign(any(), any(), any(), anyInt());
     }
 
@@ -120,9 +122,9 @@ class FlightControllerTest {
         when(enrichmentService.knownRoute("def456", "AAL100"))
                 .thenReturn(Optional.of(route("KHYA", null, "KMIA", "Barnstable Municipal Airport")));
 
-        List<FlightPosition> result = controller().search(null, "ARN");
+        List<LiveFlight> result = controller().search(null, "ARN");
 
-        assertThat(result).extracting(FlightPosition::icao24).containsExactly("abc123");
+        assertThat(result).extracting(f -> f.position().icao24()).containsExactly("abc123");
         verify(airportRepository, never()).findIcaoCodesMatching(any());
     }
 
@@ -137,9 +139,9 @@ class FlightControllerTest {
         when(enrichmentService.knownRoute("def456", "SAS100"))
                 .thenReturn(Optional.of(route("ESSA", "Stockholm Arlanda", "EGLL", "London Heathrow")));
 
-        List<FlightPosition> result = controller().search(null, "essa");
+        List<LiveFlight> result = controller().search(null, "essa");
 
-        assertThat(result).extracting(FlightPosition::icao24).containsExactly("abc123", "def456");
+        assertThat(result).extracting(f -> f.position().icao24()).containsExactly("abc123", "def456");
         verify(airportRepository, never()).findIcaoCodesMatching(any());
     }
 
@@ -153,9 +155,9 @@ class FlightControllerTest {
         when(enrichmentService.knownRoute("abc123", "SAS100"))
                 .thenReturn(Optional.of(route("KXQZ", "Xqz Airport", "ESSA", null)));
 
-        List<FlightPosition> result = controller().search(null, "XQZ");
+        List<LiveFlight> result = controller().search(null, "XQZ");
 
-        assertThat(result).extracting(FlightPosition::icao24).containsExactly("abc123");
+        assertThat(result).extracting(f -> f.position().icao24()).containsExactly("abc123");
         verify(airportRepository).findIcaoCodesMatching("xqz");
     }
 
@@ -166,9 +168,9 @@ class FlightControllerTest {
         when(enrichmentService.knownRoute("abc123", "SAS100"))
                 .thenReturn(Optional.of(route("ESSA", "Stockholm Arlanda", "EGLL", null)));
 
-        List<FlightPosition> result = controller().search(null, "Arlanda");
+        List<LiveFlight> result = controller().search(null, "Arlanda");
 
-        assertThat(result).extracting(FlightPosition::icao24).containsExactly("abc123");
+        assertThat(result).extracting(f -> f.position().icao24()).containsExactly("abc123");
     }
 
     @Test
@@ -179,7 +181,7 @@ class FlightControllerTest {
                 .thenReturn(Optional.of(route("ESSA", "Stockholm Arlanda", "EGLL", "London Heathrow")));
         when(enrichmentService.knownRoute("def456", "N123AB")).thenReturn(Optional.empty());
 
-        List<FlightPosition> result = controller().search(null, "Narita");
+        List<LiveFlight> result = controller().search(null, "Narita");
 
         assertThat(result).isEmpty();
     }
@@ -195,8 +197,40 @@ class FlightControllerTest {
     }
 
     @Test
+    void results_carryTheKnownRoute_withIataCodesAndMissingNamesFromTheAirportTable() throws Exception {
+        when(liveStateStore.searchByCallsign(eq("SAS"), any(), any(), eq(8))).thenReturn(List.of(
+                new FlightPosition("abc123", "SAS100", Instant.now(), 59.0, 18.0, null, null, null, null, false, "opensky"),
+                new FlightPosition("def456", "SAS200", Instant.now(), 59.0, 18.0, null, null, null, null, false, "opensky")));
+        when(enrichmentService.knownRoute("abc123", "SAS100"))
+                .thenReturn(Optional.of(route("ESSA", "Stockholm Arlanda", "EGLL", null)));
+        when(enrichmentService.knownRoute("def456", "SAS200")).thenReturn(Optional.empty());
+        when(airportRepository.findById("ESSA")).thenReturn(Optional.of(airport("ESSA", "ARN", "Table name")));
+        when(airportRepository.findById("EGLL")).thenReturn(Optional.of(airport("EGLL", "LHR", "London Heathrow")));
+
+        ObjectMapper mapper = JsonMapper.builder().build();
+        JsonNode json = mapper.readTree(mapper.writeValueAsString(controller().search("SAS", null)));
+
+        JsonNode known = json.get(0);
+        assertThat(known.get("icao24").asString()).isEqualTo("abc123"); // the position's fields stay at the top level
+        assertThat(known.get("latitude").asDouble()).isEqualTo(59.0);
+        assertThat(known.has("position")).isFalse();
+        assertThat(known.get("originAirport").asString()).isEqualTo("ESSA");
+        assertThat(known.get("originAirportIata").asString()).isEqualTo("ARN");
+        assertThat(known.get("originAirportName").asString()).isEqualTo("Stockholm Arlanda");
+        assertThat(known.get("destinationAirportIata").asString()).isEqualTo("LHR");
+        assertThat(known.get("destinationAirportName").asString()).isEqualTo("London Heathrow");
+        assertThat(json.get(1).get("icao24").asString()).isEqualTo("def456");
+        assertThat(json.get(1).get("originAirport").isNull()).isTrue();
+        verify(enrichmentService, never()).routeFor(any(), any(), any()); // that one calls out
+    }
+
+    private static Airport airport(String icao, String iata, String name) {
+        return new Airport(icao, iata, name, null, null, null, null);
+    }
+
+    @Test
     void allBlank_returnsEmptyListWithoutCallingStore() {
-        List<FlightPosition> result = controller().search(null, null);
+        List<LiveFlight> result = controller().search(null, null);
 
         assertThat(result).isEmpty();
         verifyNoInteractions(liveStateStore);

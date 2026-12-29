@@ -1,6 +1,7 @@
 import type { AppState } from "./appState";
 import { loadFavoriteAircraft, loadFavoriteRoutes } from "../favorites";
 import { hasSession } from "../profile";
+import { loadUnits } from "../units";
 import { loadWatched } from "../watchlist";
 
 /** The initial shared AppState, before boot() replaces the placeholder actions. */
@@ -12,6 +13,7 @@ export function createInitialState(): AppState {
     trackedCount: 0,
     seenCount: 0,
     firstLoadDone: false,
+    units: loadUnits(),
     basemapReady: false,
     showResumeDialog: false,
 
@@ -28,6 +30,7 @@ export function createInitialState(): AppState {
 
     airportDossier: null,
     airportInfo: null,
+    airportFlights: null,
 
     profileState: signedIn ? "signedIn" : "unavailable",
     favoriteRoutes: signedIn ? loadFavoriteRoutes() : [],

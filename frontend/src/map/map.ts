@@ -1,5 +1,6 @@
 import { LngLat, Map as MaplibreMap, MercatorCoordinate, type MapEventType } from "maplibre-gl";
 import type { Bounds } from "../types/flight";
+import { BASEMAP_SOURCE } from "../cyberpunkMapStyle";
 import { basemapOptions, whenBasemapReady } from "./maplibreBasemap";
 import { minZoomFor, WORLD_BOUNDS } from "./zoomLimits";
 import { distanceM, geometryPoint } from "./gatePlacement";
@@ -66,6 +67,12 @@ export interface Point {
 export interface LatLon {
   lat: number;
   lon: number;
+}
+
+interface TileId {
+  z: number;
+  x: number;
+  y: number;
 }
 
 export type MapEvent = keyof MapEventType;
@@ -154,6 +161,9 @@ export interface RenderedWatchedAirport {
   y: number;
 }
 
+/** How near its aim a flight has landed: canvas sizes are whole pixels, so half a pixel is lost to rounding. */
+const LANDED_PX = 2;
+
 /**
  * The one MapLibre map, in app units: zoom as above, positions as
  * [lat, lon] / {lat, lon}, pixels relative to the map container. Tests reach
@@ -163,7 +173,11 @@ export class FlightMap {
   readonly gl: MaplibreMap;
   private styleReady = false;
   private styleQueue: (() => void)[] = [];
+  /** Basemap tiles that failed to load, by z/x/y, until they are asked for again. */
+  private failedTiles = new Map<string, TileId>();
   private hitTargets: ((p: Point) => MapHit | null)[] = [];
+  /** The latest flyTo, and the map's size when it took off; null once any move has ended. */
+  private flight: { at: [number, number]; zoom: number; size: Point } | null = null;
 
   /** Test hook (tests/helpers.ts renderedPlanes): every plane drawn in view. Set by map/planes.ts. */
   renderedPlanes: () => RenderedPlane[] = () => [];
@@ -190,6 +204,15 @@ export class FlightMap {
       this.styleReady = true;
       for (const fn of this.styleQueue.splice(0)) fn();
     });
+    gl.on("error", (e) => {
+      console.error(e.error); // what MapLibre does when nobody listens
+      const { sourceId, tile } = e as { sourceId?: string; tile?: { tileID: { canonical: TileId } } };
+      if (sourceId !== BASEMAP_SOURCE || !tile) return;
+      const { z, x, y } = tile.tileID.canonical;
+      this.failedTiles.set(`${z}/${x}/${y}`, { z, x, y });
+    });
+    // First of the moveend listeners, so the rest see the map still moving and wait.
+    gl.on("moveend", () => this.centreLanding());
     // Planes and airports are drawn by the map itself, so clicks and hovers
     // are hit-tested here (MapLibre fires no click after a drag).
     gl.on("click", (e) => this.hitAt(e.point)?.activate());
@@ -230,6 +253,17 @@ export class FlightMap {
   whenStyleReady(fn: () => void): void {
     if (this.styleReady) fn();
     else this.styleQueue.push(fn);
+  }
+
+  /**
+   * Asks again for the basemap tiles that failed: MapLibre never does by itself.
+   * They must be named. Refreshing the whole source leaves a failed tile
+   * "loading" for good, waiting for a request that has already ended.
+   */
+  retryFailedTiles(): void {
+    const tiles = [...this.failedTiles.values()];
+    this.failedTiles.clear();
+    if (tiles.length > 0) this.gl.refreshTiles(BASEMAP_SOURCE, tiles);
   }
 
   getContainer(): HTMLElement {
@@ -325,8 +359,32 @@ export class FlightMap {
 
   flyTo([lat, lon]: [number, number], zoom: number, durationMs: number): void {
     // Reduced motion: no flight, the same camera in one jump.
-    if (reducedMotion()) this.gl.jumpTo({ center: [lon, lat], zoom: toGl(zoom) });
-    else this.gl.flyTo({ center: [lon, lat], zoom: toGl(zoom), duration: durationMs });
+    if (reducedMotion()) {
+      this.gl.jumpTo({ center: [lon, lat], zoom: toGl(zoom) });
+      return;
+    }
+    const size = this.getSize();
+    this.gl.flyTo({ center: [lon, lat], zoom: toGl(zoom), duration: durationMs });
+    // After the call: it ends any move under way, and that moveend clears this.
+    this.flight = { at: [lat, lon], zoom, size };
+  }
+
+  /**
+   * MapLibre's flyTo aims at the middle the map had when it took off, so a sheet
+   * that grows during the flight leaves the target half that growth off centre.
+   * Once it has landed there, glide the rest. The flight itself is left alone:
+   * ending it early would tell every moveend listener that the map had settled.
+   */
+  private centreLanding(): void {
+    const flight = this.flight;
+    this.flight = null;
+    if (!flight || Math.abs(this.getZoom() - flight.zoom) > 1e-6) return;
+    const now = this.getSize();
+    if (now.x === flight.size.x && now.y === flight.size.y) return;
+    // Anywhere but the old middle: something else moved the map, and that wins.
+    const target = this.project(...flight.at);
+    if (Math.hypot(target.x - flight.size.x / 2, target.y - flight.size.y / 2) > LANDED_PX) return;
+    this.panTo(flight.at, 200);
   }
 
   panTo([lat, lon]: [number, number], durationMs: number): void {
@@ -370,8 +428,8 @@ export class FlightMap {
   /** The basemap's own `aeroway` gate points in the loaded tiles, or null while there is no source to ask. */
   private basemapGates(): GateFeature[] | null {
     try {
-      if (!this.gl.getSource("openmaptiles")) return null;
-      return this.gl.querySourceFeatures("openmaptiles", { sourceLayer: "aeroway", filter: ["==", ["get", "class"], "gate"] });
+      if (!this.gl.getSource(BASEMAP_SOURCE)) return null;
+      return this.gl.querySourceFeatures(BASEMAP_SOURCE, { sourceLayer: "aeroway", filter: ["==", ["get", "class"], "gate"] });
     } catch {
       return null; // the source is mid-update; the next sourcedata asks again
     }

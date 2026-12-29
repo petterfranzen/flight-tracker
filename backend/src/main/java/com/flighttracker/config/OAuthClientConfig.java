@@ -3,6 +3,7 @@ package com.flighttracker.config;
 import com.flighttracker.profile.ProfileProperties;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
@@ -21,6 +22,8 @@ import org.springframework.security.oauth2.core.user.DefaultOAuth2User;
 import org.springframework.security.oauth2.core.user.OAuth2User;
 import org.springframework.security.oauth2.core.user.OAuth2UserAuthority;
 
+import java.net.URI;
+import java.net.URISyntaxException;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashMap;
@@ -75,7 +78,8 @@ public class OAuthClientConfig {
 
     /**
      * Spring's own placeholder template, used only when no public base URL is
-     * configured (local development behind no proxy). Behind Cloudflare this value
+     * configured, which needs the session cookie's {@code Secure} off (local
+     * development behind no proxy; see {@link #requireHttpsBaseUrl}). Behind Cloudflare this value
      * is wrong: TLS terminates at the edge and the app sees plain http, so
      * {@code {baseUrl}} would resolve to {@code http://...} and the provider would
      * reject the callback.
@@ -103,13 +107,19 @@ public class OAuthClientConfig {
      * {@link OAuthClientProperties.Provider#configured()} so a provider with a
      * client id but no secret still leaves the repository (and {@code oauth2Login})
      * unbuilt.
+     *
+     * @throws IllegalStateException when secure cookies are on and the public base URL
+     *         is not an https address, so the app does not start
      */
     @Bean
     @Conditional(OAuthClientConfiguredCondition.class)
     ClientRegistrationRepository clientRegistrationRepository(
-            OAuthClientProperties properties, ProfileProperties profile) {
+            OAuthClientProperties properties, ProfileProperties profile,
+            @Value("${server.servlet.session.cookie.secure:true}") boolean secureCookies) {
         String baseUrl = profile.publicBaseUrl();
-        if (baseUrl.isBlank()) {
+        if (secureCookies) {
+            requireHttpsBaseUrl(baseUrl);
+        } else if (baseUrl.isBlank()) {
             log.warn("flighttracker.profile.public-base-url (FLIGHTTRACKER_PUBLIC_BASE_URL) is not set: "
                     + "behind a TLS proxy the providers will refuse every sign-in");
         }
@@ -121,6 +131,29 @@ public class OAuthClientConfig {
             registrations.add(github(properties.getGithub(), baseUrl));
         }
         return new InMemoryClientRegistrationRepository(registrations);
+    }
+
+    /**
+     * Secure cookies mean the app is served over https, where a sign-in only works with an
+     * https callback. Failing here shows the mistake at deploy time instead of at the first
+     * sign-in.
+     */
+    private static void requireHttpsBaseUrl(String baseUrl) {
+        if (!isHttpsUrl(baseUrl)) {
+            throw new IllegalStateException(
+                    "Sign-in is on, so flighttracker.profile.public-base-url (FLIGHTTRACKER_PUBLIC_BASE_URL) "
+                            + "must be the app's https address, for example https://flight.example.com. "
+                            + "For local development over http, set SESSION_COOKIE_SECURE=false instead.");
+        }
+    }
+
+    private static boolean isHttpsUrl(String url) {
+        try {
+            URI uri = new URI(url);
+            return "https".equalsIgnoreCase(uri.getScheme()) && uri.getHost() != null;
+        } catch (URISyntaxException e) {
+            return false;
+        }
     }
 
     /**

@@ -79,6 +79,9 @@ const BUILDING_OUTLINE = "rgba(255, 122, 90, 0.45)";
 
 const MAJOR_ROAD_CLASSES = ["motorway", "trunk", "primary", "secondary", "tertiary"];
 
+/** The one source of basemap tiles in the style below. */
+export const BASEMAP_SOURCE = "openmaptiles";
+
 export const CYBERPUNK_STYLE: StyleSpecification = {
   version: 8,
   glyphs: "https://tiles.openfreemap.org/fonts/{fontstack}/{range}.pbf",

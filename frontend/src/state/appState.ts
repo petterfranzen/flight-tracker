@@ -1,4 +1,5 @@
-import type { AircraftDossier, AirportInfo, AirportSelection, LiveMarker, SelectedPosition, TrackStatus } from "../types/flight";
+import type { Units } from "../units";
+import type { AircraftDossier, AirportFlights, AirportInfo, AirportSelection, LiveMarker, SelectedPosition, TrackStatus } from "../types/flight";
 import type { FavoriteAircraft, FavoriteRoute } from "../favorites";
 import type { WatchedFlight } from "../watchlist";
 import type { ScheduledFlight } from "../api/flightApi";
@@ -27,6 +28,8 @@ export interface AppState extends Record<string, unknown> {
   /** Every aircraft the server still holds, parked or silent included (the chip's "Seen"). */
   seenCount: number;
   firstLoadDone: boolean;
+  /** What altitude, speed and climb are shown in (units.ts); chosen in the legend, kept on the device. */
+  units: Units;
   /** The basemap has drawn its first view . The boot screen waits on it. */
   basemapReady: boolean;
   showResumeDialog: boolean;
@@ -55,6 +58,8 @@ export interface AppState extends Record<string, unknown> {
 
   airportDossier: AirportSelection | null;
   airportInfo: AirportInfo | null;
+  /** The open airport's tracked flights (selection/airportFlights.ts): null while loading, "failed" when there is nothing to show. */
+  airportFlights: AirportFlights | "failed" | null;
 
   /** Unless "signedIn", the favourite and watched lists below are empty. */
   profileState: ProfileState;

@@ -40,6 +40,8 @@ export interface Harness {
   /** Calls to /api/agents/restart (should only ever be page load / Resume). */
   restarts: number;
   step(name: string, fn?: () => Promise<void>): Promise<void>;
+  /** When the latest step began: nothing it did can have used a position older than this and be right. */
+  stepStartedAt: number;
 }
 
 const mapEval = <T>(page: Page, fn: string): Promise<T> =>
@@ -54,8 +56,10 @@ export async function startHarness(page: Page, testInfo: TestInfo): Promise<Harn
     world,
     pageErrors,
     restarts: 0,
+    stepStartedAt: Date.now(),
     async step(name, fn) {
       stepNo++;
+      h.stepStartedAt = Date.now();
       if (fn) await fn();
       // The health check waits for the state it asserts (expect.poll), so no
       // fixed sleep precedes the assertion any more; the settle below only
@@ -75,7 +79,7 @@ export async function startHarness(page: Page, testInfo: TestInfo): Promise<Harn
   return h;
 }
 
-/** The last /live viewport the app reported: the WebSocket pushes what is inside it. */
+/** The last /live viewport the app reported: the WebSocket pushes what is inside it and just past its edge. */
 interface LiveFeedState {
   lastBbox: Bbox | null;
 }
@@ -137,7 +141,7 @@ function flightSearch(u: URL, now: number, { world }: ApiState): ApiReply {
   if (airport) hits = world.searchByAirport(airport);
   else if (q) hits = world.aircraft.filter((a) => a.callsign.startsWith(q));
   hits = [...hits].sort((x, y) => x.callsign.localeCompare(y.callsign)).slice(0, 8);
-  return ok(hits.map((a) => world.flightPosition(a, now)));
+  return ok(hits.map((a) => ({ ...world.flightPosition(a, now), ...world.route(a) })));
 }
 
 const API_BY_PATH: Record<string, ApiHandler> = {
@@ -151,6 +155,10 @@ const API_BY_PATH: Record<string, ApiHandler> = {
   "/api/airports/info": (u, _now, { world }) => {
     const info = world.airportInfo(u.searchParams.get("code") ?? "");
     return info ? ok(info) : NOT_FOUND;
+  },
+  "/api/airports/flights": (u, now, { world }) => {
+    const flights = world.airportFlights(u.searchParams.get("code") ?? "", now);
+    return flights ? ok(flights) : NOT_FOUND;
   },
   "/api/agents/status": () => ok(AGENTS_ACTIVE),
   "/api/agents/restart": (_u, _now, { h }) => {
@@ -187,13 +195,21 @@ async function routeApi(page: Page, s: ApiState): Promise<void> {
 
 // ---- live feed ----
 
+/** The server's own feed area: the view plus 10 km (backend ViewportService.feedArea). */
+function feedArea(b: Bbox): Bbox {
+  const lat = 10 / 111.32;
+  const lon = lat / Math.cos((Math.max(Math.abs(b.latMin), Math.abs(b.latMax)) * Math.PI) / 180);
+  return { latMin: b.latMin - lat, latMax: b.latMax + lat, lonMin: b.lonMin - lon, lonMax: b.lonMax + lon };
+}
+
 async function routeLiveFeed(page: Page, world: World, feed: LiveFeedState): Promise<void> {
   await page.routeWebSocket(/\/ws\/live/, (ws) => {
     const timer = setInterval(() => {
       const bbox = feed.lastBbox;
       if (!bbox) return;
       const now = Date.now();
-      for (const a of world.aircraft) if (world.inBounds(a, bbox, now)) ws.send(JSON.stringify(world.flightPosition(a, now)));
+      const area = feedArea(bbox);
+      for (const a of world.aircraft) if (world.inBounds(a, area, now)) ws.send(JSON.stringify(world.flightPosition(a, now)));
       ws.send(JSON.stringify({ type: "ping" }));
     }, WS_PUSH_INTERVAL_MS);
     ws.onClose(() => clearInterval(timer));
@@ -412,24 +428,36 @@ export async function checkHealth(page: Page, h: Harness, step: string): Promise
   expect(h.pageErrors, `[${step}] page errors`).toEqual([]);
 }
 
-/** The selected aircraft: panel open for it, and the map centred on its true position. */
+/** How far `c` is from the nearest place `a` truly was between two moments (it flies a straight line). */
+function offTrack(world: World, a: SimAircraft, c: { lat: number; lon: number }, fromMs: number, toMs: number): number {
+  const p = world.positionAt(a, fromMs);
+  const q = world.positionAt(a, toMs);
+  const dLat = q.lat - p.lat;
+  const dLon = q.lon - p.lon;
+  const len2 = dLat * dLat + dLon * dLon;
+  const along = len2 === 0 ? 0 : ((c.lat - p.lat) * dLat + (c.lon - p.lon) * dLon) / len2;
+  const t = Math.max(0, Math.min(1, along));
+  return Math.hypot(c.lat - (p.lat + t * dLat), c.lon - (p.lon + t * dLon));
+}
+
+/**
+ * The selected aircraft: panel open for it, and the map centred where it truly
+ * was when the latest step selected it, or since.
+ *
+ * The map flies to a selection once and then stays put (createFollowSelected),
+ * while the plane flies on. Measured against where the plane is *now*, a step
+ * that took longer than the tolerance (its checks and screenshot, on a busy
+ * machine) could never pass, however long this polled. A position from before
+ * the step is still an error: that is the stale jump these journeys look for.
+ */
 export async function expectCentredOn(page: Page, h: Harness, callsign: string, step: string): Promise<void> {
   const a = h.world.byCallsign(callsign)!;
   await expect(page.locator(".details-panel-meta")).toContainText(`ICAO24 ${a.icao24.toUpperCase()}`);
-  // The map eases to the plane and the plane keeps flying: poll until the
-  // centre is within tolerance of the plane's *current* true position.
   await expect
-    .poll(
-      async () => {
-        const truth = h.world.positionAt(a);
-        const c = await centre(page);
-        return Math.hypot(c.lat - truth.lat, c.lon - truth.lon);
-      },
-      {
-        message: `[${step}] map not centred on ${callsign}'s true position (tolerance ${POSITION_TOLERANCE_DEG}°)`,
-        timeout: 10_000,
-        intervals: [250],
-      },
-    )
+    .poll(async () => offTrack(h.world, a, await centre(page), h.stepStartedAt, Date.now()), {
+      message: `[${step}] map not centred on ${callsign}'s true position (tolerance ${POSITION_TOLERANCE_DEG}°)`,
+      timeout: 10_000,
+      intervals: [250],
+    })
     .toBeLessThan(POSITION_TOLERANCE_DEG);
 }

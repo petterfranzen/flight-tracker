@@ -299,7 +299,7 @@ CREATE INDEX IF NOT EXISTS idx_track_end_label_labelled_at ON track_end_label (l
 CREATE TABLE IF NOT EXISTS profile (
     id           TEXT PRIMARY KEY,   -- 128 bits from SecureRandom, base64url; server-side only
     provider     TEXT NOT NULL,      -- 'google' | 'github'
-    subject_hash TEXT NOT NULL,      -- hex SHA-256 of provider || ':' || sub; the raw sub is never stored
+    subject_hash TEXT NOT NULL,      -- hex HMAC-SHA256 of provider || ':' || sub, keyed with the subject pepper; the raw sub is never stored
     created_at   INTEGER NOT NULL,
     last_seen_at INTEGER NOT NULL
 );

@@ -1,6 +1,6 @@
 import type { AppStore } from "../state/appState";
-import type { FlightPosition } from "../types/flight";
-import { searchFlights, searchFlightsByAirport, searchSchedule, type ScheduledFlight, type ScheduleQuery } from "../api/flightApi";
+import type { AirportSelection, FlightPosition } from "../types/flight";
+import { searchAirport, searchFlights, searchFlightsByAirport, searchSchedule, type ScheduledFlight, type ScheduleQuery } from "../api/flightApi";
 import { watchKey, type WatchedFlight } from "../watchlist";
 import { isFinished } from "../watchStatus";
 import { notificationPermission, requestNotificationPermission } from "../notify/notifier";
@@ -8,7 +8,7 @@ import { setFlightEnabled } from "../notify/state";
 import { h, clear } from "./h";
 import { activateModal, COMPACT_QUERY, isPhone, type ModalHandle } from "./a11y";
 import { closeControlPanel, registerControlPanel, toggleControlPanel } from "./controlStack";
-import { SearchBox } from "./searchBox";
+import { SearchBox, type SearchResult } from "./searchBox";
 import { hitsList, notifyBlock, rescrollWhenSettled, routeOf, searchQuery, watchedRow } from "./flightSearchRows";
 import "../components/FlightSearch.css";
 import "../components/ControlPanel.css";
@@ -25,8 +25,20 @@ function searchIconSvg(): SVGElement {
 
 const PANEL_MODAL_ATTRS: Record<string, string> = { role: "dialog", "aria-modal": "true", "aria-label": "Search flights" };
 
-/** The airport box: live planes to or from an airport, by name, city, IATA or ICAO code. */
-function airportSearchBox(attach: (list: HTMLElement) => void, onChoose: (p: FlightPosition) => void, onEscape: () => void): SearchBox {
+/** The airport the text means, then the live flights to or from it. Either half failing leaves the other. */
+async function searchByAirport(query: string): Promise<SearchResult[]> {
+  const [airport, flights] = await Promise.all([searchAirport(query).catch(() => null), searchFlightsByAirport(query).catch(() => [])]);
+  return airport ? [airport, ...flights] : flights;
+}
+
+/** What the airport box's rows open: a flight, or the airport itself. */
+interface AirportBoxChoice {
+  onChoose: (p: FlightPosition) => void;
+  onChooseAirport: (ap: AirportSelection) => void;
+}
+
+/** The airport box: an airport and the live planes to or from it, by name, city, IATA or ICAO code. */
+function airportSearchBox(status: HTMLElement, attach: (list: HTMLElement) => void, choice: AirportBoxChoice, onEscape: () => void): SearchBox {
   return new SearchBox({
     inputAttrs: {
       type: "text",
@@ -35,13 +47,16 @@ function airportSearchBox(attach: (list: HTMLElement) => void, onChoose: (p: Fli
       role: "combobox",
       "aria-controls": "flight-search-route-listbox",
       "aria-autocomplete": "list",
-      "aria-label": "Live flights to or from an airport (name, IATA or ICAO code)",
+      "aria-label": "Airport and its live flights (name, IATA or ICAO code)",
     },
     listboxId: "flight-search-route-listbox",
     optionIdPrefix: "flight-search-route-option",
-    search: searchFlightsByAirport,
+    search: searchByAirport,
+    airportNames: true,
+    minLength: 2, // one letter matches most airports; the server's minimum too (AirportController)
+    status,
     attach,
-    onChoose,
+    ...choice,
     onEscape,
   });
 }
@@ -111,6 +126,43 @@ async function runSearch(query: ScheduleQuery): Promise<{ rows: ScheduledFlight[
   return { rows, live: hits, error: searchError(schedule, live, rows, hits) };
 }
 
+/** The backend refuses a longer query. */
+const MAX_FLIGHT_QUERY = 64;
+/** Few enough that the Search button below stays in reach. */
+const MAX_SUGGESTIONS = 5;
+
+/**
+ * The flight-number field, suggesting live planes whose callsign contains the
+ * text. In-memory on the backend (/api/flights/search), debounced by the
+ * SearchBox; the schedule boards are asked only when the form is submitted.
+ * It stays a plain text field to assistive tech, with a list it controls.
+ */
+function flightSuggestBox(status: HTMLElement, attach: (list: HTMLElement) => void, onChoose: (p: FlightPosition) => void, onEscape: () => void): SearchBox {
+  return new SearchBox({
+    inputAttrs: {
+      type: "text",
+      inputMode: "search",
+      className: "flight-search-input",
+      placeholder: "Flight number",
+      maxlength: String(MAX_FLIGHT_QUERY),
+      autocomplete: "off",
+      "aria-label": "Flight number",
+      "aria-autocomplete": "list",
+      "aria-controls": "flight-suggestions",
+    },
+    listboxId: "flight-suggestions",
+    optionIdPrefix: "flight-suggestion",
+    suggestOnly: true,
+    search: async (q) => (await searchFlights(q.toUpperCase())).slice(0, MAX_SUGGESTIONS),
+    // The backend's own rule (LiveStateStore.searchByCallsign).
+    matches: (p, q) => (p.callsign ?? "").toUpperCase().includes(q.toUpperCase()),
+    status,
+    attach,
+    onChoose,
+    onEscape,
+  });
+}
+
 /**
  * The one search panel, behind the magnifier button (always shown inline on
  * desktop). A flight number, or a From/To route, searches the Swedavia
@@ -144,13 +196,9 @@ export function mount(root: HTMLElement, store: AppStore): () => void {
   let pendingScrollKey: string | null = null;
 
   const today = new Date().toLocaleDateString("sv-SE", { timeZone: "Europe/Stockholm" });
-  const flightInput = h("input", {
-    type: "text",
-    inputMode: "search",
-    className: "flight-search-input",
-    placeholder: "Flight no., e.g. SK143",
-    "aria-label": "Flight number",
-  });
+  const boxStatus = h("p", { className: "visually-hidden", role: "status" }); // one live region for both boxes
+  const flightBox = flightSuggestBox(boxStatus, (list) => flightInput.after(list), chooseLive, onEscape);
+  const flightInput = flightBox.input;
   const fromInput = h("input", { type: "text", className: "flight-search-from", placeholder: "From: LHR", "aria-label": "From airports" });
   const toInput = h("input", { type: "text", className: "flight-search-to", placeholder: "To: ARN", "aria-label": "To airports" });
   const dateInput = h("input", { type: "date", className: "flight-search-date", value: today, "aria-label": "Date" });
@@ -162,12 +210,22 @@ export function mount(root: HTMLElement, store: AppStore): () => void {
     if (isPhone()) closeControlPanel("search");
   }
 
-  function chooseLive(p: FlightPosition): void {
+  function clearBoxes(): void {
+    flightBox.close();
     airportBox.reset();
     airportBox.input.value = "";
     airportBox.render();
     closeOnPhone();
+  }
+
+  function chooseLive(p: FlightPosition): void {
+    clearBoxes();
     store.get("selectAircraft")(p);
+  }
+
+  function chooseAirport(ap: AirportSelection): void {
+    clearBoxes();
+    store.get("selectAirport")(ap);
   }
 
   function watch(f: ScheduledFlight): void {
@@ -185,6 +243,7 @@ export function mount(root: HTMLElement, store: AppStore): () => void {
   }
 
   async function search(): Promise<void> {
+    flightBox.close(); // the hits below answer the same text
     const query = searchQuery({ flight: flightInput.value.trim(), from: fromInput.value.trim(), to: toInput.value.trim(), date: dateInput.value });
     if (!query) {
       message = "Enter a flight number, or both From and To";
@@ -212,7 +271,7 @@ export function mount(root: HTMLElement, store: AppStore): () => void {
   // One element from mount whose text changes (#421): a live region inserted with its text is often missed.
   const messageEl = h("p", { className: "flight-search-message", role: "status" });
   const hits = h("div"); // rebuilt after a search or a watch change (the form keeps focus)
-  const airportBox = airportSearchBox((list) => airportEl.appendChild(list), chooseLive, onEscape);
+  const airportBox = airportSearchBox(boxStatus, (list) => airportEl.appendChild(list), { onChoose: chooseLive, onChooseAirport: chooseAirport }, onEscape);
   const airportEl = h("div", { className: "flight-search-airport" }, airportBox.input);
   const watchedEl = h("div", { className: "flight-search-watched" });
   const eyebrow = h("span", { className: "flight-search-eyebrow" }, "Query // Flight No.");
@@ -233,13 +292,22 @@ export function mount(root: HTMLElement, store: AppStore): () => void {
     hits,
     watchedEl,
     airportEl,
-    airportBox.status,
+    boxStatus,
   );
   const container = h("div", { className: "flight-search" }, fab, panel);
 
+  /** Escape takes the suggestions first, then the panel. */
   function onEscape(): void {
+    if (flightBox.showing) return flightBox.close();
+    if (!open && airportBox.showing) return airportBox.close(); // desktop, where the panel itself stays
     closeControlPanel("search");
   }
+
+  // On to another field: the suggestions are done with. Not on the Search
+  // button, which would move from under the pointer pressing it.
+  form.addEventListener("focusin", (e) => {
+    if (e.target !== flightInput && e.target instanceof HTMLInputElement) flightBox.leave();
+  });
 
   // --- render: the shell, the hits and the watch list each only when their own
   // state changed, so a background poll or a selection never rebuilds (and drops
@@ -323,7 +391,7 @@ export function mount(root: HTMLElement, store: AppStore): () => void {
     const modal = open && isPhone();
     if (modal && !trap) {
       for (const [name, value] of Object.entries(PANEL_MODAL_ATTRS)) panel.setAttribute(name, value);
-      trap = activateModal(panel, { onEscape: () => closeControlPanel("search"), returnTo: fab });
+      trap = activateModal(panel, { onEscape, returnTo: fab });
     } else if (!modal && trap) {
       trap.release();
       trap = null;
@@ -354,13 +422,18 @@ export function mount(root: HTMLElement, store: AppStore): () => void {
 
   /** The one place the open state is written; it goes through the shared stack so another panel never stays open underneath. */
   function setOpen(next: boolean): void {
+    if (!next) {
+      airportBox.open = false;
+      if (open) flightBox.leave();
+      else flightBox.close(); // desktop: the field is still there, maybe focused
+    }
     open = next;
-    if (!next) airportBox.open = false;
     renderShell();
   }
 
-  // A tap outside on desktop drops the airport dropdown (the stack closes the phone overlay).
+  // A tap outside on desktop drops both dropdowns (the stack closes the phone overlay).
   const removePointerDown = onPointerDownOutside(container, () => {
+    if (flightBox.showing) flightBox.leave();
     if (open || !airportBox.open) return;
     airportBox.open = false;
     airportBox.render();
@@ -406,6 +479,7 @@ export function mount(root: HTMLElement, store: AppStore): () => void {
     compact.removeEventListener("change", placeWatched);
     removePointerDown();
     airportBox.dispose();
+    flightBox.dispose();
     trap?.release();
     trap = null;
     container.remove();

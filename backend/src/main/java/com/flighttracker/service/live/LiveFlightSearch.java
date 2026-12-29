@@ -1,5 +1,6 @@
 package com.flighttracker.service.live;
 
+import com.flighttracker.dto.LiveFlight;
 import com.flighttracker.model.FlightPosition;
 import com.flighttracker.repository.AirportRepository;
 import com.flighttracker.service.enrichment.AircraftEnrichmentService;
@@ -45,8 +46,8 @@ public class LiveFlightSearch {
      * non-empty), ranked by LiveStateStore.searchByCallsign. Positions are
      * EstimatorAgent's current estimate, like every other LiveStateStore read.
      */
-    public List<FlightPosition> byCallsign(String callsign, Instant staleAirborneCutoff, Instant landedCutoff) {
-        return liveStateStore.searchByCallsign(callsign, staleAirborneCutoff, landedCutoff, RESULT_LIMIT);
+    public List<LiveFlight> byCallsign(String callsign, Instant staleAirborneCutoff, Instant landedCutoff) {
+        return withRoutes(liveStateStore.searchByCallsign(callsign, staleAirborneCutoff, landedCutoff, RESULT_LIMIT));
     }
 
     /**
@@ -60,7 +61,7 @@ public class LiveFlightSearch {
      * keeps filled for every live callsign). Ordered by callsign ascending,
      * nulls last (no prefix-match ranking here, unlike byCallsign).
      */
-    public List<FlightPosition> byAirport(String pattern, Instant staleAirborneCutoff, Instant landedCutoff) {
+    public List<LiveFlight> byAirport(String pattern, Instant staleAirborneCutoff, Instant landedCutoff) {
         String trimmed = pattern.trim();
         // An exact 3-letter or 4-alphanum code resolves to that airport
         // only — no substring match on names — so "ARN" finds ESSA and
@@ -71,7 +72,7 @@ public class LiveFlightSearch {
                 Set<String> codes = Set.of(exactIcao.get());
                 List<LiveAircraft> candidates = liveStateStore.liveAircraft(staleAirborneCutoff, landedCutoff);
                 if (candidates.isEmpty()) return List.of();
-                return candidates.stream()
+                return withRoutes(candidates.stream()
                         .filter(live -> enrichmentService.knownRoute(live.icao24(), live.callsign())
                                 .filter(route -> matchesCode(route.originAirport(), codes)
                                         || matchesCode(route.destinationAirport(), codes))
@@ -79,7 +80,7 @@ public class LiveFlightSearch {
                         .sorted(BY_CALLSIGN_NULLS_LAST)
                         .limit(RESULT_LIMIT)
                         .map(LiveFlightSearch::toFlightPosition)
-                        .toList();
+                        .toList());
             }
         }
 
@@ -88,12 +89,22 @@ public class LiveFlightSearch {
         List<LiveAircraft> candidates = liveStateStore.liveAircraft(staleAirborneCutoff, landedCutoff);
         if (candidates.isEmpty()) return List.of();
 
-        return candidates.stream()
+        return withRoutes(candidates.stream()
                 .filter(live -> flies(live, needle, matchingCodes))
                 .sorted(BY_CALLSIGN_NULLS_LAST)
                 .limit(RESULT_LIMIT)
                 .map(LiveFlightSearch::toFlightPosition)
-                .toList();
+                .toList());
+    }
+
+    /** Each result with the route already known for its flight; nothing here calls out. */
+    private List<LiveFlight> withRoutes(List<FlightPosition> positions) {
+        AirportNames names = new AirportNames(airportRepository);
+        return positions.stream().map(p -> enrichmentService.knownRoute(p.icao24(), p.callsign())
+                .map(r -> new LiveFlight(p,
+                        r.originAirport(), names.iata(r.originAirport()), names.name(r.originAirport(), r.originAirportName()),
+                        r.destinationAirport(), names.iata(r.destinationAirport()), names.name(r.destinationAirport(), r.destinationAirportName())))
+                .orElseGet(() -> new LiveFlight(p, null, null, null, null, null, null))).toList();
     }
 
     private static boolean isExactCode(String s) {

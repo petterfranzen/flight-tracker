@@ -1,3 +1,5 @@
+import type { AppStore } from "../state/appState";
+import { saveUnits, UNIT_CHOICES } from "../units";
 import { h } from "./h";
 import { activateModal, isPhone, type ModalHandle } from "./a11y";
 import { closeControlPanel, registerControlPanel, toggleControlPanel } from "./controlStack";
@@ -13,15 +15,37 @@ function infoIcon(): SVGElement {
   return svg;
 }
 
+/** Which units the aircraft details use: applied at once, kept on this device (units.ts). */
+function unitsChoice(store: AppStore): HTMLElement {
+  return h(
+    "fieldset",
+    { className: "map-legend-units-choice" },
+    h("legend", null, "Units"),
+    ...UNIT_CHOICES.map(({ units, label }) => {
+      const input = h("input", {
+        type: "radio",
+        name: "units",
+        value: units,
+        onChange: () => {
+          store.set("units", units);
+          saveUnits(units);
+        },
+      });
+      input.checked = store.get("units") === units;
+      return h("label", null, input, label);
+    }),
+  );
+}
+
 /**
  * Static swatch key for the marks on the map that aren't self-evident.
  * Collapsible (mobile FAB pattern like FlightSearch/FavoritesPanel) —
  * purely informational, so defaulting closed costs nothing a first-time
- * user can't get back with one tap. Local, ephemeral `open` state — this
- * is the one piece of UI in the app with no reason to live in the shared
- * store (nothing else reads it).
+ * user can't get back with one tap. Its `open` state is local and
+ * ephemeral (nothing else reads it). The units choice lives here too: the
+ * dossier reads it from the store.
  */
-export function mount(root: HTMLElement): () => void {
+export function mount(root: HTMLElement, store: AppStore): () => void {
   let open = false;
   // The phone panel is modal (a11y.ts): Tab stays inside it, Escape closes it,
   // focus returns to the FAB. Desktop renders the list inline, not modal.
@@ -48,6 +72,7 @@ export function mount(root: HTMLElement): () => void {
     h("li", { className: "map-legend-row" }, h("span", { className: "map-legend-swatch map-legend-swatch--watched" }), "Watched"),
     h("li", { className: "map-legend-row" }, h("span", { className: "map-legend-swatch map-legend-swatch--selected" }), "Tracked / selected"),
     h("li", { className: "map-legend-row" }, h("span", { className: "map-legend-swatch map-legend-swatch--airport" }), "Airport"),
+    h("li", { className: "map-legend-units" }, unitsChoice(store)),
     h("li", { className: "map-legend-row" }, h("a", { className: "map-legend-privacy", href: "/privacy" }, "Privacy")),
   );
 

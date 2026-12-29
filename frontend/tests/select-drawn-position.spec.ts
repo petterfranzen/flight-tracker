@@ -82,26 +82,17 @@ function coverageLost(observedAtMs: number, at: { lat: number; lon: number }): T
 
 const settled = (page: Page) => expect.poll(() => withMap(page, (m) => m.isMoving()), { timeout: 10_000 }).toBe(false);
 const camera = (page: Page) => withMap(page, (map) => ({ ...map.getCenter(), zoom: map.getZoom() }));
+/** The zoom a selection flies to for a plane on the ground (GROUND_SELECTED_ZOOM in src/map/map.ts). */
+const GROUND_ZOOM = 16;
 /**
- * The camera once it has stopped changing *on its own* — the selection's fly-to, the
- * mobile sheet mounting and panning to keep the marker above it. Sampling until two
- * readings agree is a wait for state: the selection's own move is not the pan under
- * test, and a baseline taken mid-move would read the app's own camera work as one.
+ * The camera once the selection's own flight has landed. "Not moving" alone is not enough:
+ * the flight waits for a fresh position, so the map also stands still *before* it, and a
+ * baseline taken there reads the flight itself as the move under test.
  */
-async function settleCamera(page: Page) {
-  let last = await camera(page);
-  await expect
-    .poll(
-      async () => {
-        const now = await camera(page);
-        const quiet = Math.abs(now.lat - last.lat) < 1e-7 && Math.abs(now.lon - last.lon) < 1e-7 && Math.abs(now.zoom - last.zoom) < 1e-7;
-        last = now;
-        return quiet;
-      },
-      { timeout: 20_000 },
-    )
-    .toBe(true);
-  return last;
+async function framedCamera(page: Page) {
+  await expect.poll(async () => (await camera(page)).zoom, { timeout: 20_000 }).toBeCloseTo(GROUND_ZOOM, 6);
+  await settled(page);
+  return camera(page);
 }
 const selectedPlane = async (page: Page) => (await renderedPlanes(page)).find((p) => p.icao24 === ICAO && p.selected);
 
@@ -159,7 +150,7 @@ test.describe("selecting a plane centres on the drawn point", () => {
     let release!: () => void;
     const holdStatus = new Promise<void>((r) => (release = r));
     await open(page, { lastReportMs: last, status: atGate(last), holdStatus });
-    await settled(page);
+    await framedCamera(page);
 
     const box = (await page.locator(".map-container").boundingBox())!;
     const x = box.x + box.width / 2;
@@ -228,7 +219,7 @@ test.describe("selecting a plane centres on the drawn point", () => {
     await expect.poll(async () => (await selectedPlane(page)) !== undefined, { timeout: 10_000 }).toBe(true);
     const focusButton = page.locator(".details-panel-focus-toggle"); // the app's own "it left the view"
     await expect(focusButton).toHaveCount(0);
-    const before = await settleCamera(page);
+    const before = await framedCamera(page);
 
     // The next report, ~6 km away: an ordinary position tick, and createFollowSelected's
     // "an ordinary position tick does not recenter" is what must hold here.

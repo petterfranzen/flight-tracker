@@ -1,4 +1,5 @@
 import type { AircraftDossier, SelectedPosition, TrackStatus } from "../types/flight";
+import { formatAltitude, formatSpeed, formatVerticalRate, type Units } from "../units";
 import { h, clear } from "./h";
 
 /** Formatting and the status line for dossierPanel.ts: no store, no panel state. */
@@ -169,13 +170,6 @@ export function writeUpdatedLine(el: HTMLElement, { observedAt, nowMs, staleExpl
   el.append(stale ? "⚠ " : "", `Last updated ${formatAgo(observedAt, nowMs)}`, stale ? staleSuffix(staleExplanation, status) : "");
 }
 
-export function formatVerticalRate(ms: number): string {
-  const rounded = Math.round(ms * 10) / 10;
-  // Normalise -0 (e.g. -0.04 rounds to -0) so level flight reads "+0.0".
-  const value = rounded === 0 ? 0 : rounded;
-  return `${value >= 0 ? "+" : ""}${value.toFixed(1)} m/s`;
-}
-
 const LANDED_STATES = new Set<TrackStatus["state"]>(["LANDED_INFERRED", "LANDED_CONFIRMED", "AT_GATE"]);
 
 interface FieldContext {
@@ -185,17 +179,18 @@ interface FieldContext {
   over: boolean;
   stale: boolean;
   onGround: boolean;
+  units: Units;
 }
 
 // Speed, climb and ETA describe a flight in progress. Once it has landed
 // (or sits on the ground with nothing heard for a while) the last airborne
 // values are history, not its state: "—". Stale but still flying, they are
 // shown as what they were at the last report.
-export function fieldContext(pos: SelectedPosition, dossier: AircraftDossier | null, status: TrackStatus | null, stale: boolean): FieldContext {
+export function fieldContext(pos: SelectedPosition, dossier: AircraftDossier | null, status: TrackStatus | null, stale: boolean, units: Units): FieldContext {
   const landed = status != null && LANDED_STATES.has(status.state);
   const over = landed || (stale && Boolean(pos.onGround));
   const onGround = over || Boolean(pos.onGround) || status?.state === "ON_GROUND";
-  return { pos, dossier, over, stale, onGround };
+  return { pos, dossier, over, stale, onGround, units };
 }
 
 function motion(ctx: FieldContext, text: string | null): string {
@@ -225,13 +220,13 @@ const AIRCRAFT_FIELDS: FieldSpec[] = [
   // Clamped at 0: barometric altitude reads a few meters negative on the
   // ground fairly often (sensor noise), and "-23 m" for a parked
   // aircraft reads as a bug, not as a precision artifact.
-  { label: "Altitude", value: ({ pos }) => orDash(pos.altitudeM, (m) => `${Math.round(Math.max(0, m))} m`) },
+  { label: "Altitude", value: ({ pos, units }) => orDash(pos.altitudeM, (m) => formatAltitude(Math.max(0, m), units)) },
   // Never below zero: that's a barometric reading on a high-pressure day, not a cruise.
-  { label: "Cruising altitude", value: ({ dossier }) => orDash(dossier?.cruisingAltitudeM, (m) => (m > 0 ? `${Math.round(m)} m` : "—")) },
-  { label: "Speed", value: (ctx) => motion(ctx, orNull(ctx.pos.velocityMs, (v) => `${Math.round(v * 3.6)} km/h`)) },
+  { label: "Cruising altitude", value: ({ dossier, units }) => orDash(dossier?.cruisingAltitudeM, (m) => (m > 0 ? formatAltitude(m, units) : "—")) },
+  { label: "Speed", value: (ctx) => motion(ctx, orNull(ctx.pos.velocityMs, (v) => formatSpeed(v, ctx.units))) },
   // Signed, not just magnitude: the sign is the only thing that says
   // climbing vs. descending. Level flight reads "+0.0 m/s", not a bare 0.
-  { label: "Vertical rate", value: (ctx) => motion(ctx, orNull(ctx.pos.verticalRateMs, formatVerticalRate)) },
+  { label: "Vertical rate", value: (ctx) => motion(ctx, orNull(ctx.pos.verticalRateMs, (v) => formatVerticalRate(v, ctx.units))) },
   { label: "Flight time", value: ({ dossier }) => orDash(dossier?.flightMinutes, formatDurationMinutes) },
   { label: "ETA", value: (ctx) => (ctx.onGround ? "—" : motion(ctx, orNull(ctx.dossier?.etaMinutes, formatDurationMinutes))) },
 ];

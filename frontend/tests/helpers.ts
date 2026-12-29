@@ -123,6 +123,11 @@ export async function mockFlightApi(
   // The coverage-gap status (fetchFlightStatus): unknown aircraft (404) unless a test registers its own route.
   await page.route("**/api/flights/*/status", (route: Route) => route.fulfill({ status: 404, json: null }));
 
+  // The open airport's details and flights: unknown (404) unless a test registers its own route.
+  await page.route(/\/api\/airports\/(info|flights)\b/, (route: Route) => route.fulfill({ status: 404, json: null }));
+  // The airport box's own airport row: none unless a test serves one.
+  await page.route("**/api/airports/search*", (route: Route) => route.fulfill({ json: [] }));
+
   await page.route("**/api/aircraft/*", (route: Route) => route.fulfill({ status: 404, json: null }));
   await page.route("**/api/agents/status", (route: Route) => route.fulfill({ json: { active: false, secondsRemaining: 0 } }));
   // The window is closed (above), so page load reopens it. Unmocked, this went

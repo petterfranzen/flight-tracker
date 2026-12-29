@@ -5,8 +5,8 @@ import { DEV_URL } from "./ports";
 // #85: installability. These are the checks Chrome's install criteria and
 // Lighthouse's installable audit read, kept hermetic: the dev server serves
 // public/manifest.json and public/icons/ exactly as the jar serves them from
-// static/ in production. The worker's own "caches nothing" rule is asserted
-// too, because that is what makes a deploy's fix reach a phone.
+// static/ in production. What the worker keeps in a real build is
+// offline-shell.spec.ts; here it must keep nothing.
 
 test.describe("PWA installability", () => {
   // Booting the MapLibre app in the headless software renderer takes ~15 s,
@@ -65,18 +65,21 @@ test.describe("PWA installability", () => {
     expect(viewport).not.toMatch(/user-scalable\s*=\s*(no|0)/i);
   });
 
-  test("the worker registers and caches nothing", async ({ page }) => {
+  test("the worker registers, and keeps nothing on the dev server", async ({ page }) => {
     await mockFlightApi(page);
     await page.goto("/");
 
-    const state = await page.evaluate(async () => {
+    const scope = await page.evaluate(async () => {
       const registration = await navigator.serviceWorker.ready;
-      return { scope: registration.scope, active: registration.active?.state ?? null };
+      return registration.scope;
     });
-    expect(state.scope).toBe(`${DEV_URL}/`);
-    expect(state.active).toBe("activated");
+    expect(scope).toBe(`${DEV_URL}/`);
+    // `ready` settles while the worker is still activating.
+    await expect
+      .poll(() => page.evaluate(async () => (await navigator.serviceWorker.getRegistration())?.active?.state))
+      .toBe("activated");
 
-    // The worker's contract: no cache, so no stale shell can survive a deploy.
+    // A kept copy here would hide edits; the file list is written by the build only.
     expect(await page.evaluate(() => caches.keys())).toEqual([]);
   });
 

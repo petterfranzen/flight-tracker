@@ -74,10 +74,20 @@ public class ProfileSessions {
 
     /** Starts a session for the profile and returns its token, which is not kept here. */
     public String start(Profile profile) {
+        return replace(null, profile);
+    }
+
+    /**
+     * Starts a session for the profile and ends the one {@code previousToken} belongs to, if
+     * any. Both happen or neither does: when the new session cannot be stored, the previous
+     * one still signs its profile in.
+     */
+    public String replace(String previousToken, Profile profile) {
         String token = newToken();
         String idHash = hash(token);
         // Writes only, never a read first (see ProfileService.merge).
         transactionTemplate.executeWithoutResult(status -> {
+            end(previousToken);
             sessions.insert(idHash, profile.id(), clock.instant());
             sessions.deleteAllBut(idHash, profile.id(), MAX_PER_PROFILE);
         });

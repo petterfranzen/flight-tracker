@@ -1,7 +1,13 @@
-import type { FlightPosition } from "../types/flight";
+import type { AirportSelection, LiveFlight } from "../types/flight";
+import { routeCodes, routeNames } from "./routeText";
 import { h, clear, type Attrs } from "./h";
 
 const DEBOUNCE_MS = 250;
+
+/** A row of the list: a flight, or (the airport box's first row) the airport itself. */
+export type SearchResult = LiveFlight | AirportSelection;
+
+const isFlight = (r: SearchResult): r is LiveFlight => "icao24" in r;
 
 /** The configuration of a SearchBox (the flight-search panel's airport box). */
 export interface SearchBoxConfig {
@@ -10,11 +16,27 @@ export interface SearchBoxConfig {
   listboxId: string;
   /** Result rows get the ids `<optionIdPrefix>-<index>`. */
   optionIdPrefix: string;
-  search: (query: string) => Promise<FlightPosition[]>;
+  search: (query: string) => Promise<SearchResult[]>;
+  /** A stable, visually hidden live region for "Searching…" / "No matching flights" / "3 suggestions"; the owner puts it in the document once. */
+  status: HTMLElement;
   /** Puts the results list in the document; called when it opens while detached. */
   attach: (list: HTMLElement) => void;
-  onChoose: (p: FlightPosition) => void;
+  onChoose: (p: LiveFlight) => void;
+  /** Picking an airport row; needed where `search` returns one. */
+  onChooseAirport?: (ap: AirportSelection) => void;
   onEscape: () => void;
+  /**
+   * The input is a form field that also works on its own: the list only
+   * suggests. Nothing is preselected (Enter submits the form unless the arrow
+   * keys picked a row), and it is shown only when there is something in it.
+   */
+  suggestOnly?: boolean;
+  /** Rows also spell out the airports of the route, on a line of their own. */
+  airportNames?: boolean;
+  /** Fewer characters than this are not searched for, and open no list (default 1). */
+  minLength?: number;
+  /** Whether a flight still answers the text being typed: the others go at once, not when the new results arrive. */
+  matches?: (p: LiveFlight, query: string) => boolean;
 }
 
 const ARROW_STEP: ReadonlyMap<string, number> = new Map([
@@ -22,12 +44,16 @@ const ARROW_STEP: ReadonlyMap<string, number> = new Map([
   ["ArrowUp", -1],
 ]);
 
-function resultLabel(p: FlightPosition): string {
+function resultLabel(p: LiveFlight): string {
   return p.callsign?.trim() || p.icao24.toUpperCase();
 }
 
+function airportCells(ap: AirportSelection): HTMLElement[] {
+  return [h("span", { className: "flight-search-callsign" }, ap.name), h("span", { className: "flight-search-route" }, ap.code)];
+}
+
 function setActiveRow(listEl: HTMLElement, activeIdx: number): void {
-  Array.from(listEl.children).forEach((child, i) => {
+  listEl.querySelectorAll("[role=option]").forEach((child, i) => {
     const isActive = i === activeIdx;
     child.classList.toggle("flight-search-option--active", isActive);
     child.setAttribute("aria-selected", String(isActive));
@@ -35,7 +61,7 @@ function setActiveRow(listEl: HTMLElement, activeIdx: number): void {
 }
 
 // The visible row in the dropdown. Screen readers hear the same text from
-// SearchBox.status instead: a live region inserted together with its text
+// SearchBoxConfig.status instead: a live region inserted together with its text
 // (this row is rebuilt on every render) is not reliably announced (#421).
 function statusRow(text: string): HTMLElement {
   return h("li", { className: "flight-search-status", "aria-hidden": "true" }, text);
@@ -44,21 +70,21 @@ function statusRow(text: string): HTMLElement {
 /**
  * One combobox of the flight-search panel: a text input, its debounced
  * query, and the results listbox with keyboard navigation. The airport box
- * is one; the flight-number field is a form instead (it searches the
- * schedule on submit, see flightSearch.ts).
+ * is one; the flight-number field is another, as suggestions only: its form
+ * searches the schedule on submit (see flightSearch.ts).
  */
 export class SearchBox {
   readonly input: HTMLInputElement;
   readonly list: HTMLElement;
-  /** A stable, visually hidden live region for "Searching…" / "No matching flights"; the owner puts it in the document once. */
-  readonly status: HTMLElement = h("p", { className: "visually-hidden", role: "status" });
   query = "";
   open = false;
-  private results: FlightPosition[] = [];
+  private results: SearchResult[] = [];
   private loading = false;
   private activeIndex = -1;
   private requestSeq = 0;
   private debounceTimer: ReturnType<typeof setTimeout> | null = null;
+  /** Closed only because the user went elsewhere (`leave`): the next focus asks again. */
+  private left = false;
 
   constructor(private readonly config: SearchBoxConfig) {
     this.list = h("ul", { className: "flight-search-results", role: "listbox", id: config.listboxId });
@@ -71,7 +97,8 @@ export class SearchBox {
     });
     this.input.addEventListener("focus", () => {
       this.open = true;
-      this.render();
+      if (this.left) this.runQuery();
+      else this.render();
     });
     this.input.addEventListener("keydown", (e) => this.onKeydown(e));
   }
@@ -84,6 +111,37 @@ export class SearchBox {
     this.activeIndex = -1;
   }
 
+  /** Closes the list and drops a query still on its way; the text stays. */
+  close(): void {
+    if (this.debounceTimer) clearTimeout(this.debounceTimer);
+    this.requestSeq++;
+    this.left = false;
+    this.loading = false;
+    this.results = [];
+    this.open = false;
+    this.activeIndex = -1;
+    this.render();
+  }
+
+  /**
+   * `close`, but coming back to the field brings the suggestions back. Not
+   * after Escape, a search or a pick: the browser also refocuses the field
+   * when its window does, and the list would open again by itself.
+   */
+  leave(): void {
+    this.close();
+    this.left = true;
+  }
+
+  /** The list is on screen. */
+  get showing(): boolean {
+    return this.open && this.searchable(this.query.trim()) && (!this.config.suggestOnly || this.results.length > 0);
+  }
+
+  private searchable(trimmed: string): boolean {
+    return trimmed.length >= (this.config.minLength ?? 1);
+  }
+
   /** Writes the query back to the input if something else changed it. */
   syncInput(): void {
     if (this.input.value !== this.query) this.input.value = this.query;
@@ -94,20 +152,28 @@ export class SearchBox {
   }
 
   render(): void {
-    const showDropdown = this.open && this.query.trim().length > 0;
+    const showDropdown = this.showing;
     clear(this.list);
     if (showDropdown) this.fillList();
     else this.list.remove();
     this.syncStatus(showDropdown);
-    this.input.setAttribute("aria-expanded", String(showDropdown));
+    // aria-expanded belongs to a combobox; a plain text field has none.
+    if (!this.config.suggestOnly) this.input.setAttribute("aria-expanded", String(showDropdown));
     if (this.activeIndex >= 0 && showDropdown) this.input.setAttribute("aria-activedescendant", this.optionId(this.activeIndex));
     else this.input.removeAttribute("aria-activedescendant");
   }
 
   /** The hidden live region (#421): only its text changes, so it is announced. Empty while the dropdown is closed. */
   private syncStatus(showDropdown: boolean): void {
-    const statusText = (showDropdown && this.statusText()) || "";
-    if (this.status.textContent !== statusText) this.status.textContent = statusText;
+    const statusText = (showDropdown && (this.statusText() ?? this.suggestionCount())) || "";
+    const { status } = this.config;
+    if (status.textContent !== statusText) status.textContent = statusText;
+  }
+
+  /** Suggestions come unasked beside a plain text field, so their arrival is announced. */
+  private suggestionCount(): string {
+    if (!this.config.suggestOnly) return "";
+    return this.results.length === 1 ? "1 suggestion" : `${this.results.length} suggestions`;
   }
 
   private optionId(i: number): string {
@@ -118,8 +184,14 @@ export class SearchBox {
     if (this.debounceTimer) clearTimeout(this.debounceTimer);
     const trimmed = this.query.trim();
     const seq = ++this.requestSeq;
-    this.loading = trimmed.length > 0;
+    this.left = false;
+    this.loading = this.searchable(trimmed);
     if (!this.loading) this.results = [];
+    // Rows of the previous text stay until the new ones arrive, as far as they
+    // answer the new text too, but none stays picked.
+    const { matches } = this.config;
+    if (matches) this.results = this.results.filter((r) => isFlight(r) && matches(r, trimmed));
+    if (this.config.suggestOnly) this.activeIndex = -1;
     this.render();
     if (this.loading) this.debounceTimer = setTimeout(() => this.fetchResults(trimmed, seq), DEBOUNCE_MS);
   }
@@ -136,10 +208,11 @@ export class SearchBox {
   }
 
   /** Takes a response, unless a newer query has been sent since. */
-  private setResults(seq: number, list: FlightPosition[]): void {
+  private setResults(seq: number, list: SearchResult[]): void {
     if (seq !== this.requestSeq) return;
     this.results = list;
-    this.activeIndex = list.length > 0 ? 0 : -1;
+    this.list.scrollTop = 0;
+    this.activeIndex = list.length > 0 && !this.config.suggestOnly ? 0 : -1;
   }
 
   private onKeydown(e: KeyboardEvent): void {
@@ -149,30 +222,46 @@ export class SearchBox {
     }
     if (!this.open || this.results.length === 0) return;
     if (e.key === "Enter") {
+      if (this.config.suggestOnly && this.activeIndex < 0) return; // the form's submit
       e.preventDefault();
-      this.config.onChoose(this.results[this.activeIndex] ?? this.results[0]);
+      this.choose(this.results[this.activeIndex] ?? this.results[0]);
       return;
     }
     const step = ARROW_STEP.get(e.key);
     if (step === undefined) return;
     e.preventDefault();
-    this.activeIndex = (this.activeIndex + step + this.results.length) % this.results.length;
-    this.render();
+    const from = this.activeIndex < 0 && step < 0 ? 0 : this.activeIndex; // up from no row: the last one
+    this.activate((from + step + this.results.length) % this.results.length);
+    // The list scrolls: the picked row must be on screen, Enter opens it.
+    this.list.children[this.activeIndex]?.scrollIntoView({ block: "nearest" });
+  }
+
+  private choose(r: SearchResult): void {
+    if (isFlight(r)) this.config.onChoose(r);
+    else this.config.onChooseAirport?.(r);
+  }
+
+  /** Marks a row as the picked one, on the rows that are there. */
+  private activate(i: number): void {
+    this.activeIndex = i;
+    setActiveRow(this.list, i);
+    this.input.setAttribute("aria-activedescendant", this.optionId(i));
   }
 
   private fillList(): void {
     if (!this.list.parentElement) this.config.attach(this.list);
+    this.results.forEach((r, i) => this.list.append(this.resultRow(r, i)));
     const status = this.statusText();
     if (status) this.list.append(statusRow(status));
-    this.results.forEach((p, i) => this.list.append(this.resultRow(p, i)));
   }
 
+  /** What to say when there is no flight to list; an airport row may still stand above it. */
   private statusText(): string | null {
-    if (this.results.length > 0) return null;
+    if (this.results.some(isFlight)) return null;
     return this.loading ? "Searching…" : "No matching flights";
   }
 
-  private resultRow(p: FlightPosition, i: number): HTMLElement {
+  private resultRow(r: SearchResult, i: number): HTMLElement {
     const active = i === this.activeIndex;
     return h(
       "li",
@@ -189,16 +278,25 @@ export class SearchBox {
         // synthetic in-page click always reached `choose`; a real
         // Playwright `.click()` on this same element never did, until this
         // handler stopped rebuilding the list on every hover).
-        onMouseenter: () => {
-          this.activeIndex = i;
-          setActiveRow(this.list, i);
-          this.input.setAttribute("aria-activedescendant", this.optionId(i));
+        // On mousemove, not mouseenter: the arrow keys scroll the list, and a
+        // row passing under a resting pointer must not take the pick.
+        onMousemove: () => {
+          if (this.activeIndex !== i) this.activate(i);
         },
         onMousedown: (e: MouseEvent) => e.preventDefault(),
-        onClick: () => this.config.onChoose(p),
+        onClick: () => this.choose(r),
       },
-      h("span", { className: "flight-search-callsign" }, resultLabel(p)),
-      h("span", { className: "flight-search-icao" }, p.icao24.toUpperCase()),
+      ...(isFlight(r) ? this.flightCells(r) : airportCells(r)),
     );
+  }
+
+  private flightCells(p: LiveFlight): (HTMLElement | null)[] {
+    const route = routeCodes(p);
+    const names = this.config.airportNames ? routeNames(p) : null;
+    return [
+      h("span", { className: "flight-search-callsign" }, resultLabel(p)),
+      route ? h("span", { className: "flight-search-route" }, route) : h("span", { className: "flight-search-icao" }, p.icao24.toUpperCase()),
+      names ? h("span", { className: "flight-search-airports" }, names) : null,
+    ];
   }
 }

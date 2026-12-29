@@ -70,6 +70,16 @@
   font-size: 11px;
 }
 
+.flight-search-route { color: var(--color-text); font-variant-numeric: tabular-nums; }
+/* The airports spelled out, on a line of their own. */
+.flight-search-option:has(.flight-search-airports) { flex-wrap: wrap; row-gap: 2px; }
+.flight-search-airports {
+  flex-basis: 100%;
+  font-size: 11px;
+  color: var(--color-text-muted);
+  overflow-wrap: anywhere;
+}
+
 /* Desktop: hidden entirely — the panel below is always visible there as a
    card, there's nothing to expand. Mobile shows this instead of the panel by
    default (see the media query below). */
@@ -157,7 +167,7 @@
   .flight-search-input { min-height: 44px; }
   /* ...and for the airport results and the overlay's close button, which are
      otherwise sized by their 13px text. */
-  .flight-search-option { min-height: 44px; }
+  .flight-search-option { box-sizing: border-box; min-height: 44px; align-items: center; }
   .flight-search-panel-close { min-height: 44px; min-width: 44px; }
 }
 
@@ -174,6 +184,11 @@
     /* Less in a window too low for the open lists below it. */
     min-height: max(56px, min(160px, calc(100vh - 480px)));
   }
+  /* With a list of suggestions or results showing, the search is what is being
+     used: the open legend and favourites give way first, down to their own
+     min-height (FlightMap.css), and this card only after them. */
+  .left-overlay-stack .flight-search:has(.flight-search-option) { flex-shrink: 1; }
+  .left-overlay-stack:has(.flight-search-option) .map-legend { flex-shrink: 10000; }
   .flight-search-panel {
     display: flex;
     flex-direction: column;
@@ -189,6 +204,11 @@
   }
   /* Flex items would otherwise shrink to fit instead of the card scrolling. */
   .flight-search-panel > * { flex-shrink: 0; }
+  /* Except the airport box with results: its list scrolls anyway, so it gets
+     shorter before the card has to scroll. Never below the box and ~100px. */
+  .flight-search-panel > .flight-search-airport:has(.flight-search-option) { flex-shrink: 1; min-height: 140px; }
+  .flight-search-airport > .flight-search-input { flex-shrink: 0; }
+  .flight-search-airport > .flight-search-results { min-height: 0; }
 
   /* A compact form (#551): flight number and "or route" on full rows, From and
      To side by side, then Date beside Search, so the form is ~4 rows rather
@@ -247,6 +267,8 @@
 .flight-search-pick .point-pick { margin-top: 0; }
 
 .flight-search-form { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+/* Suggestions under the flight number, across the desktop grid's six columns. */
+.flight-search-form > .flight-search-results { grid-column: 1 / -1; flex: none; margin: 0; }
 /* The route fields; the flight-number field keeps the primary .flight-search-input look. */
 .flight-search-form input:not(.flight-search-input) {
   box-sizing: border-box;

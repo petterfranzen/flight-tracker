@@ -9,6 +9,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.springframework.core.io.ClassPathResource;
+import org.springframework.dao.DataAccessException;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 import org.springframework.jdbc.datasource.init.ResourceDatabasePopulator;
@@ -26,6 +27,7 @@ import java.util.ArrayList;
 import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /** The limits of a stored session (section9-hq #577), against a real SQLite file and a clock the test moves. */
 class ProfileSessionsIntegrationTest {
@@ -190,6 +192,36 @@ class ProfileSessionsIntegrationTest {
 
         assertThat(sessions.find(newest)).isPresent();
         assertThat(rows()).isEqualTo(ProfileSessions.MAX_PER_PROFILE);
+    }
+
+    @Test
+    void replacingASessionEndsOnlyThePreviousOne() {
+        String previous = sessions.start(profile);
+        List<String> elsewhere = new ArrayList<>();
+        for (int i = 1; i < ProfileSessions.MAX_PER_PROFILE; i++) {
+            elsewhere.add(sessions.start(profile));
+        }
+
+        String next = sessions.replace(previous, profile);
+
+        assertThat(sessions.find(next)).contains(profile);
+        assertThat(sessions.find(previous)).isEmpty();
+        assertThat(elsewhere).as("a full profile's other browsers stay signed in")
+                .allSatisfy(token -> assertThat(sessions.find(token)).isPresent());
+    }
+
+    @Test
+    void aSessionThatCannotBeReplacedStaysSignedIn() {
+        String previous = sessions.start(profile);
+        jdbc.sql("""
+                CREATE TRIGGER refuse_sessions BEFORE INSERT ON profile_session
+                BEGIN SELECT RAISE(ABORT, 'refused by the test'); END
+                """).update();
+
+        assertThatThrownBy(() -> sessions.replace(previous, profile)).isInstanceOf(DataAccessException.class);
+
+        assertThat(sessions.find(previous)).contains(profile);
+        assertThat(rows()).isEqualTo(1);
     }
 
     @Test

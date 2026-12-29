@@ -11,21 +11,64 @@ real phone, and the production settings that matter.
 | Web app manifest | `frontend/public/manifest.json` | name **Netwatch Skygrid**, short name **Skygrid**, `start_url` and `scope` `/`, `display: standalone`. Colours are the cyberpunk tokens: `#050608` = `--color-bg` in `frontend/src/components/FlightMap.css`. |
 | Icons | `frontend/public/icons/` | 192, 512, maskable 512, apple-touch-icon 180. Generated from the map's own plane dart (`PLANE_PATH` in `src/map/planes.ts`) by `npm run icons` (`scripts/generate-pwa-icons.mjs`). Re-run it if the mark or the cyberpunk tokens change. |
 | iOS meta tags | `frontend/index.html` | `viewport-fit=cover`, `apple-mobile-web-app-capable`, apple-touch-icon, `theme-color`. No `apple-mobile-web-app-status-bar-style`: iOS 26.1+ deprecated `black-translucent` and draws a dark scrim over the status-bar area of an installed app, so the bar is left at its default (opaque, theme-coloured) style. |
-| Service worker | `frontend/public/sw.js` | Minimal: **no cache and no precache**. It exists to satisfy Chrome's install-prompt requirement (a worker with a fetch handler must control the page) and to give #82's notifications `registration.showNotification()` on Android / installed iOS. Its fetch listener never calls `respondWith()`, so every request goes to the network exactly as before. |
+| Service worker | `frontend/public/sw.js` | Keeps the app's own built files so it opens without a network (see below), satisfies Chrome's install-prompt requirement (a worker with a fetch handler must control the page) and gives #82's notifications `registration.showNotification()` on Android / installed iOS. Never touches `/api`, sign-in or map tiles. |
+| File list for the worker | `frontend/scripts/offlineShell.ts` | Vite plugin: at the end of a build it writes the list of files, and a version hashed from their content and the worker's own, into `dist/sw.js`. On the dev server the list is empty and the worker keeps nothing. |
+| Offline banner | `frontend/src/api/reachability.ts` + `src/ui/offlineBanner.ts` | "You're offline" / "Can't reach the flight server", while it lasts. A failed request is only a suspicion; `/api/health` settles it, asked again every 10 s. Once it answers, the map catches up by itself. |
 | Install UI | `frontend/src/ui/installPrompt.ts` + `src/components/InstallPrompt.css` | Bottom-centre pill: "Install app" after `beforeinstallprompt` (Android/desktop Chrome), or the one-line Share > Add to Home Screen hint on iOS Safari. Dismissable and remembered in `localStorage`; hidden when already standalone and while a drawer/dossier is open. |
-| Tests | `frontend/tests/pwa.spec.ts` | Manifest fields + every icon resolves as PNG; document links and iOS meta tags; worker registers and caches nothing; install pill appears only after the event and remembers a dismissal; iOS hint; hidden in standalone. |
+| Tests | `frontend/tests/pwa.spec.ts` | Manifest fields + every icon resolves as PNG; document links and iOS meta tags; worker registers, and keeps nothing on the dev server; install pill appears only after the event and remembers a dismissal; iOS hint; hidden in standalone. |
+| Offline tests | `frontend/tests/offline-shell.spec.ts`, `offline-banner.spec.ts` | Two real builds served by a server the test deploys to, breaks and takes down: opens offline, a deploy replaces the shell, half a deploy doesn't, and the off switch. |
 
-### Why the worker caches nothing
+### What the worker keeps, and why a deploy is never held back
 
-The brief's warning is the design: a stale cached shell must never keep a fix
-from reaching a phone. A worker that precaches `index.html` has to be
-invalidated on every deploy and, if that goes wrong, serves yesterday's code.
-This app's `index.html` and hashed assets are already served no-cache /
-immutable by `SpaWebConfig`, so a deploy reaches the next load without help.
-Caching nothing removes the failure mode entirely; the cost is no offline
-shell. If offline support is ever wanted, add a cache with the `/api/health`
-`version` (the git SHA) as the cache name and show a "new version, reload"
-prompt on `controllerchange` — do not make the worker cache silently.
+It keeps the built files (`/`, `/privacy`, `/assets/**`, icons, manifest) and
+nothing else. API answers are left out on purpose: an old position shown as
+live would mislead. So an app opened offline shows the map's own overlays and
+the banner, but no planes and no basemap.
+
+```mermaid
+flowchart TD
+  open[Page opened] --> net{Server answers?}
+  net -- yes --> fresh[Page from the server, always the newest]
+  net -- "no, or 502/503/504/52x" --> kept[Kept page, with its own kept files]
+  fresh --> check{sw.js changed?}
+  check -- no --> done[Nothing to do]
+  check -- yes --> all{Every file of the new build fetched, and the page belongs to it?}
+  all -- yes --> swap[New shell in charge; the one before it is kept, older ones go]
+  all -- no --> stay[Previous complete shell stays; tried again at the next load]
+```
+
+- **A page comes from the network first**, so a deploy is on screen at the
+  next load whatever is kept.
+- **A build's files are kept together or not at all**, so a kept index.html
+  always has its assets.
+
+### Switching the worker off
+
+Set `OFFLINE_SHELL` to `false` in `frontend/public/sw.js` and deploy. On each
+browser's next visit the new worker deletes everything that was kept and lets
+every request through untouched; installing and notifications still work. Don't
+delete `sw.js` or its registration instead: that leaves the old worker running
+on devices that already have it. On one device, clearing the site's data does
+the same.
+
+### What a rollback does to the worker
+
+The page itself comes from the server, so an online visitor gets the
+rolled-back build at the next load. The worker follows because the server
+compares `sw.js` and the pages by content (`ETag`, `SpaWebConfig`), not by the
+jar's time:
+
+- **Browser last loaded a build with that `ETag`:** the next load installs the
+  rolled-back build's worker and files, whichever jar it is. A jar from before
+  the offline shell (#359) brings a worker that keeps nothing and intercepts
+  nothing; the unused files stay until the site's data is cleared.
+- **Browser last loaded an older build, #359's included:** those were sent with
+  the jar's time only. If the rolled-back jar is also from then, it answers
+  "not modified" to its own older time, and the newer worker stays, with its
+  kept copy, until a newer jar is deployed.
+
+So after a bad worker, check that the jar rolled back from is one with the
+`ETag`. If it isn't, deploy a new build with the fix or the switch above.
 
 ## Manual check list for Petter
 
@@ -57,6 +100,15 @@ prompt on `controllerchange` — do not make the worker cache silently.
    indicator.
 5. Already installed: opening from the home screen shows no hint or pill.
 
+### Without a network
+
+1. Open the site once with a connection and leave it for a few seconds.
+2. Turn on airplane mode and open it again: the app opens, with "You're
+   offline" at the top, no planes and no error page. A search says it can't
+   reach the flight server.
+3. Turn airplane mode off: within about ten seconds the banner goes and the
+   planes and the map load, without a tap.
+
 ### Both orientations
 
 Check portrait and landscape. The notch must not cover the top-left controls,
@@ -76,7 +128,8 @@ dossier panel, full-screen drawers, dock, and MapLibre's bottom controls).
    rename it and register a servlet MIME mapping for `webmanifest` →
    `application/manifest+json` first.
 2. **No-cache headers.** `SpaWebConfig` serves `/**` with `CacheControl.noCache()`
-   and `/assets/**` immutable. That covers `/sw.js` and `/manifest.json`, so a
+   with an `ETag` of the content and no `Last-Modified` (see "What a rollback does
+   to the worker"), and `/assets/**` immutable. That covers `/sw.js` and `/manifest.json`, so a
    deploy's worker and manifest are revalidated on the next load. Do not add a
    long cache for either.
 3. **Cloudflare Tunnel.** The app is served at the tunnel root, so `scope: "/"`
@@ -85,9 +138,9 @@ dossier panel, full-screen drawers, dock, and MapLibre's bottom controls).
    "Everything", add a bypass for `/sw.js` and `/manifest.json` so worker
    updates are not delayed at the edge. The default "Respect Existing Headers"
    already leaves them uncached because the origin sends no-cache.
-4. **CSP.** No Content-Security-Policy is set today. If one is added later, it
-   must allow `worker-src 'self'` (or `child-src`) and `manifest-src 'self'`,
-   or the worker and manifest will be blocked.
+4. **CSP.** `SecurityHeadersFilter` sets the policy; `worker-src 'self'` and
+   `connect-src 'self'` are what the worker needs. `manifest-src` falls back to
+   `default-src`.
 5. **Subpath deployments.** If the app is ever served under a path prefix
    instead of the tunnel root, update `start_url`, `scope`, the manifest
    `id`, and the worker registration path together.

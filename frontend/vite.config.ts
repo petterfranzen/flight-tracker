@@ -1,6 +1,9 @@
 import { defineConfig } from "vite";
+import { offlineShell } from "./scripts/offlineShell.ts";
 
 export default defineConfig({
+  // Tells the service worker which files make up this build (public/sw.js).
+  plugins: [offlineShell()],
   // See src/map/maplibreBasemap.ts: maplibre-gl ships its renderer as a
   // web worker it loads by URL at runtime. Vite's dep pre-bundler rewrites
   // the package but doesn't emit that worker into .vite/deps, so the

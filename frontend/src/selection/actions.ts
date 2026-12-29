@@ -49,11 +49,14 @@ export function createSelectionActions(store: AppStore, traffic: TrafficState): 
   }
   function handleSelectAirport(ap: AirportSelection): void {
     store.set("selectedId", null);
-    store.set("airportDossier", ap);
     store.set("airportInfo", null);
+    store.set("airportDossier", ap);
     store.set("dossierExpanded", false);
     fetchAirportInfo(ap.code)
-      .then((info) => store.set("airportInfo", info))
+      .then((info) => {
+        // Another airport may have been chosen while this answer was on its way.
+        if (store.get("airportDossier")?.code === ap.code) store.set("airportInfo", info);
+      })
       .catch(() => {});
   }
   function closeAircraftPanel(): void {

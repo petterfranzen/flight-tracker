@@ -4,10 +4,12 @@ import com.flighttracker.model.Airport;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Repository;
 
-import java.util.HashSet;
+import java.util.List;
 import java.util.Locale;
 import java.util.Optional;
 import java.util.Set;
+import java.util.stream.Collectors;
+import java.util.stream.Stream;
 
 /**
  * Cloud migration A2: JdbcClient + record, replacing the Spring Data JPA
@@ -76,17 +78,35 @@ public class AirportRepository {
     }
 
     public Set<String> findIcaoCodesMatching(String needle) {
-        String like = "%" + needle.toLowerCase(Locale.ROOT)
-                .replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%";
-        return new HashSet<>(jdbcClient.sql("""
-                SELECT icao_code FROM airport
-                WHERE LOWER(icao_code) LIKE :like ESCAPE '\\'
-                   OR LOWER(COALESCE(iata_code, '')) LIKE :like ESCAPE '\\'
-                   OR LOWER(name) LIKE :like ESCAPE '\\'
-                   OR LOWER(COALESCE(municipality, '')) LIKE :like ESCAPE '\\'
-                """)
-                .param("like", like)
-                .query(String.class)
-                .list());
+        return findMatching(needle).stream().map(Airport::icaoCode).collect(Collectors.toSet());
+    }
+
+    /** The same airports as {@link #findIcaoCodesMatching}, whole rows. */
+    public List<Airport> findMatching(String needle) {
+        String lower = needle.toLowerCase(Locale.ROOT);
+        return jdbcClient.sql("SELECT * FROM airport WHERE " + MATCHES)
+                .param("like", likePattern(needle))
+                .query(AirportRepository::mapRow)
+                .list().stream()
+                .filter(a -> Stream.of(a.icaoCode(), a.iataCode(), a.name(), a.municipality())
+                        .anyMatch(field -> field != null && field.toLowerCase(Locale.ROOT).contains(lower)))
+                .toList();
+    }
+
+    private static final String MATCHES = """
+            (LOWER(icao_code) LIKE :like ESCAPE '\\'
+             OR LOWER(COALESCE(iata_code, '')) LIKE :like ESCAPE '\\'
+             OR LOWER(name) LIKE :like ESCAPE '\\'
+             OR LOWER(COALESCE(municipality, '')) LIKE :like ESCAPE '\\')
+            """;
+
+    /**
+     * SQLite ignores case for ASCII letters only, so any other character ("Ö") is a wildcard here
+     * and {@link #findMatching} compares the whole text itself.
+     */
+    private static String likePattern(String needle) {
+        return "%" + needle.toLowerCase(Locale.ROOT)
+                .replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+                .replaceAll("[^\\x00-\\x7F]", "_") + "%";
     }
 }

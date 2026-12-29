@@ -102,7 +102,7 @@ public class RunwayIndex {
         return (long) latCell * LON_CELLS + lonCell;
     }
 
-    static double distanceM(double lat1, double lon1, double lat2, double lon2) {
+    public static double distanceM(double lat1, double lon1, double lat2, double lon2) {
         double p1 = Math.toRadians(lat1), p2 = Math.toRadians(lat2);
         double dp = p2 - p1, dl = Math.toRadians(lon2 - lon1);
         double a = Math.sin(dp / 2) * Math.sin(dp / 2)
