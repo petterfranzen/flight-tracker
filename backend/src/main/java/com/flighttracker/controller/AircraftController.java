@@ -14,6 +14,7 @@ import com.flighttracker.service.enrichment.AircraftEnrichmentService;
 import com.flighttracker.service.enrichment.AirportLookupService;
 import com.flighttracker.service.coverage.TrackState;
 import com.flighttracker.service.enrichment.Route;
+import com.flighttracker.service.live.EtaEstimate;
 import com.flighttracker.service.live.LiveStateStore;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -158,7 +159,7 @@ public class AircraftController {
                 a.icao24(), a.registration(), a.model(), a.operator(),
                 a.originAirport(), origin.name(), origin.iataCode(),
                 a.destinationAirport(), destination.name(), destination.iataCode(),
-                flightMinutes, EtaEstimate.minutes(current, a), cruisingAltitudeM, phase == null ? null : phase.name(),
+                flightMinutes, EtaEstimate.minutes(current, a.destinationAirportLat(), a.destinationAirportLon()), cruisingAltitudeM, phase == null ? null : phase.name(),
                 staleExplanation, legStart.orElse(null));
     }
 
