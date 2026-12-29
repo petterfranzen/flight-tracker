@@ -256,7 +256,7 @@ public class FlightController {
      * {@code 400}: a callsign is at most 8 characters and an airport name, code or
      * city fits well inside the cap, so nothing a person types is refused.
      */
-    private static String searchText(String value) {
+    static String searchText(String value) {
         String trimmed = value == null ? "" : value.trim();
         if (trimmed.length() > MAX_SEARCH_LENGTH) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "search text is too long");

@@ -167,7 +167,7 @@
   .flight-search-input { min-height: 44px; }
   /* ...and for the airport results and the overlay's close button, which are
      otherwise sized by their 13px text. */
-  .flight-search-option { min-height: 44px; }
+  .flight-search-option { box-sizing: border-box; min-height: 44px; align-items: center; }
   .flight-search-panel-close { min-height: 44px; min-width: 44px; }
 }
 

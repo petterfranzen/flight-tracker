@@ -1,4 +1,4 @@
-import type { AircraftDossier, AirportFlights, AirportInfo, AircraftUsage, Bounds, ClusterPoint, FlightPosition, LiveFlight, LiveMarker, LiveOverview, PollingStatus, TrackStatus } from "../types/flight";
+import type { AircraftDossier, AirportFlights, AirportInfo, AirportSelection, AircraftUsage, Bounds, ClusterPoint, FlightPosition, LiveFlight, LiveMarker, LiveOverview, PollingStatus, TrackStatus } from "../types/flight";
 import { clusterMockFleet, filterByBounds, getMockFleet, getMockPlaneCount } from "./mockFleet";
 import { request } from "./reachability";
 
@@ -214,6 +214,13 @@ export async function restartPolling(): Promise<RestartOutcome> {
  */
 export async function fetchAirportInfo(code: string): Promise<AirportInfo | null> {
   return getJsonOrNull({ url: `/api/airports/info?code=${encodeURIComponent(code)}`, what: "airport info fetch" });
+}
+
+/** The airport the airport box's text means (name, city, IATA or ICAO code), or null: see AirportController.search. */
+export async function searchAirport(query: string): Promise<AirportSelection | null> {
+  const [found]: AirportInfo[] = await getJson({ url: `/api/airports/search?q=${encodeURIComponent(query)}`, what: "airport search" });
+  if (!found?.iataCode || found.latitude === null || found.longitude === null) return null;
+  return { code: found.iataCode, name: found.name ?? found.iataCode, lat: found.latitude, lon: found.longitude };
 }
 
 /** The tracked flights to and from one airport; null when the server does not know the code. */

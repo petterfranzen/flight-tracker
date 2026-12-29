@@ -15,10 +15,14 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.regex.Pattern;
 
 /**
  * Departures and arrivals for the airport sheet, from what is already in memory: live aircraft
@@ -85,6 +89,43 @@ public class AirportFlightsService {
                     byCode.put(upper, answer);
                     return answer.flights();
                 });
+    }
+
+    /**
+     * The airport a search text means, for the search box: the one with exactly that IATA or ICAO
+     * code if the sheet can open it, else the best of those whose code, name or city contains the text. Best is where a word
+     * starts with the text ("Nice" before Venice), then the most tracked flights (so "London" is
+     * Heathrow). Only airports the sheet can open: with an IATA code and a position.
+     */
+    public Optional<Airport> search(String text) {
+        // An exact code the sheet cannot open does not end the search: LIMA is an airfield, and "Lima" a city.
+        Optional<Airport> exact = airportRepository.icaoCodeForExactIataOrIcao(text)
+                .flatMap(airportRepository::findById).filter(AirportFlightsService::canOpen);
+        if (exact.isPresent()) return exact;
+        List<Airport> matches = airportRepository.findMatching(text).stream().filter(AirportFlightsService::canOpen).toList();
+        if (matches.size() < 2) return matches.stream().findFirst();
+        Pattern wordStart = Pattern.compile("(?iuU)\\b" + Pattern.quote(text));
+        Map<String, Integer> traffic = trackedFlightsByAirport();
+        return matches.stream().min(Comparator
+                .comparing((Airport a) -> !wordStart.matcher(a.name() + " " + Objects.toString(a.municipality(), "")).find())
+                .thenComparing(a -> -traffic.getOrDefault(a.icaoCode(), 0))
+                .thenComparing(Airport::name));
+    }
+
+    private static boolean canOpen(Airport a) {
+        return a.iataCode() != null && a.latitude() != null && a.longitude() != null;
+    }
+
+    private Map<String, Integer> trackedFlightsByAirport() {
+        Instant since = clock.instant().minus(LiveVisibilityWindows.ACTIVE_TRAFFIC_WINDOW);
+        Map<String, Integer> counts = new HashMap<>();
+        for (LiveAircraft a : liveStateStore.liveAircraft(since, since)) {
+            enrichmentService.knownRoute(a.icao24(), a.callsign()).ifPresent(route -> {
+                if (route.originAirport() != null) counts.merge(route.originAirport(), 1, Integer::sum);
+                if (route.destinationAirport() != null) counts.merge(route.destinationAirport(), 1, Integer::sum);
+            });
+        }
+        return counts;
     }
 
     private AirportFlights find(Airport airport, Instant now) {

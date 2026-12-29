@@ -6,6 +6,7 @@ import com.flighttracker.model.Airport;
 import com.flighttracker.repository.AirportRepository;
 import com.flighttracker.service.live.AirportFlightsRateLimiter;
 import com.flighttracker.service.live.AirportFlightsService;
+import com.flighttracker.service.live.AirportSearchRateLimiter;
 import jakarta.servlet.http.HttpServletRequest;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -16,6 +17,7 @@ import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.server.ResponseStatusException;
 
 import java.time.Duration;
+import java.util.List;
 import java.util.Optional;
 
 /**
@@ -37,15 +39,20 @@ public class AirportController {
     /** The longest {@code code} looked up; an IATA code is 3 letters. */
     static final int MAX_CODE_LENGTH = 8;
 
+    /** The shortest search text looked up: one letter matches most airports. The box waits for as many (flightSearch.ts). */
+    static final int MIN_SEARCH_LENGTH = 2;
+
     private final AirportRepository airportRepository;
     private final AirportFlightsService airportFlights;
     private final AirportFlightsRateLimiter flightsLimiter;
+    private final AirportSearchRateLimiter searchLimiter;
 
     public AirportController(AirportRepository airportRepository, AirportFlightsService airportFlights,
-                             AirportFlightsRateLimiter flightsLimiter) {
+                             AirportFlightsRateLimiter flightsLimiter, AirportSearchRateLimiter searchLimiter) {
         this.airportRepository = airportRepository;
         this.airportFlights = airportFlights;
         this.flightsLimiter = flightsLimiter;
+        this.searchLimiter = searchLimiter;
     }
 
     /**
@@ -67,6 +74,22 @@ public class AirportController {
     }
 
     /**
+     * The airport the search box's text means (name, city, IATA or ICAO code), as a list of one, or
+     * an empty one: see AirportFlightsService.search. The box asks this beside
+     * {@code /api/flights/search?airport=}, and too long a text is a 400 as there. Under
+     * {@value #MIN_SEARCH_LENGTH} characters the list is empty; over
+     * {@value AirportSearchRateLimiter#MAX_PER_HOUR} lookups an hour per client it is a 429 as for /flights.
+     */
+    @GetMapping("/search")
+    public ResponseEntity<List<AirportInfo>> search(@RequestParam String q, HttpServletRequest request) {
+        String text = FlightController.searchText(q);
+        if (text.length() < MIN_SEARCH_LENGTH) return ResponseEntity.ok(List.of());
+        Optional<Duration> retryAfter = searchLimiter.tryAcquire(request);
+        if (retryAfter.isPresent()) return tooManyRequests(retryAfter.get());
+        return ResponseEntity.ok(airportFlights.search(text).map(AirportController::toInfo).stream().toList());
+    }
+
+    /**
      * The tracked flights to and from one airport (IATA or ICAO code), for the airport sheet: live
      * state and routes already in memory, no upstream call, one airport's answer cached for a few
      * seconds. 404 and 400 as for /info; over {@value AirportFlightsRateLimiter#MAX_PER_HOUR} an
@@ -76,11 +99,13 @@ public class AirportController {
     public ResponseEntity<AirportFlights> flights(@RequestParam String code, HttpServletRequest request) {
         requireShortCode(code);
         Optional<Duration> retryAfter = flightsLimiter.tryAcquire(request);
-        if (retryAfter.isPresent()) {
-            long seconds = Math.max(1, retryAfter.get().toSeconds());
-            return ResponseEntity.status(HttpStatus.TOO_MANY_REQUESTS).header("Retry-After", String.valueOf(seconds)).build();
-        }
+        if (retryAfter.isPresent()) return tooManyRequests(retryAfter.get());
         return ResponseEntity.of(airportFlights.forAirport(code));
+    }
+
+    private static <T> ResponseEntity<T> tooManyRequests(Duration retryAfter) {
+        long seconds = Math.max(1, retryAfter.toSeconds());
+        return ResponseEntity.status(HttpStatus.TOO_MANY_REQUESTS).header("Retry-After", String.valueOf(seconds)).build();
     }
 
     private static void requireShortCode(String code) {
