@@ -1,5 +1,5 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
-import { mockFlightApi, seedWatched, settledBox, waitForMapReady } from "./helpers";
+import { mockFlightApi, mockSignIn, seedWatched, settledBox, waitForMapReady } from "./helpers";
 
 // One layout for every control-stack panel (section9-hq#264): each button
 // opens the same shared, anchored container beside the stack — never a
@@ -18,6 +18,7 @@ const PANELS = [
 async function bootPhone(page: Page): Promise<void> {
   await page.setViewportSize(PHONE);
   await mockFlightApi(page);
+  await mockSignIn(page);
   await page.goto("/");
   await waitForMapReady(page, 60_000);
 }

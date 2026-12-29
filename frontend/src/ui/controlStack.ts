@@ -91,6 +91,11 @@ export function toggleControlPanel(id: ControlPanelId): void {
   entries.get(id)?.open();
 }
 
+/** Closes every open panel, for a dialog that takes its place. */
+export function closeControlPanels(): void {
+  for (const id of [...opened]) closeControlPanel(id);
+}
+
 export function closeControlPanel(id: ControlPanelId): void {
   opened.delete(id);
   // Close it even when the stack has already moved on: a component that

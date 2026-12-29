@@ -194,6 +194,9 @@ test("a real login against the fake provider yields a session and exactly the pr
     const subjectHash = createHash("sha256").update(SUBJECT).digest(encoding);
     assert.ok(!subjectHash.startsWith(account), "the account tag must not come from the provider subject");
   }
+  const again = createJar();
+  await login(again);
+  assert.equal((await (await hop(`${app.baseUrl}/api/profile`, again)).res.json()).account, account);
 
   // 5. The negative half: the feature must not have made every request stateful.
   //    An anonymous health check is answered without a session. The one cookie the
