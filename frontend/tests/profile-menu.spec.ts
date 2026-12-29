@@ -6,7 +6,6 @@ import { DEV_URL } from "./ports";
 // request is mocked; the sign-in links are checked, never followed.
 
 const TOKEN = "xsrf-test-token";
-const MERGED_KEY = "flighttracker:profileMerged";
 const DESKTOP = { width: 1280, height: 800 };
 const PHONE = { width: 390, height: 844 };
 
@@ -26,7 +25,7 @@ function described(seen: Request[]): string[] {
 
 /**
  * `status` "off" is the flag off ({"enabled":false}); otherwise GET /api/profile
- * answers it with `providers` configured. Signed in (200) has merged before, so no merge runs.
+ * answers it with `providers` configured.
  */
 async function open(page: Page, status: 200 | 401 | "off", baseURL: string | undefined, providers = ["google", "github"], path = "/"): Promise<void> {
   await mockFlightApi(page);
@@ -39,7 +38,6 @@ async function open(page: Page, status: 200 | 401 | "off", baseURL: string | und
   });
   await page.route("**/api/auth/logout", (route) => route.fulfill({ status: 204 }));
   if (status === 200) {
-    await page.addInitScript((key) => localStorage.setItem(key, "1"), MERGED_KEY);
     await page.context().addCookies([{ name: "XSRF-TOKEN", value: TOKEN, url: baseURL ?? DEV_URL }]);
   }
   await page.goto(path);

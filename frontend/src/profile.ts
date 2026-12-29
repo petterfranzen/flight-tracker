@@ -206,6 +206,9 @@ export async function signOutRemote(discard = false): Promise<"done" | "unsaved"
   if (changedHands()) return "changed";
   if (!discard) {
     const queued = loadQueue().length > 0;
+    // Nothing is sent while the account is unread, and the server may well be back.
+    if (unavailable) await initProfile();
+    if (changedHands()) return "changed";
     await flush();
     // A write refused as another account's: the sync it started finds out whose session this is.
     if (mismatch) await syncing;
@@ -594,7 +597,8 @@ function flush(): Promise<void> {
 }
 
 async function sendQueued(): Promise<void> {
-  while (signedIn && offered.length > 0 && !syncing && !retryTimer && !mismatch) {
+  // Not while the account is unread: whose session it is comes first.
+  while (signedIn && offered.length > 0 && !unavailable && !syncing && !retryTimer && !mismatch) {
     const op = loadQueue()[0];
     if (!op) return;
     const res = await send(op.method, op.url, op.body, true, op.account);

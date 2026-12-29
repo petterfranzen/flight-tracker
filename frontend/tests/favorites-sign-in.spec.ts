@@ -5,8 +5,9 @@ import { LAST_FLIGHT_KEY } from "../src/selection/lastFlight";
 import { UNITS_KEY } from "../src/units";
 
 // Favourites and watched flights belong to a signed-in profile (section9-hq
-// #575). Signed out, their controls ask to sign in and save nothing; with no
-// sign-in available they are hidden; a failing server never signs anyone out.
+// #575). Signed out, their controls ask to sign in and save nothing; while the
+// server offers no sign-in they are for everyone and kept in the browser; a
+// failing server never signs anyone out.
 
 // Each test boots the map, some of them twice, under software WebGL.
 test.setTimeout(60_000);
@@ -14,6 +15,7 @@ test.setTimeout(60_000);
 const DESKTOP = { width: 1280, height: 800 };
 const PHONE = { width: 390, height: 844 };
 
+const OFFERED_KEY = "flighttracker:signInOffered";
 const LIST_KEYS = ["flighttracker:favoriteAircraft", "flighttracker:favoriteRoutes", "flighttracker:watchedFlights"];
 const QUEUE_KEY = "flighttracker:profileQueue";
 const LEFT_KEY = "flighttracker:profileLeft";
@@ -23,6 +25,7 @@ const target = LIVE_FIXTURE.find((p) => p.icao24 === "4aad15")!;
 const AIRCRAFT = { icao24: "4ca7b5", registration: "EI-DEF", callsign: "RYR1" };
 const WATCHED = { flightNumber: "SK527", date: "2026-11-07", airport: "ARN", label: "ARN → LHR" };
 const LISTS: ProfileLists = { aircraft: [AIRCRAFT], watched: [WATCHED] };
+const ROUTE = { origin: "ESSA", originName: "Stockholm Arlanda", originIata: "ARN", destination: "ESNQ", destinationName: "Kiruna", destinationIata: "KRN" };
 const SCHEDULE_ROW = {
   flightNumber: "SK527",
   callsign: null,
@@ -52,6 +55,18 @@ async function boot(page: Page, viewport: { width: number; height: number }): Pr
 async function ready(page: Page): Promise<void> {
   await waitForMapReady(page, 30_000);
   await page.locator(".boot-screen").waitFor({ state: "detached", timeout: 30_000 });
+}
+
+/** The sign-in providers this browser last heard of, before the first load; null for never having heard. */
+async function seedOffered(page: Page, last: string | null): Promise<void> {
+  await page.addInitScript(
+    ([key, value]) => {
+      if (value === null || sessionStorage.getItem("seeded:offered")) return;
+      sessionStorage.setItem("seeded:offered", "1");
+      localStorage.setItem(key!, value);
+    },
+    [OFFERED_KEY, last],
+  );
 }
 
 const isPhone = (page: Page) => page.viewportSize()!.width <= 768;
@@ -153,41 +168,67 @@ for (const viewport of [DESKTOP, PHONE]) {
     expect(await storedLists(page)).toEqual({});
   });
 
-  test(`sign-in off at ${size}: favourites and watching are hidden, and lists already here stay stored`, async ({ page }) => {
-    // Seeded as signed out, then the providers endpoint says disabled.
-    await mockSignIn(page, LISTS, false);
-    await page.setViewportSize(viewport);
-    await mockFlightApi(page);
-    await page.route("**/api/auth/providers", (route) => route.fulfill({ json: { enabled: false } }));
-    await expectHidden(page);
-    expect(Object.keys(await storedLists(page))).toEqual(expect.arrayContaining([LIST_KEYS[0], LIST_KEYS[2]]));
-  });
+  // What the browser last heard decides when there is no answer now.
+  for (const [name, answer, last] of [
+    ["sign-in off", "off", null],
+    ["sign-in off, on before", "off", "google"],
+    ["no answer, never one before", "none", null],
+    ["no answer, sign-in off before", "none", ""],
+  ] as const) {
+    test(`${name} at ${size}: favourites and watching work for everyone, kept in this browser`, async ({ page }) => {
+      const profile = await mockSignIn(page, LISTS, false);
+      await seedOffered(page, last);
+      if (answer === "off") profile.offered = [];
+      else profile.down = true;
+      const asked: string[] = [];
+      page.on("request", (r) => {
+        if (/\/api\/profile/.test(r.url())) asked.push(r.url());
+      });
+      const answered = page.waitForResponse("**/api/auth/providers");
+      await boot(page, viewport);
+      await answered;
+      await expect(accountButton(page)).toHaveCount(0);
+      if (!isPhone(page)) await expect(favoritesButton(page)).toHaveText("★ Favorites (1) ▼");
 
-  test(`providers failing at ${size} with no known session: hidden too`, async ({ page }) => {
-    (await mockSignIn(page, {}, false)).down = true;
-    await page.setViewportSize(viewport);
-    await mockFlightApi(page);
-    await expectHidden(page);
-  });
+      await openSearch(page);
+      await expect(page.locator(".flight-search-item")).toHaveCount(1);
+      await page.route("**/api/schedule/search*", (route) => route.fulfill({ json: [{ ...SCHEDULE_ROW, flightNumber: "SK900" }] }));
+      await (await searchFlight(page, "SK900", "SK900 ARN → LHR")).getByRole("button", { name: "Watch", exact: true }).click();
+      await expect(page.locator(".flight-search-item")).toHaveCount(2);
+      if (isPhone(page)) await page.locator(".flight-search-panel-close").click();
+      await openDossier(page);
+      await favoriteToggle(page).click();
+      await expect(favoriteToggle(page)).toHaveAttribute("aria-pressed", "true");
+      await expect(signInMenu(page)).toHaveCount(0);
 
-  /** Opens the app and looks for every favourite and watch control. */
-  async function expectHidden(page: Page): Promise<void> {
-    await page.route("**/api/schedule/search*", (route) => route.fulfill({ json: [SCHEDULE_ROW] }));
-    const answered = page.waitForResponse("**/api/auth/providers");
-    await page.goto("/");
-    await answered;
-    await ready(page);
-    await expect(page.locator(".favorites-panel")).toBeHidden();
-    await expect(page.locator(".dock").getByRole("button", { name: "Favorites" })).toHaveCount(0);
-    await expect(accountButton(page)).toHaveCount(0);
-
-    await openSearch(page);
-    await searchFlight(page, "SK527", "SK527 ARN → LHR");
-    await expect(page.locator(".flight-search-watch, .flight-search-item, .flight-search-signin")).toHaveCount(0);
-    if (isPhone(page)) await page.locator(".flight-search-panel-close").click();
-    await openDossier(page);
-    await expect(page.locator(".details-panel-favorite-toggle, .details-panel-favorite-hint")).toHaveCount(0);
+      await page.reload();
+      await ready(page);
+      const lists = await storedLists(page);
+      expect(lists[LIST_KEYS[0]]).toContain(AIRCRAFT.icao24);
+      expect(lists[LIST_KEYS[0]]).toContain(target.icao24);
+      expect(lists[LIST_KEYS[2]]).toContain("SK900");
+      if (isPhone(page)) {
+        await favoritesButton(page).click();
+        await expect(page.locator(".favorites-panel-item")).toHaveCount(2);
+      } else await expect(favoritesButton(page)).toHaveText("★ Favorites (2) ▼");
+      // An answer of "on" before may have the page ask once, before it hears otherwise; never a change sent.
+      expect([profile.favorites.size, profile.watched.size]).toEqual([0, 0]);
+      if (last !== "google") expect(asked).toEqual([]);
+    });
   }
+
+  test(`no answer, sign-in on before, at ${size}: a favourite offers to try again, and the lists stay unseen`, async ({ page }) => {
+    (await mockSignIn(page, LISTS, false)).down = true;
+    await seedOffered(page, "google,github");
+    await boot(page, viewport);
+    await expect(accountButton(page)).toHaveAccessibleName("Account: could not be loaded");
+    await openDossier(page);
+    await favoriteToggle(page).click();
+    const menu = page.getByRole("dialog", { name: "Account not loaded" });
+    await expect(menu.getByRole("button", { name: "Try again" })).toBeVisible();
+    await expect(favoriteToggle(page)).toHaveAttribute("aria-pressed", "false");
+    expect((await storedLists(page))[LIST_KEYS[0]]).toBe(JSON.stringify([AIRCRAFT]));
+  });
 
   test(`signed in at ${size}: favourites and watches are saved to the profile`, async ({ page }) => {
     const profile = await mockSignIn(page);
@@ -230,22 +271,110 @@ for (const viewport of [DESKTOP, PHONE]) {
   });
 }
 
-test("lists saved before sign-in was needed stay unseen when signed out, then merge at the first sign-in", async ({ page }) => {
-  const profile = await mockSignIn(page, LISTS, false);
+for (const viewport of [DESKTOP, PHONE]) {
+  for (const answer of ["Add to this account", "No, remove from this browser"]) {
+    test(`sign-in switched on at ${viewport.width}px: earlier lists go out of sight, and the first person to sign in is asked: ${answer}`, async ({ page }) => {
+      const profile = await mockSignIn(page, { ...LISTS, routes: [ROUTE] }, false);
+      profile.offered = [];
+      await boot(page, viewport);
+      await openSearch(page);
+      await expect(page.locator(".flight-search-item")).toHaveCount(1);
+
+      profile.offered = ["google", "github"];
+      await page.reload();
+      await ready(page);
+      await expect(accountButton(page)).toHaveAccessibleName("Sign in");
+      await expect(page.locator(".flight-search-item")).toHaveCount(0);
+      await favoritesButton(page).click();
+      await expect(page.locator(".favorites-panel-content")).toContainText("Sign in to save favorites");
+      await expect(page.locator(".favorites-panel-item")).toHaveCount(0);
+      expect((await storedLists(page))[LIST_KEYS[0]]).toContain(AIRCRAFT.icao24);
+
+      // The provider redirects back to "/" with a session.
+      profile.signedIn = true;
+      await page.reload();
+      await ready(page);
+      const menu = page.getByRole("dialog", { name: "Signed in with Google" });
+      const question = "Saved in this browser, but not in any account: 1 aircraft, 1 route, 1 watched flight. They may be someone else's. Add them to this account?";
+      await expect(menu).toContainText(question);
+      await page.screenshot({ path: test.info().outputPath(`first-sign-in-${viewport.width}px.png`) });
+      const untouched = async () => {
+        expect([profile.favorites.size, profile.watched.size]).toEqual([0, 0]);
+        const left = (await storedLists(page))[LEFT_KEY];
+        for (const text of [AIRCRAFT.icao24, "ESNQ|ESSA", WATCHED.flightNumber]) expect(left).toContain(text);
+      };
+
+      // Closed without an answer: nothing happens to them, and the next visit asks again.
+      await menu.getByRole("button", { name: "Close" }).click();
+      await expect(menu).toBeHidden();
+      await untouched();
+      await page.reload();
+      await ready(page);
+      await expect(menu).toContainText(question);
+      await page.keyboard.press("Escape");
+      await expect(menu).toBeHidden();
+      await untouched();
+
+      await accountButton(page).click();
+      await menu.getByRole("button", { name: answer }).click();
+      await expect.poll(async () => (await storedLists(page))[LEFT_KEY]).toBeUndefined();
+      const added = answer.startsWith("Add");
+      await expect.poll(() => [profile.favorites.size, profile.watched.size]).toEqual(added ? [2, 1] : [0, 0]);
+      await favoritesButton(page).click();
+      await expect(page.locator(".favorites-panel-item")).toHaveCount(added ? 2 : 0);
+
+      // Answered once and for all: the second person hears nothing of it.
+      await signOut(page);
+      await expect(accountButton(page)).toHaveAccessibleName("Sign in");
+      expect(await storedLists(page)).toEqual({});
+      Object.assign(profile, { signedIn: true, account: "tag-b", favorites: new Map(), watched: new Map() });
+      await page.reload();
+      await ready(page);
+      await expect(accountButton(page)).toHaveAccessibleName("Account: signed in with Google");
+      await accountButton(page).click();
+      await expect(menu).toContainText("Synced to your Google account");
+      await expect(menu).not.toContainText("Saved in this browser");
+    });
+  }
+}
+
+test("sign-in switched off while signed in: the lists stay, and changes wait until it is on again", async ({ page }) => {
+  const profile = await mockSignIn(page, LISTS);
+  profile.offered = [];
   await boot(page, DESKTOP);
+  await expect(accountButton(page)).toHaveCount(0);
+  await expect(favoritesButton(page)).toHaveText("★ Favorites (1) ▼");
+  await openDossier(page);
+  await favoriteToggle(page).click();
+  await expect(favoritesButton(page)).toHaveText("★ Favorites (2) ▼");
+  await page.reload();
+  await ready(page);
+  await expect(favoritesButton(page)).toHaveText("★ Favorites (2) ▼");
+  expect((await storedLists(page))[QUEUE_KEY]).toContain(target.icao24);
+  expect(profile.favorites.size).toBe(1);
+
+  profile.offered = ["google"];
+  await page.reload();
+  await ready(page);
+  await expect(accountButton(page)).toHaveAccessibleName("Account: signed in with Google");
+  await expect.poll(() => profile.favorites.size).toBe(2);
+  await expect(favoritesButton(page)).toHaveText("★ Favorites (2) ▼");
+  await expect(page.locator("#profile-menu")).toBeHidden();
+});
+
+test("another tab hearing that sign-in is on changes this one too", async ({ page, context }) => {
+  const profile = await mockSignIn(page, LISTS, false);
+  profile.offered = [];
+  await boot(page, DESKTOP);
+  await expect(favoritesButton(page)).toHaveText("★ Favorites (1) ▼");
+  const other = await context.newPage();
+  await other.route("**/other-tab", (route) => route.fulfill({ contentType: "text/html", body: "<!doctype html><title>t</title>" }));
+  await other.goto("/other-tab");
+  profile.offered = ["google"];
+  await other.evaluate((key) => localStorage.setItem(key, "google"), OFFERED_KEY);
   await expect(accountButton(page)).toHaveAccessibleName("Sign in");
   await expect(favoritesButton(page)).toHaveText("★ Favorites ▼");
   await expect(page.locator(".flight-search-item")).toHaveCount(0);
-  expect((await storedLists(page))[LIST_KEYS[0]]).toContain(AIRCRAFT.icao24);
-
-  // The provider redirects back to "/" with a session.
-  profile.signedIn = true;
-  await page.reload();
-  await ready(page);
-  await expect(favoritesButton(page)).toHaveText("★ Favorites (1) ▼");
-  // Its schedule row is looked up at once, not a minute later.
-  await expect(page.locator(".flight-search-item")).toContainText("gate F58");
-  expect([profile.favorites.size, profile.watched.size]).toEqual([1, 1]);
 });
 
 test("signed in with the server failing on load: the lists stay, and a change is sent once it is back", async ({ page }) => {
@@ -265,6 +394,21 @@ test("signed in with the server failing on load: the lists stay, and a change is
   await page.evaluate(() => window.dispatchEvent(new Event("online")));
   await expect.poll(() => profile.favorites.size).toBe(2);
   await expect(favoritesButton(page)).toHaveText("★ Favorites (2) ▼");
+});
+
+test("signing out of an account that could not be read, once the server is back: the change is sent first", async ({ page }) => {
+  const profile = await mockSignIn(page, LISTS);
+  profile.down = true;
+  await boot(page, DESKTOP);
+  await openDossier(page);
+  await favoriteToggle(page).click();
+  await expect(favoriteToggle(page)).toHaveAttribute("aria-pressed", "true");
+
+  profile.down = false;
+  await signOut(page);
+  await expect(accountButton(page)).toHaveAccessibleName("Sign in");
+  expect(profile.favorites.size).toBe(2);
+  expect(await storedLists(page)).toEqual({});
 });
 
 test("signing out with an unsent change asks first; only the named button drops it", async ({ page }) => {
@@ -346,8 +490,7 @@ for (const viewport of [DESKTOP, PHONE]) {
       await page.reload();
       await ready(page);
       const menu = page.getByRole("dialog", { name: "Signed in with Google" });
-      await expect(menu).toContainText("1 favourite or watched flight left from an earlier sign-in");
-      await expect(menu).toContainText("may be someone else's");
+      await expect(menu).toContainText("Saved in this browser, but not in any account: 1 aircraft. It may be someone else's.");
       // Enter by reflex adds nothing, and the account's other actions stay within reach.
       await expect(menu.getByRole("button", { name: "Close" })).toBeFocused();
       await expect(menu.getByRole("link", { name: "Export my data" })).toBeInViewport();
@@ -381,7 +524,7 @@ async function askedAboutLeftover(page: Page, viewport: { width: number; height:
   );
   await boot(page, viewport);
   const menu = page.getByRole("dialog", { name: "Signed in with Google" });
-  await expect(menu).toContainText("2 favourites or watched flights left");
+  await expect(menu).toContainText("not in any account: 1 aircraft, 1 watched flight.");
   return { profile, menu };
 }
 
@@ -422,7 +565,7 @@ for (const answer of ["a 409", "no answer"]) test(`leftovers that get ${answer} 
   await menu.getByRole("button", { name: "Add to this account" }).click();
   await expect(menu.getByRole("status")).toContainText("could not be added to your account");
   // Still there to be answered, and not among the account's own.
-  await expect(menu).toContainText("2 favourites or watched flights left");
+  await expect(menu).toContainText("not in any account: 1 aircraft, 1 watched flight.");
   expect(profile.favorites.size).toBe(1);
   const lists = await storedLists(page);
   expect(lists[LEFT_KEY]).toContain(LEFT_AIRCRAFT.icao24);
@@ -433,7 +576,7 @@ for (const answer of ["a 409", "no answer"]) test(`leftovers that get ${answer} 
   profile.favorites.set(`aircraft|${target.icao24}`, { kind: "aircraft", itemKey: target.icao24, data: { ...AIRCRAFT, icao24: target.icao24 } });
   await page.reload();
   await ready(page);
-  await expect(menu).toContainText("2 favourites or watched flights left");
+  await expect(menu).toContainText("not in any account: 1 aircraft, 1 watched flight.");
   await expect.poll(async () => (await storedLists(page))[LIST_KEYS[0]]).toContain(target.icao24);
   expect((await storedLists(page))[LIST_KEYS[0]]).not.toContain(AIRCRAFT.icao24);
 
@@ -675,35 +818,6 @@ for (const viewport of [PHONE, { width: 1280, height: 600 }, DESKTOP, { width: 1
       await context.close();
     });
   }
-
-  test(`lists here that the account has not taken yet are mentioned whenever the menu opens at ${size}`, async ({ page }) => {
-    const profile = await mockSignIn(page, LISTS, false);
-    profile.signedIn = true;
-    await page.addInitScript(([key, value]) => localStorage.setItem(key, value), [LEFT_KEY, JSON.stringify({ favorites: [{ kind: "aircraft", itemKey: LEFT_AIRCRAFT.icao24, data: LEFT_AIRCRAFT }], watched: [] })]);
-    await page.route("**/api/profile/merge", (route) => route.fulfill({ status: 409 }));
-    await boot(page, viewport);
-    const menu = page.getByRole("dialog", { name: "Signed in with Google" });
-    await expect(menu).toContainText("1 favourite or watched flight left");
-    for (let i = 0; i < 2; i++) {
-      await menu.getByRole("button", { name: "Close" }).click();
-      await expect(menu).toBeHidden();
-      await accountButton(page).click();
-      await expectMessage(menu, "not saved to your account yet. They stay in this browser and are tried again");
-      await expect(menu).not.toContainText("Synced to your Google account");
-    }
-    expect(profile.favorites.size).toBe(0);
-    expect((await storedLists(page))[LIST_KEYS[0]]).toContain(AIRCRAFT.icao24);
-
-    // The next load tries again.
-    await page.unroute("**/api/profile/merge");
-    await page.reload();
-    await ready(page);
-    await expect.poll(() => [...profile.favorites.keys()]).toEqual([`aircraft|${AIRCRAFT.icao24}`]);
-    await expect(menu).toContainText("Synced to your Google account");
-    await menu.getByRole("button", { name: "Close" }).click();
-    await accountButton(page).click();
-    await expect(menu.locator(".profile-menu-status")).toBeEmpty();
-  });
 }
 
 test("after somebody else turned out to be signed in, signing out asks again before dropping changes", async ({ page }) => {
@@ -721,7 +835,7 @@ test("after somebody else turned out to be signed in, signing out asks again bef
   await expectMessage(menu, "Somebody else has signed in here");
   // The page shows B's session, and so does a change made in it.
   await expect.poll(() => page.evaluate(() => localStorage.getItem("flighttracker:profileAccount"))).toBe("tag-b");
-  await expect(menu).toContainText("left from an earlier sign-in");
+  await expect(menu).toContainText("Saved in this browser, but not in any account");
   await queueUnsent(page, "tag-b");
   await menu.getByRole("button", { name: "Sign out" }).click();
   await expect(unsavedView(page)).toContainText("Some changes are not saved to your account yet.");
@@ -802,18 +916,19 @@ test("a favourite added in another tab survives a change in this one", async ({ 
   await expect(favoritesButton(page)).toHaveText("★ Favorites (3) ▼");
 });
 
-test("a first merge that is never answered is given up on, and the controls show", async ({ page }) => {
+test("adding leftovers that is never answered is given up on, and they stay set aside", async ({ page }) => {
   await page.clock.install();
-  const profile = await mockSignIn(page, LISTS, false);
-  profile.signedIn = true;
+  const { profile, menu } = await askedAboutLeftover(page, DESKTOP);
   let merges = 0;
   await page.route("**/api/profile/merge", () => void merges++); // never answered
-  await boot(page, DESKTOP);
+  await menu.getByRole("button", { name: "Add to this account" }).click();
   await expect.poll(() => merges).toBe(1);
   await page.clock.fastForward(10_000);
-  await expect(accountButton(page)).toHaveAccessibleName("Account: signed in with Google");
+  await expectMessage(menu, "could not be added to your account");
   await expect(favoritesButton(page)).toHaveText("★ Favorites (1) ▼");
   await expect(page.locator(".flight-search-item")).toHaveCount(1);
+  expect((await storedLists(page))[LEFT_KEY]).toContain(LEFT_AIRCRAFT.icao24);
+  expect(profile.favorites.size).toBe(1);
 });
 
 test("signing out in one tab signs out the other", async ({ page, context }) => {

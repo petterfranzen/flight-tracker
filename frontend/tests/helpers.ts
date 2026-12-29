@@ -133,8 +133,8 @@ export async function mockFlightApi(
   // The window is closed (above), so page load reopens it. Unmocked, this went
   // to the dev server's proxy and logged a connection error on every test.
   await page.route("**/api/agents/restart", (route: Route) => route.fulfill({ json: { active: true, secondsRemaining: 300 } }));
-  // Sign-in is off, so nothing about it, favourites or watched flights shows,
-  // unless the test calls mockSignIn (before or after this).
+  // Sign-in is off: nothing about it shows, and favourites and watched flights
+  // are kept in the browser, unless the test calls mockSignIn (before or after this).
   await routeProviders(page);
 
   // Accept the WebSocket connection so subscribeLiveFeed doesn't error, but
@@ -418,6 +418,8 @@ export interface MockProfile {
   signedIn: boolean;
   /** The account's tag. Another one, with other lists, is another person signing in. */
   account: string;
+  /** The sign-in providers the server offers; none is sign-in switched off. */
+  offered: string[];
   /** The server is failing: providers and profile answer 503. */
   down: boolean;
   favorites: Map<string, { kind: string; itemKey: string; data: unknown }>;
@@ -431,7 +433,7 @@ async function routeProviders(page: Page): Promise<void> {
   await page.route("**/api/auth/providers", (route: Route) => {
     const profile = profiles.get(page);
     if (profile?.down) return route.fulfill({ status: 503 });
-    return route.fulfill({ json: profile ? { enabled: true, providers: ["google", "github"] } : { enabled: false } });
+    return route.fulfill({ json: profile?.offered.length ? { enabled: true, providers: profile.offered } : { enabled: false } });
   });
 }
 
@@ -449,12 +451,12 @@ const watchedItem = (w: WatchedFlight) => ({ flightNumber: w.flightNumber, fligh
  * so they survive a reload as they do on the server. By default the visitor is
  * signed in and has been here before: the session is known and `lists` are
  * cached in the browser. Signed out (`signedIn: false`), `lists` are what the
- * browser saved before sign-in was needed. Call before page.goto; calling it
+ * browser saved while sign-in was off. Call before page.goto; calling it
  * again adds lists.
  */
 export async function mockSignIn(page: Page, lists: ProfileLists = {}, signedIn = true): Promise<MockProfile> {
   const known = profiles.get(page);
-  const profile: MockProfile = known ?? { signedIn, account: "tag-a", down: false, favorites: new Map(), watched: new Map() };
+  const profile: MockProfile = known ?? { signedIn, account: "tag-a", offered: ["google", "github"], down: false, favorites: new Map(), watched: new Map() };
   const addFavorite = (f: { kind: string; itemKey: string; data: unknown }) => profile.favorites.set(`${f.kind}|${f.itemKey}`, f);
   const addWatched = (w: ReturnType<typeof watchedItem>) => profile.watched.set(`${w.flightNumber}|${w.flightDate}|${w.airport}`, w);
   if (signedIn) {
@@ -463,7 +465,7 @@ export async function mockSignIn(page: Page, lists: ProfileLists = {}, signedIn 
     for (const w of lists.watched ?? []) addWatched(watchedItem(w));
   }
   const stored: Record<string, string> = {};
-  if (signedIn) Object.assign(stored, { "flighttracker:profileSession": "google", "flighttracker:profileMerged": "1" });
+  if (signedIn) Object.assign(stored, { "flighttracker:profileSession": "google", "flighttracker:profileAccount": "tag-a", "flighttracker:signInOffered": "google,github" });
   if (lists.aircraft) stored["flighttracker:favoriteAircraft"] = JSON.stringify(lists.aircraft);
   if (lists.routes) stored["flighttracker:favoriteRoutes"] = JSON.stringify(lists.routes);
   if (lists.watched) stored["flighttracker:watchedFlights"] = JSON.stringify(lists.watched);

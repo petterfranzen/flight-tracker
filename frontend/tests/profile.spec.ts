@@ -8,7 +8,8 @@ import { mockFlightApi, waitForMapReady } from "./helpers";
 const ROUTES_KEY = "flighttracker:favoriteRoutes";
 const AIRCRAFT_KEY = "flighttracker:favoriteAircraft";
 const WATCHED_KEY = "flighttracker:watchedFlights";
-const MERGED_KEY = "flighttracker:profileMerged";
+const SESSION_KEY = "flighttracker:profileSession";
+const OFFERED_KEY = "flighttracker:signInOffered";
 const QUEUE_KEY = "flighttracker:profileQueue";
 const LEFT_KEY = "flighttracker:profileLeft";
 
@@ -34,20 +35,21 @@ function profileRequests(page: Page): Request[] {
   return seen;
 }
 
-/** A blank same-origin page with src/profile.ts, favorites.ts and watchlist.ts on window.__t. */
+/** A blank same-origin page with src/profile.ts, favorites.ts and watchlist.ts on window.__t; the server offers sign-in unless `storage` says otherwise. */
 async function openModules(page: Page, storage: Record<string, unknown> = {}): Promise<void> {
   await page.route("**/profile-test", (route) => route.fulfill({ contentType: "text/html", body: "<!doctype html><title>t</title>" }));
   await page.goto("/profile-test");
   await page.evaluate((entries) => {
     for (const [k, v] of Object.entries(entries)) localStorage.setItem(k, typeof v === "string" ? v : JSON.stringify(v));
-  }, storage);
+  }, { [OFFERED_KEY]: "google", ...storage });
   await page.addScriptTag({
     type: "module",
     content: `
       import * as profile from "/src/profile.ts";
       import * as favorites from "/src/favorites.ts";
       import * as watchlist from "/src/watchlist.ts";
-      window.__t = { profile, favorites, watchlist };`,
+      window.__t = { profile, favorites, watchlist };
+      profile.followOtherTabs();`,
   });
   await page.waitForFunction(() => "__t" in window);
 }
@@ -76,65 +78,57 @@ test("flag off: the app asks GET /api/auth/providers and nothing else", async ({
 });
 
 for (const status of [401, 404, 503]) {
-  test(`GET /api/profile ${status}: signed out${status === 401 ? ", the account's lists gone" : ", lists untouched"}`, async ({ page }) => {
+  test(`GET /api/profile ${status} with a known session: ${status === 401 ? "signed out, the account's lists gone" : "still signed in, lists kept"}`, async ({ page }) => {
     const seen = profileRequests(page);
     await page.route("**/api/profile**", (route) => route.fulfill({ status }));
-    await openModules(page, { [AIRCRAFT_KEY]: [LOCAL_AIRCRAFT], [MERGED_KEY]: "1" });
+    await openModules(page, { [AIRCRAFT_KEY]: [LOCAL_AIRCRAFT], [SESSION_KEY]: "google" });
 
-    expect(await initProfile(page)).toBe(false);
+    expect(await initProfile(page)).toBe(status !== 401);
     expect(seen.map((r) => `${r.method()} ${new URL(r.url()).pathname}`)).toEqual(["GET /api/profile"]);
-    // Merged before, so the lists here are the account's: they go with its session.
     expect(await stored(page, AIRCRAFT_KEY)).toEqual(status === 401 ? [] : [LOCAL_AIRCRAFT]);
-    // A 401 means "no session": the next sign-in merges again.
-    expect(await stored(page, MERGED_KEY)).toBe(status === 401 ? null : 1);
+    // Only a missing answer is worth telling about: a 404 is one.
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    expect(await page.evaluate(() => (window as any).__t.profile.isUnavailable())).toBe(status === 503);
+    expect(await page.evaluate((key) => localStorage.getItem(key), SESSION_KEY)).toBe(status === 401 ? null : "google");
+  });
 
-    await page.evaluate((r) => {
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      const { favorites } = (window as any).__t;
-      favorites.toggleFavoriteRoute(favorites.loadFavoriteRoutes(), r);
-    }, ROUTE);
+  test(`GET /api/profile ${status} with no session: this browser's own lists stay, and nothing is written`, async ({ page }) => {
+    const seen = profileRequests(page);
+    await page.route("**/api/profile**", (route) => route.fulfill({ status }));
+    await openModules(page, { [AIRCRAFT_KEY]: [LOCAL_AIRCRAFT] });
+    expect(await initProfile(page)).toBe(false);
+    expect(await stored(page, AIRCRAFT_KEY)).toEqual([LOCAL_AIRCRAFT]);
+    await toggleRoute(page);
     await page.waitForTimeout(200);
     expect(seen).toHaveLength(1);
     expect(await stored(page, ROUTES_KEY)).toEqual([ROUTE]);
   });
 }
 
-test("GET /api/profile 401 before any merge: this browser's own lists stay for the first sign-in", async ({ page }) => {
-  await page.route("**/api/profile", (route) => route.fulfill({ status: 401 }));
-  await openModules(page, { [AIRCRAFT_KEY]: [LOCAL_AIRCRAFT] });
+test("sign-in not offered: nothing is asked, and the lists are this browser's own", async ({ page }) => {
+  const seen = profileRequests(page);
+  await openModules(page, { [OFFERED_KEY]: "", [AIRCRAFT_KEY]: [LOCAL_AIRCRAFT] });
   expect(await initProfile(page)).toBe(false);
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  expect(await page.evaluate(() => (window as any).__t.profile.profileState())).toBe("local");
+  await toggleRoute(page);
+  await page.waitForTimeout(200);
+  expect(seen).toEqual([]);
+  expect(await stored(page, ROUTES_KEY)).toEqual([ROUTE]);
   expect(await stored(page, AIRCRAFT_KEY)).toEqual([LOCAL_AIRCRAFT]);
 });
 
-test("the merge failing (503) keeps the session and the lists, and merges again next time", async ({ page }) => {
-  let status = 503;
-  await page.route("**/api/profile", (route) => route.fulfill({ json: { provider: "google", favorites: [], watched: [] } }));
-  await page.route("**/api/profile/merge", (route) => route.fulfill({ status, json: { favorites: route.request().postDataJSON().favorites, watched: [] } }));
-  await openModules(page, { [AIRCRAFT_KEY]: [LOCAL_AIRCRAFT] });
-  expect(await initProfile(page)).toBe(true);
-  expect(await stored(page, AIRCRAFT_KEY)).toEqual([LOCAL_AIRCRAFT]);
-  expect(await stored(page, MERGED_KEY)).toBeNull();
-  status = 200;
-  expect(await initProfile(page)).toBe(true);
-  expect(await stored(page, AIRCRAFT_KEY)).toEqual([LOCAL_AIRCRAFT]);
-  expect(await stored(page, MERGED_KEY)).toBe(1);
-});
-
-test("first sign-in: the local lists are union-merged with the profile", async ({ page, baseURL }) => {
+test("first sign-in: this browser's own lists are set aside, and join the account when the person says so", async ({ page, baseURL }) => {
   const seen = profileRequests(page);
   let mergeBody: unknown = null;
-  await page.route("**/api/profile", (route) =>
-    route.fulfill({ json: { provider: "google", favorites: [{ kind: "aircraft", itemKey: SERVER_AIRCRAFT.icao24, data: SERVER_AIRCRAFT }], watched: [] } }),
-  );
+  const server = { kind: "aircraft", itemKey: SERVER_AIRCRAFT.icao24, data: SERVER_AIRCRAFT };
+  await page.route("**/api/profile", (route) => route.fulfill({ json: { provider: "google", favorites: [server], watched: [] } }));
   await page.route("**/api/profile/merge", (route) => {
     mergeBody = route.request().postDataJSON();
     return route.fulfill({
       json: {
         provider: "google",
-        favorites: [
-          { kind: "aircraft", itemKey: SERVER_AIRCRAFT.icao24, data: SERVER_AIRCRAFT },
-          { kind: "aircraft", itemKey: LOCAL_AIRCRAFT.icao24, data: LOCAL_AIRCRAFT },
-        ],
+        favorites: [server, { kind: "aircraft", itemKey: LOCAL_AIRCRAFT.icao24, data: LOCAL_AIRCRAFT }],
         watched: [{ flightNumber: "SK528", flightDate: "2026-12-01", airport: "ARN", label: "LHR → ARN" }],
       },
     });
@@ -143,30 +137,25 @@ test("first sign-in: the local lists are union-merged with the profile", async (
   await openModules(page, { [AIRCRAFT_KEY]: [LOCAL_AIRCRAFT], [WATCHED_KEY]: [LOCAL_WATCHED] });
 
   expect(await initProfile(page)).toBe(true);
+  // Nothing is added unasked, however often the page loads.
+  expect(await initProfile(page)).toBe(true);
+  expect(mergeBody).toBeNull();
+  expect(await stored(page, AIRCRAFT_KEY)).toEqual([SERVER_AIRCRAFT]);
+  expect(await stored(page, WATCHED_KEY)).toEqual([]);
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  expect(await page.evaluate(() => (window as any).__t.profile.leftoverCounts())).toEqual({ aircraft: 1, routes: 0, watched: 1 });
+
+  expect(await takeLeftovers(page, true)).toBe(true);
   expect(mergeBody).toEqual({
     favorites: [{ kind: "aircraft", itemKey: "4aad15", data: LOCAL_AIRCRAFT }],
     watched: [{ flightNumber: "SK528", flightDate: "2026-12-01", airport: "ARN", label: "LHR → ARN" }],
   });
-  const merge = seen.find((r) => r.method() === "POST")!;
-  expect(merge.headers()["x-xsrf-token"]).toBe("tok-1");
+  const merges = seen.filter((r) => r.method() === "POST");
+  expect(merges).toHaveLength(1);
+  expect(merges[0].headers()["x-xsrf-token"]).toBe("tok-1");
   expect(await stored(page, AIRCRAFT_KEY)).toEqual([SERVER_AIRCRAFT, LOCAL_AIRCRAFT]);
   expect(await stored(page, WATCHED_KEY)).toEqual([LOCAL_WATCHED]);
-  expect(await stored(page, MERGED_KEY)).toBe(1);
-
-  // Already merged: the next load adopts the server's lists and merges nothing.
-  expect(await initProfile(page)).toBe(true);
-  expect(seen.filter((r) => r.method() === "POST")).toHaveLength(1);
-  expect(await stored(page, AIRCRAFT_KEY)).toEqual([SERVER_AIRCRAFT]);
-});
-
-test("merge endpoint missing (404): signed out, nothing changed", async ({ page }) => {
-  await page.route("**/api/profile", (route) => route.fulfill({ json: { provider: "google", favorites: [], watched: [] } }));
-  await page.route("**/api/profile/merge", (route) => route.fulfill({ status: 404 }));
-  await openModules(page, { [AIRCRAFT_KEY]: [LOCAL_AIRCRAFT] });
-
-  expect(await initProfile(page)).toBe(false);
-  expect(await stored(page, AIRCRAFT_KEY)).toEqual([LOCAL_AIRCRAFT]);
-  expect(await stored(page, MERGED_KEY)).toBeNull();
+  expect(await stored(page, LEFT_KEY)).toBeNull();
 });
 
 test("signed in: adds and removes are written through in order, coalesced, with the CSRF header", async ({ page, baseURL }) => {
@@ -179,7 +168,7 @@ test("signed in: adds and removes are written through in order, coalesced, with 
     return route.fulfill({ status: r.method() === "PUT" ? 200 : 204 });
   });
   await page.context().addCookies([{ name: "XSRF-TOKEN", value: "tok-2", url: baseURL! }]);
-  await openModules(page, { [MERGED_KEY]: "1" });
+  await openModules(page, { [SESSION_KEY]: "google" });
   expect(await initProfile(page)).toBe(true);
 
   await page.evaluate(
@@ -210,6 +199,14 @@ test("signed in: adds and removes are written through in order, coalesced, with 
   expect(await stored(page, AIRCRAFT_KEY)).toEqual([]);
 });
 
+/** The signed-in person's answer about what is set aside. */
+function takeLeftovers(page: Page, add: boolean): Promise<boolean> {
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  return page.evaluate((yes) => (window as any).__t.profile.takeLeftovers(yes), add);
+}
+
+const LOCAL_LEFT = { favorites: [{ kind: "aircraft", itemKey: "4aad15", data: LOCAL_AIRCRAFT }], watched: [] };
+
 test("a write answered 401 switches to signed out", async ({ page }) => {
   let writes = 0;
   await page.route("**/api/profile", (route) => route.fulfill({ json: { provider: "google", favorites: [], watched: [] } }));
@@ -217,14 +214,14 @@ test("a write answered 401 switches to signed out", async ({ page }) => {
     writes++;
     return route.fulfill({ status: 401 });
   });
-  await openModules(page, { [MERGED_KEY]: "1" });
+  await openModules(page, { [SESSION_KEY]: "google" });
   expect(await initProfile(page)).toBe(true);
 
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   await page.evaluate((a) => (window as any).__t.favorites.toggleFavoriteAircraft([], a), LOCAL_AIRCRAFT);
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   await expect.poll(() => page.evaluate(() => (window as any).__t.profile.isSignedIn())).toBe(false);
-  expect(await stored(page, MERGED_KEY)).toBeNull();
+  expect(await stored(page, SESSION_KEY)).toBeNull();
   // Signed out now: the next change stays local.
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   await page.evaluate(() => (window as any).__t.favorites.toggleFavoriteAircraft([], { icao24: "abc123", registration: null, callsign: null }));
@@ -236,7 +233,7 @@ test("a write answered 401 switches to signed out", async ({ page }) => {
 // Step 6b: the offline queue, and a refused merge.
 
 /**
- * Signed in (already merged) with every write recorded and answered by
+ * Signed in with every write recorded and answered by
  * `answer`. Routes still answer while the context is offline, so the mock
  * fails writes itself while `net.offline` is set; `setOffline` sets both.
  */
@@ -251,7 +248,7 @@ async function signedIn(page: Page, answer: (method: string) => number, storage:
     writes.push(`${r.method()} ${u.pathname}${u.search}`);
     return route.fulfill({ status: answer(r.method()) });
   });
-  await openModules(page, { [MERGED_KEY]: "1", ...storage });
+  await openModules(page, { [SESSION_KEY]: "google", ...storage });
   expect(await initProfile(page)).toBe(true);
   const setOffline = async (offline: boolean) => {
     net.offline = offline;
@@ -348,7 +345,7 @@ test("a 401 while replaying signs out and clears the queue", async ({ page }) =>
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   await expect.poll(() => page.evaluate(() => (window as any).__t.profile.isSignedIn())).toBe(false);
   expect(await stored(page, QUEUE_KEY)).toBeNull();
-  expect(await stored(page, MERGED_KEY)).toBeNull();
+  expect(await stored(page, SESSION_KEY)).toBeNull();
   expect(writes).toEqual([FAVORITE_PUT]); // the 401 ends the replay
   // The unsent adds are set aside, not left among the lists the next sign-in merges.
   expect(await stored(page, ROUTES_KEY)).toEqual([]);
@@ -402,7 +399,7 @@ test("a write answered 401 because the account is being deleted leaves nothing o
   await page.waitForTimeout(200); // long enough for a wrong reaction to the 401
   release();
   expect(await done).toBe("done");
-  for (const key of [LEFT_KEY, QUEUE_KEY, MERGED_KEY]) expect(await stored(page, key)).toBeNull();
+  for (const key of [LEFT_KEY, QUEUE_KEY]) expect(await stored(page, key)).toBeNull();
   expect(await stored(page, AIRCRAFT_KEY)).toEqual([]);
 });
 
@@ -427,15 +424,15 @@ test("a change made while the sign-out is on its way is set aside, not lost", as
 });
 
 for (const [name, call] of [["signing out", "signOutRemote"], ["deleting the account", "deleteAccount"]]) {
-  test(`${name} before the first merge went through leaves nothing the account has`, async ({ page }) => {
+  test(`${name} with the leftovers refused leaves nothing the account has`, async ({ page }) => {
     await page.route("**/api/profile", (route) =>
       route.fulfill({ json: { provider: "google", favorites: [{ kind: "aircraft", itemKey: SERVER_AIRCRAFT.icao24, data: SERVER_AIRCRAFT }], watched: [] } }),
     );
     await page.route("**/api/profile/merge", (route) => route.fulfill({ status: 409 }));
     await page.route(/\/api\/(profile\/favorite|auth\/logout)/, (route) => route.fulfill({ status: 200 }));
-    // This browser's own list also holds an aircraft the account has.
-    await openModules(page, { [AIRCRAFT_KEY]: [LOCAL_AIRCRAFT, SERVER_AIRCRAFT] });
+    await openModules(page, { [AIRCRAFT_KEY]: [LOCAL_AIRCRAFT] });
     expect(await initProfile(page)).toBe(true);
+    expect(await takeLeftovers(page, true)).toBe(false);
     await toggleRoute(page); // saved to the account
     await expect.poll(() => stored(page, QUEUE_KEY)).toBeNull();
 
@@ -444,53 +441,42 @@ for (const [name, call] of [["signing out", "signOutRemote"], ["deleting the acc
     expect(await stored(page, ROUTES_KEY)).toEqual([]);
     expect(await stored(page, AIRCRAFT_KEY)).toEqual([]);
     // What no account ever got is not lost.
-    expect(await stored(page, LEFT_KEY)).toEqual({ favorites: [{ kind: "aircraft", itemKey: "4aad15", data: LOCAL_AIRCRAFT }], watched: [] });
+    expect(await stored(page, LEFT_KEY)).toEqual(LOCAL_LEFT);
   });
 }
 
 test("GET /api/profile 401 clears a queue left from an earlier session", async ({ page }) => {
   await page.route("**/api/profile", (route) => route.fulfill({ status: 401 }));
   await openModules(page, {
-    [MERGED_KEY]: "1",
+    [SESSION_KEY]: "google",
     [QUEUE_KEY]: [{ item: "favorite|aircraft|4aad15", method: "DELETE", url: "/api/profile/favorite?kind=aircraft&itemKey=4aad15", id: "a" }],
   });
   expect(await initProfile(page)).toBe(false);
   expect(await stored(page, QUEUE_KEY)).toBeNull();
 });
 
-for (const status of [400, 409, 413]) {
-  test(`merge answered ${status}: stays signed in with the local lists, merges again next load`, async ({ page }) => {
+for (const status of [400, 404, 409, 413, 429, 503]) {
+  test(`leftovers answered ${status}: still signed in, set aside, and added when asked again`, async ({ page }) => {
     let mergeStatus = status;
-    let merges = 0;
-    await page.route("**/api/profile", (route) =>
-      route.fulfill({ json: { provider: "google", favorites: [{ kind: "aircraft", itemKey: SERVER_AIRCRAFT.icao24, data: SERVER_AIRCRAFT }], watched: [] } }),
-    );
+    const server = { kind: "aircraft", itemKey: SERVER_AIRCRAFT.icao24, data: SERVER_AIRCRAFT };
+    await page.route("**/api/profile", (route) => route.fulfill({ json: { provider: "google", favorites: [server], watched: [] } }));
     await page.route("**/api/profile/merge", (route) => {
-      merges++;
       if (mergeStatus !== 200) return route.fulfill({ status: mergeStatus });
-      return route.fulfill({
-        json: {
-          favorites: [
-            { kind: "aircraft", itemKey: SERVER_AIRCRAFT.icao24, data: SERVER_AIRCRAFT },
-            { kind: "aircraft", itemKey: LOCAL_AIRCRAFT.icao24, data: LOCAL_AIRCRAFT },
-          ],
-          watched: [],
-        },
-      });
+      return route.fulfill({ json: { favorites: [server, ...LOCAL_LEFT.favorites], watched: [] } });
     });
     await openModules(page, { [AIRCRAFT_KEY]: [LOCAL_AIRCRAFT] });
-
     expect(await initProfile(page)).toBe(true);
+
+    expect(await takeLeftovers(page, true)).toBe(false);
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     expect(await page.evaluate(() => (window as any).__t.profile.isSignedIn())).toBe(true);
-    expect(await stored(page, AIRCRAFT_KEY)).toEqual([LOCAL_AIRCRAFT]);
-    expect(await stored(page, MERGED_KEY)).toBeNull();
+    expect(await stored(page, AIRCRAFT_KEY)).toEqual([SERVER_AIRCRAFT]);
+    expect(await stored(page, LEFT_KEY)).toEqual(LOCAL_LEFT);
 
     mergeStatus = 200;
-    expect(await initProfile(page)).toBe(true);
-    expect(merges).toBe(2);
+    expect(await takeLeftovers(page, true)).toBe(true);
     expect(await stored(page, AIRCRAFT_KEY)).toEqual([SERVER_AIRCRAFT, LOCAL_AIRCRAFT]);
-    expect(await stored(page, MERGED_KEY)).toBe(1);
+    expect(await stored(page, LEFT_KEY)).toBeNull();
   });
 }
 
@@ -505,7 +491,7 @@ test("a reload with writes still queued keeps them over the server's lists until
     writes.push(`${r.method()} ${new URL(r.url()).pathname}`);
     return route.fulfill({ status });
   });
-  await openModules(page, { [MERGED_KEY]: "1" });
+  await openModules(page, { [SESSION_KEY]: "google" });
   expect(await initProfile(page)).toBe(true);
   expect(await stored(page, AIRCRAFT_KEY)).toEqual([SERVER_AIRCRAFT]);
 

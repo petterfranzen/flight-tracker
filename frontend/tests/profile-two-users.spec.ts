@@ -94,12 +94,14 @@ class Server {
 async function openTab(context: BrowserContext, init = true): Promise<Page> {
   const page = await context.newPage();
   await page.goto("/tab");
+  await page.evaluate(() => localStorage.setItem("flighttracker:signInOffered", "google"));
   await page.addScriptTag({
     type: "module",
     content: `
       import * as profile from "/src/profile.ts";
       import * as favorites from "/src/favorites.ts";
       window.__t = { profile, favorites };
+      profile.followOtherTabs();
       // The app renders from its own copy of the lists, read again on every change.
       window.__shown = () => (profile.isSignedIn() ? window.__list.map((a) => a.icao24) : null);
       const read = () => { window.__list = favorites.loadFavoriteAircraft(); };
@@ -160,27 +162,48 @@ test("A signs out and B signs in: B has only B's lists, and A's are back when A 
   expect(server.keys("a")).toEqual(["aaaaaa"]);
 });
 
-for (const late of ["GET /api/profile", "POST /api/profile/merge"]) {
-  test(`${late} for A, answered after B signed in from another tab, is not used`, async ({ context }) => {
-    const server = new Server();
-    await server.route(context);
-    server.hold = late;
-    const old = await openTab(context, false);
-    const starting = start(old);
-    await expect.poll(() => server.held.length).toBe(1);
-    server.hold = null;
+test("GET /api/profile for A, answered after B signed in from another tab, is not used", async ({ context }) => {
+  const server = new Server();
+  await server.route(context);
+  server.hold = "GET /api/profile";
+  const old = await openTab(context, false);
+  const starting = start(old);
+  await expect.poll(() => server.held.length).toBe(1);
+  server.hold = null;
 
-    const other = await openTab(context);
-    expect(await shown(other)).toEqual(["aaaaaa"]);
-    expect(await signOut(other)).toBe("done");
-    server.session = "b";
-    await start(other);
-    await server.held[0].answer();
-    await starting;
-    await expectOnlyB(server, old);
-    await expectOnlyB(server, other);
-  });
-}
+  const other = await openTab(context);
+  expect(await shown(other)).toEqual(["aaaaaa"]);
+  expect(await signOut(other)).toBe("done");
+  server.session = "b";
+  await start(other);
+  await server.held[0].answer();
+  await starting;
+  await expectOnlyB(server, old);
+  await expectOnlyB(server, other);
+});
+
+test("leftovers added to A's account, answered after B signed in from another tab: none of A's lists reach B", async ({ context }) => {
+  const server = new Server();
+  await server.route(context);
+  const old = await openTab(context, false);
+  await old.evaluate(([key, value]) => localStorage.setItem(key, value), [AIRCRAFT_KEY, JSON.stringify([PLANE.new])]); // from before sign-in
+  await start(old);
+  expect(await shown(old)).toEqual(["aaaaaa"]);
+  server.hold = "POST /api/profile/merge";
+  const adding = old.evaluate(() => (window as any).__t.profile.takeLeftovers(true));
+  await expect.poll(() => server.held.length).toBe(1);
+  server.hold = null;
+
+  const other = await openTab(context);
+  expect(await signOut(other)).toBe("done");
+  server.session = "b";
+  await start(other);
+  await server.held[0].answer();
+  await adding;
+  await expectOnlyB(server, old);
+  await expectOnlyB(server, other);
+  expect(server.keys("a")).toEqual(["aaaaaa", "cccccc"]);
+});
 
 test("a GET for A answered after A signed out in another tab does not bring A back", async ({ context }) => {
   const server = new Server();
