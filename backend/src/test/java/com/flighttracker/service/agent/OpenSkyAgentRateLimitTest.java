@@ -55,7 +55,7 @@ class OpenSkyAgentRateLimitTest {
 
     private OpenSkyAgent agent() {
         ViewportService viewport = mock(ViewportService.class);
-        when(viewport.current()).thenReturn(VIEW);
+        when(viewport.feedArea()).thenReturn(VIEW);
         OpenSkyOAuthTokenProvider tokens = mock(OpenSkyOAuthTokenProvider.class);
         when(tokens.getAccessToken()).thenReturn(Optional.empty());
         return new OpenSkyAgent(true, BASE, viewport, tokens, new PhaseLogger(),

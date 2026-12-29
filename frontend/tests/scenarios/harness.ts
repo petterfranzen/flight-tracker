@@ -79,7 +79,7 @@ export async function startHarness(page: Page, testInfo: TestInfo): Promise<Harn
   return h;
 }
 
-/** The last /live viewport the app reported: the WebSocket pushes what is inside it. */
+/** The last /live viewport the app reported: the WebSocket pushes what is inside it and just past its edge. */
 interface LiveFeedState {
   lastBbox: Bbox | null;
 }
@@ -195,13 +195,21 @@ async function routeApi(page: Page, s: ApiState): Promise<void> {
 
 // ---- live feed ----
 
+/** The server's own feed area: the view plus 10 km (backend ViewportService.feedArea). */
+function feedArea(b: Bbox): Bbox {
+  const lat = 10 / 111.32;
+  const lon = lat / Math.cos((Math.max(Math.abs(b.latMin), Math.abs(b.latMax)) * Math.PI) / 180);
+  return { latMin: b.latMin - lat, latMax: b.latMax + lat, lonMin: b.lonMin - lon, lonMax: b.lonMax + lon };
+}
+
 async function routeLiveFeed(page: Page, world: World, feed: LiveFeedState): Promise<void> {
   await page.routeWebSocket(/\/ws\/live/, (ws) => {
     const timer = setInterval(() => {
       const bbox = feed.lastBbox;
       if (!bbox) return;
       const now = Date.now();
-      for (const a of world.aircraft) if (world.inBounds(a, bbox, now)) ws.send(JSON.stringify(world.flightPosition(a, now)));
+      const area = feedArea(bbox);
+      for (const a of world.aircraft) if (world.inBounds(a, area, now)) ws.send(JSON.stringify(world.flightPosition(a, now)));
       ws.send(JSON.stringify({ type: "ping" }));
     }, WS_PUSH_INTERVAL_MS);
     ws.onClose(() => clearInterval(timer));
