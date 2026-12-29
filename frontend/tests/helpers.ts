@@ -312,12 +312,10 @@ export type PagePlane = RenderedPlane;
  * in page pixels: what a user sees, not what the app holds in memory.
  */
 export async function renderedPlanes(page: Page): Promise<PagePlane[]> {
-  return retryMidUpdate(page, () =>
-    withMap(page, (map) => {
-      const rect = map.getContainer().getBoundingClientRect();
-      return map.renderedPlanes().map((p) => ({ ...p, x: p.x + rect.x, y: p.y + rect.y }));
-    }),
-  );
+  return readDrawn(page, (map) => {
+    const rect = map.getContainer().getBoundingClientRect();
+    return map.renderedPlanes().map((p) => ({ ...p, x: p.x + rect.x, y: p.y + rect.y }));
+  });
 }
 
 /**
@@ -331,35 +329,37 @@ export async function declutterSpacing(page: Page): Promise<{ box: number; key: 
 }
 
 /**
- * The map follows its container's size a moment late. On a phone the sheet
- * opening or closing resizes it, and until the map catches up everything it
- * drew is about to move, so a position read then is one to miss. Gives up
- * after 2 s: under freezeClock the map may never catch up.
- */
-async function mapFitsContainer(page: Page): Promise<void> {
-  const fits = () =>
-    withMap(page, (map) => {
-      const box = map.getContainer();
-      const canvas = map.gl.getCanvas();
-      return Math.abs(canvas.clientHeight - box.clientHeight) <= 1 && Math.abs(canvas.clientWidth - box.clientWidth) <= 1;
-    });
-  for (let waited = 0; waited < 2_000 && !(await fits()); waited += 50) await page.waitForTimeout(50);
-}
-
-/**
- * Reads what the map drew, once it has its container's size. MapLibre's
- * feature query can throw while a source update is half applied
+ * Reads what the map drew (`fn` as for withMap), once the map has its
+ * container's size. On a phone the sheet opening or closing resizes it, and
+ * the map follows a moment late: a position read before that is out of date
+ * by the time it is clicked. Size and positions come from one call, because
+ * on a busy machine every extra one is slow. After 2 s it reads anyway: under
+ * freezeClock the map may never catch up.
+ *
+ * MapLibre's feature query can throw while a source update is half applied
  * ("feature index out of bounds"): ask again a moment later.
  */
-async function retryMidUpdate<T>(page: Page, read: () => Promise<T>): Promise<T> {
-  await mapFitsContainer(page);
-  for (let attempt = 1; ; attempt++) {
+async function readDrawn<T>(page: Page, fn: (map: FlightMap) => T): Promise<T> {
+  const giveUp = Date.now() + 2_000;
+  for (let throws = 0; ; ) {
     try {
-      return await read();
+      const read = await withMap(
+        page,
+        (map, fnStr, evenIfResizing) => {
+          const box = map.getContainer();
+          const canvas = map.gl.getCanvas();
+          const fits = Math.abs(canvas.clientHeight - box.clientHeight) <= 1 && Math.abs(canvas.clientWidth - box.clientWidth) <= 1;
+          // eslint-disable-next-line no-eval
+          return fits || evenIfResizing ? { drawn: eval(`(${fnStr})`)(map) as unknown } : null;
+        },
+        fn.toString(),
+        Date.now() >= giveUp,
+      );
+      if (read) return read.drawn as T;
     } catch (e) {
-      if (attempt >= 5 || !String(e).includes("feature index out of bounds")) throw e;
-      await page.waitForTimeout(50);
+      if (++throws >= 5 || !String(e).includes("feature index out of bounds")) throw e;
     }
+    await page.waitForTimeout(50);
   }
 }
 
@@ -397,22 +397,18 @@ export async function planeLayerPositions(page: Page): Promise<{ icao24: string;
 }
 
 export async function renderedAirports(page: Page): Promise<RenderedAirport[]> {
-  return retryMidUpdate(page, () =>
-    withMap(page, (map) => {
-      const rect = map.getContainer().getBoundingClientRect();
-      return map.renderedAirports().map((a) => ({ ...a, x: a.x + rect.x, y: a.y + rect.y }));
-    }),
-  );
+  return readDrawn(page, (map) => {
+    const rect = map.getContainer().getBoundingClientRect();
+    return map.renderedAirports().map((a) => ({ ...a, x: a.x + rect.x, y: a.y + rect.y }));
+  });
 }
 
 /** Every watched, not-yet-airborne flight's origin airport the map drew (ui/watchedAirports.ts), x/y in page pixels. */
 export async function renderedWatchedAirports(page: Page): Promise<RenderedWatchedAirport[]> {
-  return retryMidUpdate(page, () =>
-    withMap(page, (map) => {
-      const rect = map.getContainer().getBoundingClientRect();
-      return map.renderedWatchedAirports().map((a) => ({ ...a, x: a.x + rect.x, y: a.y + rect.y }));
-    }),
-  );
+  return readDrawn(page, (map) => {
+    const rect = map.getContainer().getBoundingClientRect();
+    return map.renderedWatchedAirports().map((a) => ({ ...a, x: a.x + rect.x, y: a.y + rect.y }));
+  });
 }
 
 /** Puts a watched list in localStorage before the app loads (tests/…: the watch list is browser-local, like favorites). */
@@ -572,14 +568,12 @@ export async function mapCentre(page: Page): Promise<{ lat: number; lon: number;
 
 /** The "you are here" dot the user-location layer drew (map/userLocation.ts), x/y in page pixels; null when no dot is drawn. */
 export async function renderedUserLocation(page: Page): Promise<RenderedUserLocation | null> {
-  return retryMidUpdate(page, () =>
-    withMap(page, (map) => {
-      const dot = map.renderedUserLocation();
-      if (!dot) return null;
-      const rect = map.getContainer().getBoundingClientRect();
-      return { ...dot, x: dot.x + rect.x, y: dot.y + rect.y };
-    }),
-  );
+  return readDrawn(page, (map) => {
+    const dot = map.renderedUserLocation();
+    if (!dot) return null;
+    const rect = map.getContainer().getBoundingClientRect();
+    return { ...dot, x: dot.x + rect.x, y: dot.y + rect.y };
+  });
 }
 
 /**
