@@ -33,7 +33,8 @@ import java.util.Map;
  *
  * <p>A read counts against {@link ProfileRateLimiter} like a write; past it, {@code 429}.
  *
- * <p>Only the provider id and the profile's own lists are returned: no email,
+ * <p>Only the provider id, the {@link com.flighttracker.profile.AccountTag} and the
+ * profile's own lists are returned: no email,
  * no name, no avatar (§1.3), and no profile id or subject (§3).
  */
 @RestController
