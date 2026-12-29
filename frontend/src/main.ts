@@ -21,7 +21,7 @@ import { loadNotifyState, saveNotifyState, pruneNotifyState, emptyState, forgetF
 import { chooseChannel, observeFlight } from "./notify/detect";
 import { commitNotifyPoll, type NotifyOutcome } from "./notify/poll";
 import { applyStandaloneViewport } from "./ui/standaloneViewport";
-import { boundsFromMap, createFollowSelected, createMap, GPUInitializationError, type FlightMap, type FollowSelectedHandle } from "./map/map";
+import { boundsFromMap, createFollowSelected, createMap, GPUInitializationError, SELECTED_MIN_ZOOM, type FlightMap, type FollowSelectedHandle } from "./map/map";
 import { createPlaneLayer, type PlaneLayerHandle } from "./map/planes";
 import { newDeclutterMemory } from "./map/declutter";
 import { pickDrawSet } from "./map/drawSet";
@@ -439,10 +439,14 @@ function createAircraftRenderer({ store, traffic, map, planeLayer, gate, watchFo
 }
 
 // ---- wire real actions into the store now that every closure exists ----
-function wireStoreActions(store: AppStore, actions: SelectionActions, feeds: Feeds): void {
+function wireStoreActions(store: AppStore, map: FlightMap, actions: SelectionActions, feeds: Feeds): void {
   const { favoriteActions, fetchCycle, watchFollow } = feeds;
   store.set("selectAircraft", actions.handleSelectAircraft);
-  store.set("selectAirport", actions.handleSelectAirport);
+  store.set("goToAirport", (ap) => {
+    actions.handleSelectAirport(ap);
+    map.resize(); // the phone sheet just took its part of the screen
+    map.flyTo([ap.lat, ap.lon], Math.max(map.getZoom(), SELECTED_MIN_ZOOM), 800);
+  });
   store.set("closeAircraftPanel", actions.closeAircraftPanel);
   store.set("closeAirportPanel", actions.closeAirportPanel);
   store.set("toggleDossierExpanded", actions.toggleDossierExpanded);
@@ -623,7 +627,7 @@ function boot(): void {
   const scene = createScene(shell.mapRoot, store, traffic, feeds, actions);
   const { map } = scene;
 
-  wireStoreActions(store, actions, feeds);
+  wireStoreActions(store, map, actions, feeds);
   mountUi(shell, store, map, traffic, actions, feeds.watchFollow);
   wireFollowSelected(store, scene.followSelected, scene.gate);
   wireStackClip(store);

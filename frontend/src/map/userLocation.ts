@@ -8,7 +8,8 @@ import { cssToken, withAlpha } from "./glImages";
  * The "you are here" dot for the locate button (ui/locate.ts): a GL layer,
  * not DOM, drawn from the same theme tokens as the planes and airports and
  * added under them so it never covers traffic. Browser-only — the position
- * it is given never leaves the page (no API call, no storage).
+ * it is given never leaves the page (no API call, no storage). A position
+ * that is no longer kept up to date is a muted, hollow ring without the halo.
  */
 const SOURCE = "user-location";
 const HALO_LAYER = "user-location-halo";
@@ -21,6 +22,8 @@ const HALO_RADIUS_PX = 17;
 export interface UserLocation {
   lat: number;
   lon: number;
+  /** The position is old: nothing newer has come for a while. */
+  old?: boolean;
 }
 
 export interface UserLocationLayer {
@@ -39,7 +42,7 @@ export function createUserLocationLayer(map: FlightMap): UserLocationLayer {
     return {
       type: "FeatureCollection",
       features: current
-        ? [{ type: "Feature", properties: {}, geometry: { type: "Point", coordinates: [current.lon, current.lat] } }]
+        ? [{ type: "Feature", properties: { old: current.old === true }, geometry: { type: "Point", coordinates: [current.lon, current.lat] } }]
         : [],
     };
   }
@@ -48,6 +51,7 @@ export function createUserLocationLayer(map: FlightMap): UserLocationLayer {
     if (destroyed) return;
     const accent = cssToken("--color-accent", "#3ce0ff");
     const bg = cssToken("--color-bg", "#050608");
+    const muted = cssToken("--color-text-muted", "#7d90a3");
     gl.addSource(SOURCE, { type: "geojson", data: data() });
     // Under the route/planes/airports when they already exist; on top of the
     // basemap alone when this runs first (they are added above it later).
@@ -57,6 +61,7 @@ export function createUserLocationLayer(map: FlightMap): UserLocationLayer {
         id: HALO_LAYER,
         type: "circle",
         source: SOURCE,
+        filter: ["!", ["get", "old"]],
         paint: { "circle-radius": HALO_RADIUS_PX, "circle-color": withAlpha(accent, 0.18), "circle-blur": 0.5 },
       },
       before,
@@ -68,8 +73,8 @@ export function createUserLocationLayer(map: FlightMap): UserLocationLayer {
         source: SOURCE,
         paint: {
           "circle-radius": DOT_RADIUS_PX,
-          "circle-color": accent,
-          "circle-stroke-color": bg,
+          "circle-color": ["case", ["get", "old"], bg, accent],
+          "circle-stroke-color": ["case", ["get", "old"], muted, bg],
           "circle-stroke-width": 3,
         },
       },
@@ -92,7 +97,7 @@ export function createUserLocationLayer(map: FlightMap): UserLocationLayer {
     if (!f) return null;
     const [lon, lat] = (f.geometry as GeoJSON.Point).coordinates;
     const at = map.project(lat, lon);
-    return { lat, lon, x: at.x, y: at.y };
+    return { lat, lon, x: at.x, y: at.y, old: f.properties.old === true };
   };
 
   return {

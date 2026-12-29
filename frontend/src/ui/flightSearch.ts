@@ -225,7 +225,7 @@ export function mount(root: HTMLElement, store: AppStore): () => void {
 
   function chooseAirport(ap: AirportSelection): void {
     clearBoxes();
-    store.get("selectAirport")(ap);
+    store.get("goToAirport")(ap);
   }
 
   function watch(f: ScheduledFlight): void {

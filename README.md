@@ -153,7 +153,15 @@ phone the target is at least 44 px where no plane is in the way. "Search by
 airport", from two characters, also lists the airport itself first
 (`GET /api/airports/search?q=`: an exact code, else the best match on name or
 city, busiest first; own data, no provider call; 600 lookups an hour per
-client, then a 429). The sheet has **Departures** and **Arrivals**: the
+client, then a 429). Letters match without their accents ("Malmo"), and other
+common names of a city ("Gothenburg", "München") come from our own short list,
+`backend/src/main/resources/airport-other-names.tsv`; add a missing name there.
+A well-known city's name ("Lima", "London", "Paris") is always its main airport,
+from `airport-main-cities.tsv` beside it, however busy another place of that name is.
+A text that is both an ICAO code and another airport's city ("Kobe", "Palu") is
+the city. Choosing the airport from the search also moves the map there and, like
+choosing a plane, ends following your own location; clicking an airport on the
+map leaves the map where it is. The sheet has **Departures** and **Arrivals**: the
 flights the tracker sees right now whose route it knows, not the airport's
 timetable. `GET /api/airports/flights?code=<IATA or ICAO>` serves them
 (`AirportFlightsService`) from the in-memory live state and the routes already

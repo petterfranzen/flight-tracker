@@ -18,7 +18,7 @@ export { statusLabel } from "./dossierFormat";
 
 /**
  * Both the aircraft dossier and the airport dossier — mutually exclusive
- * (see main.ts's selectAircraft/selectAirport), same `.details-panel`
+ * (see selection/actions.ts), same `.details-panel`
  * shell (desktop side panel / mobile bottom sheet).
  */
 export function mount(root: HTMLElement, store: AppStore): () => void {

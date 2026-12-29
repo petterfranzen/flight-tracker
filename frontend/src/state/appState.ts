@@ -76,7 +76,8 @@ export interface AppState extends Record<string, unknown> {
   watchNotice: { flight: WatchedFlight; text: string; kind: "takeoff" | "landed" } | null;
 
   selectAircraft: (p: LiveMarker) => void;
-  selectAirport: (ap: AirportSelection) => void;
+  /** Opens an airport picked by name (search): its sheet, and the map moves there. */
+  goToAirport: (ap: AirportSelection) => void;
   closeAircraftPanel: () => void;
   closeAirportPanel: () => void;
   toggleDossierExpanded: () => void;

@@ -48,7 +48,7 @@ export function createInitialState(): AppState {
     // nothing synchronous between here and the store.set() calls below
     // reaches user interaction.
     selectAircraft: () => {},
-    selectAirport: () => {},
+    goToAirport: () => {},
     closeAircraftPanel: () => {},
     closeAirportPanel: () => {},
     toggleDossierExpanded: () => {},
