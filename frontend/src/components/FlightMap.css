@@ -929,6 +929,44 @@ html.standalone .app-shell {
 .details-panel-fields dt { color: var(--color-text-muted); }
 .details-panel-fields dd { margin: 0; text-align: right; }
 
+/* An airport's departures and arrivals. */
+.details-panel-flights { margin-top: 14px; }
+.details-panel-flights h3 { margin: 0 0 4px; font-size: 13px; }
+.details-panel-flights-count { font-weight: 400; color: var(--color-text-muted); }
+.details-panel-flights ul { list-style: none; margin: 0; padding: 0; }
+.details-panel-flights-note {
+  margin: 8px 0 0;
+  font-size: 12px;
+  color: var(--color-text-muted);
+}
+.details-panel-flights .details-panel-flights-note { margin: 0; }
+.details-panel-flight {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  align-content: center;
+  justify-content: space-between;
+  column-gap: 10px;
+  width: 100%;
+  min-height: 32px;
+  padding: 4px 6px;
+  background: none;
+  border: none;
+  border-radius: 5px;
+  color: var(--color-text);
+  font: inherit;
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+}
+.details-panel-flight:hover { background: var(--color-panel-border); }
+.details-panel-flight-callsign { font-weight: 700; }
+.details-panel-flight-ground {
+  flex-basis: 100%;
+  font-size: 11px;
+  color: var(--color-text-muted);
+}
+
 .details-panel-close {
   margin-top: 20px;
   background: var(--color-accent);
@@ -1155,7 +1193,8 @@ html.standalone .app-shell {
      grows. */
   .details-panel-expand-toggle,
   .details-panel-favorite-toggle,
-  .details-panel-focus-toggle {
+  .details-panel-focus-toggle,
+  .details-panel-flight {
     min-height: 44px;
   }
 
@@ -1163,7 +1202,7 @@ html.standalone .app-shell {
      known and how fresh the position is (plus "Focus plane" when it's off screen). The rest —
      the eyebrow, the favourite buttons and the ICAO line — comes with the
      expanded sheet. */
-  .details-panel:not(.details-panel--expanded) :is(.details-panel-eyebrow, .details-panel-favorite-toggles, .details-panel-favorite-hint, .details-panel-meta--secondary) {
+  .details-panel:not(.details-panel--expanded) :is(.details-panel-eyebrow, .details-panel-favorite-toggles, .details-panel-favorite-hint, .details-panel-meta--secondary, .details-panel-flights, .details-panel-flights-note) {
     display: none;
   }
 

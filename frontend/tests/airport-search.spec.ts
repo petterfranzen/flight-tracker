@@ -31,10 +31,21 @@ test.describe("airport search", () => {
 
     const target = LIVE_FIXTURE.find((p) => p.icao24 === "4aad15")!;
 
+    await page.route("**/api/flights/search*", (route) =>
+      route.fulfill({
+        json: [
+          { ...target, originAirport: "ESSA", originAirportIata: "ARN", originAirportName: "Stockholm Arlanda Airport", destinationAirport: "EGLL", destinationAirportIata: "LHR", destinationAirportName: "London Heathrow" },
+          { ...target, icao24: "4aad16", callsign: "NOROUTE1", originAirport: null, originAirportIata: null, originAirportName: null, destinationAirport: null, destinationAirportIata: null, destinationAirportName: null },
+        ],
+      }),
+    );
     await page.locator(".flight-search-airport-input").fill("Arlanda");
 
     const result = page.locator(".flight-search-option", { hasText: target.callsign! });
     await result.waitFor({ timeout: 5_000 });
+    await expect(result).toContainText("ARN → LHR");
+    await expect(result).toContainText("Stockholm Arlanda → London Heathrow");
+    await expect(page.locator(".flight-search-option", { hasText: "NOROUTE1" })).toContainText("4AAD16"); // no route known: the address, as before
     await result.click();
 
     await expect(page.getByText(`ICAO24 ${target.icao24.toUpperCase()}`)).toBeVisible();

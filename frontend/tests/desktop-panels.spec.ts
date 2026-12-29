@@ -141,6 +141,25 @@ for (const viewport of WINDOWS) {
   }
 }
 
+test("1280x800 with the legend open: the flight number suggestions leave the whole search form in view", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await boot(page);
+  await page.route("**/api/flights/search*", (route) =>
+    route.fulfill({ json: Array.from({ length: 6 }, (_, i) => ({ ...LIVE_FIXTURE[0], icao24: `4aad1${i}`, callsign: `SAS10${i}` })) }),
+  );
+  await page.locator(".map-legend-toggle").click();
+  await page.locator(".flight-search-input").first().fill("SAS");
+  await expect(page.locator("#flight-suggestions [role=option]")).toHaveCount(5);
+  const search = page.locator(".flight-search-panel");
+  await expect.poll(() => search.evaluate((el) => el.scrollHeight - el.clientHeight)).toBeLessThanOrEqual(1);
+  await expect.poll(() => columnFaults(page)).toEqual([]);
+
+  // The list gone, the legend has its room back.
+  await page.keyboard.press("Escape");
+  const legend = page.locator(".map-legend-list");
+  await expect.poll(() => legend.evaluate((el) => el.scrollHeight - el.clientHeight)).toBeLessThanOrEqual(1);
+});
+
 const TABLET_PORTRAIT = { width: 744, height: 1133 };
 const TABLET_LANDSCAPE = { width: 1133, height: 744 };
 

@@ -468,7 +468,7 @@ export async function startReplay(page: Page, testInfo: TestInfo, opts: ReplayOp
       return f ? json({ icao24: f.icao24, registration: null, model: "Airbus A320neo", operator: f.callsign.slice(0, 3), originAirport: null, originAirportName: null, originAirportIata: null, destinationAirport: null, destinationAirportName: null, destinationAirportIata: null, flightMinutes: null, etaMinutes: null, cruisingAltitudeM: f.altitudeM, flightPhase: "CRUISE", staleExplanation: null, legStartAt: new Date(REC.meta.recordedAtMs).toISOString() }) : json(null, 404);
     }
     if (path === "/api/flights/search") return json([]);
-    if (path === "/api/airports/info") return json(null, 404);
+    if (path === "/api/airports/info" || path === "/api/airports/flights") return json(null, 404);
     if (path === "/api/agents/status") return json({ active: true, secondsRemaining: 300 });
     if (path === "/api/agents/restart") return json({ active: true, secondsRemaining: 300 });
     return route.continue();

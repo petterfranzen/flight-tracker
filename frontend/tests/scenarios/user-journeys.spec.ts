@@ -191,7 +191,11 @@ test.describe("user journeys @scenario", () => {
     });
     await expect(page.locator(".details-panel")).toContainText("AMS / EHAM");
     await expect(page.locator(".details-panel")).toContainText("Amsterdam");
+    const arrivals = page.getByRole("region", { name: /^Arrivals/ }).getByRole("button");
+    await expect(arrivals.first()).toContainText("→ AMS");
+    const arriving = (await arrivals.first().locator(".details-panel-flight-callsign").textContent())!;
+    await h.step(`open ${arriving} from the arrivals`, () => arrivals.first().click());
+    await expectCentredOn(page, h, arriving, "after picking an arrival on the airport's sheet");
     await page.locator(".details-panel-close").click();
-
   });
 });

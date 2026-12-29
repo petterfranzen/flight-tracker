@@ -27,6 +27,7 @@ export function createInitialState(): AppState {
 
     airportDossier: null,
     airportInfo: null,
+    airportFlights: null,
 
     favoriteRoutes: loadFavoriteRoutes(),
     favoriteAircraft: loadFavoriteAircraft(),

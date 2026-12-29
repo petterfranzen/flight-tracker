@@ -159,6 +159,38 @@ export class World {
     };
   }
 
+  /** Both ends of the aircraft's route, as the search and the airport sheet serve them. */
+  route(a: SimAircraft) {
+    const o = byIcao.get(a.origin)!;
+    const d = byIcao.get(a.destination)!;
+    return {
+      originAirport: o.icao,
+      originAirportIata: o.iata,
+      originAirportName: o.name,
+      destinationAirport: d.icao,
+      destinationAirportIata: d.iata,
+      destinationAirportName: d.name,
+    };
+  }
+
+  /** Mirrors AirportFlightsService: the flights to and from one airport, nearest first, at most 20 of each. */
+  airportFlights(code: string, atMs = Date.now()) {
+    const ap = AIRPORTS.find((x) => x.iata === code || x.icao === code);
+    if (!ap) return null;
+    const distance = (a: SimAircraft): number => {
+      const p = this.positionAt(a, atMs);
+      return Math.hypot(p.lat - ap.lat, (p.lon - ap.lon) * Math.cos((ap.lat * Math.PI) / 180));
+    };
+    const list = (flights: SimAircraft[]) =>
+      flights
+        .sort((x, y) => distance(x) - distance(y))
+        .slice(0, 20)
+        .map((a) => ({ ...this.flightPosition(a, atMs), atAirport: distance(a) < 0.09, ...this.route(a) }));
+    const departures = this.aircraft.filter((a) => a.origin === ap.icao);
+    const arrivals = this.aircraft.filter((a) => a.destination === ap.icao);
+    return { departures: list(departures), departureCount: departures.length, arrivals: list(arrivals), arrivalCount: arrivals.length };
+  }
+
   /** Mirrors FlightController.search's airport mode: codes/name/city, then routes. */
   searchByAirport(text: string): SimAircraft[] {
     const needle = text.toLowerCase();

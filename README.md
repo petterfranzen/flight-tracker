@@ -104,6 +104,28 @@ To clear them: remove the site's cookies and site data in the browser
 > Clear site data). Favorites have their own ✕ controls in the Favorites
 panel; watched flights, in the search panel's "Watched flights" list.
 
+## Flights at an airport
+
+Clicking an airport opens its sheet with **Departures** and **Arrivals**: the
+flights the tracker sees right now whose route it knows, not the airport's
+timetable. `GET /api/airports/flights?code=<IATA or ICAO>` serves them
+(`AirportFlightsService`) from the in-memory live state and the routes already
+known per callsign, so it never calls a provider:
+
+- `departures` and `arrivals` hold at most 20 flights each, nearest the airport
+  first; `departureCount` and `arrivalCount` count them all. Each flight has its
+  position, `onGround`, `atAirport` (within 10 km of the airport) and the ICAO
+  code, IATA code and name of both ends.
+- Only aircraft heard from in the last 2 hours count, and a departure that is on
+  the ground somewhere else has landed and is left out.
+- One airport's answer is reused for 15 s, and a client gets 300 requests an
+  hour (429 with `Retry-After` above that). An unknown code is 404, one longer
+  than 8 characters 400.
+
+An open sheet asks again once a minute while the page is visible.
+`/api/flights/search` returns the same route fields (null when the route isn't
+known), which the search results show.
+
 ## Optional sign-in
 
 Off by default. With `FLIGHTTRACKER_PROFILE_ENABLED` unset or `false` no

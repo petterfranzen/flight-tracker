@@ -141,7 +141,7 @@ function flightSearch(u: URL, now: number, { world }: ApiState): ApiReply {
   if (airport) hits = world.searchByAirport(airport);
   else if (q) hits = world.aircraft.filter((a) => a.callsign.startsWith(q));
   hits = [...hits].sort((x, y) => x.callsign.localeCompare(y.callsign)).slice(0, 8);
-  return ok(hits.map((a) => world.flightPosition(a, now)));
+  return ok(hits.map((a) => ({ ...world.flightPosition(a, now), ...world.route(a) })));
 }
 
 const API_BY_PATH: Record<string, ApiHandler> = {
@@ -155,6 +155,10 @@ const API_BY_PATH: Record<string, ApiHandler> = {
   "/api/airports/info": (u, _now, { world }) => {
     const info = world.airportInfo(u.searchParams.get("code") ?? "");
     return info ? ok(info) : NOT_FOUND;
+  },
+  "/api/airports/flights": (u, now, { world }) => {
+    const flights = world.airportFlights(u.searchParams.get("code") ?? "", now);
+    return flights ? ok(flights) : NOT_FOUND;
   },
   "/api/agents/status": () => ok(AGENTS_ACTIVE),
   "/api/agents/restart": (_u, _now, { h }) => {

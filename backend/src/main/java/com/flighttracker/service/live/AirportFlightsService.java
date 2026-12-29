@@ -109,7 +109,7 @@ public class AirportFlightsService {
     private static Flight toFlight(Candidate c, AirportNames names) {
         LiveAircraft a = c.aircraft();
         Route r = c.route();
-        return new Flight(a.icao24(), a.callsign(), a.displayLatitude(), a.displayLongitude(), a.headingDeg(),
+        return new Flight(a.icao24(), a.callsign(), a.observedAt(), a.displayLatitude(), a.displayLongitude(), a.headingDeg(),
                 a.onGround(), c.atAirport(),
                 r.originAirport(), names.iata(r.originAirport()), names.name(r.originAirport(), r.originAirportName()),
                 r.destinationAirport(), names.iata(r.destinationAirport()), names.name(r.destinationAirport(), r.destinationAirportName()));

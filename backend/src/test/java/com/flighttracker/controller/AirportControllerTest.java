@@ -62,12 +62,13 @@ class AirportControllerTest {
 
     @Test
     void flights_answersTheListsAndTheirCounts() throws Exception {
-        AirportFlights.Flight flight = new AirportFlights.Flight("abc123", "SAS100", 59.6, 17.9, null, true, true,
+        AirportFlights.Flight flight = new AirportFlights.Flight("abc123", "SAS100", clock.instant(), 59.6, 17.9, null, true, true,
                 "ESSA", "ARN", "Stockholm Arlanda", "EGLL", "LHR", "London Heathrow");
         when(flights.forAirport("ARN")).thenReturn(Optional.of(new AirportFlights(List.of(flight), 21, List.of(), 0)));
 
         mvc.perform(flightsOf("ARN", "203.0.113.5")).andExpect(status().isOk())
                 .andExpect(jsonPath("$.departures[0].callsign").value("SAS100"))
+                .andExpect(jsonPath("$.departures[0].observedAt").value("2026-12-29T08:00:00Z"))
                 .andExpect(jsonPath("$.departures[0].atAirport").value(true))
                 .andExpect(jsonPath("$.departures[0].destinationAirportIata").value("LHR"))
                 .andExpect(jsonPath("$.departureCount").value(21))

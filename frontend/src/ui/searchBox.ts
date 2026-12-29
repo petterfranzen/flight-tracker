@@ -1,4 +1,5 @@
-import type { FlightPosition } from "../types/flight";
+import type { LiveFlight } from "../types/flight";
+import { routeCodes, routeNames } from "./routeText";
 import { h, clear, type Attrs } from "./h";
 
 const DEBOUNCE_MS = 250;
@@ -10,12 +11,12 @@ export interface SearchBoxConfig {
   listboxId: string;
   /** Result rows get the ids `<optionIdPrefix>-<index>`. */
   optionIdPrefix: string;
-  search: (query: string) => Promise<FlightPosition[]>;
+  search: (query: string) => Promise<LiveFlight[]>;
   /** A stable, visually hidden live region for "Searching…" / "No matching flights" / "3 suggestions"; the owner puts it in the document once. */
   status: HTMLElement;
   /** Puts the results list in the document; called when it opens while detached. */
   attach: (list: HTMLElement) => void;
-  onChoose: (p: FlightPosition) => void;
+  onChoose: (p: LiveFlight) => void;
   onEscape: () => void;
   /**
    * The input is a form field that also works on its own: the list only
@@ -23,8 +24,10 @@ export interface SearchBoxConfig {
    * keys picked a row), and it is shown only when there is something in it.
    */
   suggestOnly?: boolean;
+  /** Rows also spell out the airports of the route, on a line of their own. */
+  airportNames?: boolean;
   /** Whether a row still answers the text being typed: the others go at once, not when the new results arrive. */
-  matches?: (p: FlightPosition, query: string) => boolean;
+  matches?: (p: LiveFlight, query: string) => boolean;
 }
 
 const ARROW_STEP: ReadonlyMap<string, number> = new Map([
@@ -32,7 +35,7 @@ const ARROW_STEP: ReadonlyMap<string, number> = new Map([
   ["ArrowUp", -1],
 ]);
 
-function resultLabel(p: FlightPosition): string {
+function resultLabel(p: LiveFlight): string {
   return p.callsign?.trim() || p.icao24.toUpperCase();
 }
 
@@ -62,7 +65,7 @@ export class SearchBox {
   readonly list: HTMLElement;
   query = "";
   open = false;
-  private results: FlightPosition[] = [];
+  private results: LiveFlight[] = [];
   private loading = false;
   private activeIndex = -1;
   private requestSeq = 0;
@@ -188,7 +191,7 @@ export class SearchBox {
   }
 
   /** Takes a response, unless a newer query has been sent since. */
-  private setResults(seq: number, list: FlightPosition[]): void {
+  private setResults(seq: number, list: LiveFlight[]): void {
     if (seq !== this.requestSeq) return;
     this.results = list;
     this.activeIndex = list.length > 0 && !this.config.suggestOnly ? 0 : -1;
@@ -226,8 +229,10 @@ export class SearchBox {
     return this.loading ? "Searching…" : "No matching flights";
   }
 
-  private resultRow(p: FlightPosition, i: number): HTMLElement {
+  private resultRow(p: LiveFlight, i: number): HTMLElement {
     const active = i === this.activeIndex;
+    const route = routeCodes(p);
+    const names = this.config.airportNames ? routeNames(p) : null;
     return h(
       "li",
       {
@@ -252,7 +257,8 @@ export class SearchBox {
         onClick: () => this.config.onChoose(p),
       },
       h("span", { className: "flight-search-callsign" }, resultLabel(p)),
-      h("span", { className: "flight-search-icao" }, p.icao24.toUpperCase()),
+      route ? h("span", { className: "flight-search-route" }, route) : h("span", { className: "flight-search-icao" }, p.icao24.toUpperCase()),
+      names && h("span", { className: "flight-search-airports" }, names),
     );
   }
 }

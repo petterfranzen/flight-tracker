@@ -1,5 +1,6 @@
 package com.flighttracker.dto;
 
+import java.time.Instant;
 import java.util.List;
 
 /**
@@ -19,6 +20,7 @@ public record AirportFlights(
     public record Flight(
             String icao24,
             String callsign,
+            Instant observedAt,
             double latitude,
             double longitude,
             Double headingDeg,

@@ -40,6 +40,7 @@ function airportSearchBox(status: HTMLElement, attach: (list: HTMLElement) => vo
     listboxId: "flight-search-route-listbox",
     optionIdPrefix: "flight-search-route-option",
     search: searchFlightsByAirport,
+    airportNames: true,
     status,
     attach,
     onChoose,

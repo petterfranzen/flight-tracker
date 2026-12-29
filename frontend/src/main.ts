@@ -57,6 +57,7 @@ import { createWatchFollow, type WatchFollow } from "./watchFollow";
 import { createFetchCycle, type FetchCycle } from "./fetchCycle";
 import { createGateTracker, type GateTracker } from "./selection/gate";
 import { createTrail, type Trail } from "./selection/trail";
+import { wireAirportFlights } from "./selection/airportFlights";
 import { createSelectionPolls, type SelectionPolls } from "./selection/polls";
 import { createSelectionActions, type SelectionActions } from "./selection/actions";
 import { createSelectionLifecycle } from "./selection/lifecycle";
@@ -623,6 +624,7 @@ function boot(): void {
   wireFollowSelected(store, scene.followSelected, scene.gate);
   wireStackClip(store);
   wireSelection(store, scene);
+  wireAirportFlights(store);
   watchNetwork();
   wireRecovery(map, feeds);
   startFeeds(store, feeds);
