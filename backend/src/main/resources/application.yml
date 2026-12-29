@@ -459,7 +459,8 @@ flighttracker:
     # key — a fixed one in this public repo would leave the token brute-forceable
     # from the address alone — so a prod-profile run refuses to start without it,
     # and any other run logs one warning and derives a random key for that process
-    # (see IpHashPepper). Must be at least 32 bytes (generate with `openssl rand
+    # (see IpHashPepper). It also keys the sign-in limits, so with
+    # flighttracker.profile.enabled no run starts without it. Must be at least 32 bytes (generate with `openssl rand
     # -base64 32`). The value lives only in the VM's /etc/flight-tracker/env
     # (FLIGHTTRACKER_RATE_LIMIT_PEPPER), never in this repo.
     ip-hash-pepper: ${FLIGHTTRACKER_RATE_LIMIT_PEPPER:}

@@ -9,7 +9,7 @@ import com.flighttracker.profile.ProfileReader;
 import com.flighttracker.profile.ProfileResolver;
 import com.flighttracker.profile.ProfileService;
 import com.flighttracker.profile.ProfileSessions;
-import com.flighttracker.profile.ProfileWriteRateLimiter;
+import com.flighttracker.profile.ProfileRateLimiter;
 import com.flighttracker.profile.SubjectHash;
 import com.flighttracker.repository.FavoriteRepository;
 import com.flighttracker.repository.ProfileRepository;
@@ -55,7 +55,7 @@ class SessionSurvivesRestartTest {
     @Import({SqliteDataSourceConfig.class, ClockConfig.class, ProfileSecurityConfig.class,
             ProfileController.class, ProfileDataController.class, AuthController.class, SessionSignOut.class,
             ProfileResolver.class, ProfileReader.class, ProfileService.class, ProfileSessions.class,
-            ProfileWriteRateLimiter.class, SubjectHash.class, ProfileRepository.class,
+            ProfileRateLimiter.class, SubjectHash.class, ProfileRepository.class,
             ProfileSessionRepository.class, FavoriteRepository.class, WatchedFlightRepository.class})
     static class App {
     }

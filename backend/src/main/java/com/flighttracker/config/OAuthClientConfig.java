@@ -4,6 +4,7 @@ import com.flighttracker.profile.ProfileProperties;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.boot.ApplicationRunner;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
@@ -21,6 +22,8 @@ import org.springframework.security.core.GrantedAuthority;
 import org.springframework.security.oauth2.core.user.DefaultOAuth2User;
 import org.springframework.security.oauth2.core.user.OAuth2User;
 import org.springframework.security.oauth2.core.user.OAuth2UserAuthority;
+
+import org.springframework.util.StringUtils;
 
 import java.net.URI;
 import java.net.URISyntaxException;
@@ -153,6 +156,26 @@ public class OAuthClientConfig {
             return "https".equalsIgnoreCase(uri.getScheme()) && uri.getHost() != null;
         } catch (URISyntaxException e) {
             return false;
+        }
+    }
+
+    /** Says at start-up what would otherwise only show as a missing sign-in button. */
+    @Bean
+    ApplicationRunner signInProviderCheck(OAuthClientProperties properties) {
+        return args -> {
+            warnIfHalfSet("GOOGLE", properties.getGoogle());
+            warnIfHalfSet("GITHUB", properties.getGithub());
+            if (!properties.getGoogle().configured() && !properties.getGithub().configured()) {
+                log.warn("Sign-in is on, but no provider has both its client id and secret: "
+                        + "nobody can sign in");
+            }
+        };
+    }
+
+    private static void warnIfHalfSet(String name, OAuthClientProperties.Provider provider) {
+        boolean id = StringUtils.hasText(provider.getClientId());
+        if (id != StringUtils.hasText(provider.getClientSecret())) {
+            log.warn("{}_CLIENT_{} is not set, so this provider is not offered", name, id ? "SECRET" : "ID");
         }
     }
 

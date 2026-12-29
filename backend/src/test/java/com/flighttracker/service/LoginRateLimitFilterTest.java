@@ -22,6 +22,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 class LoginRateLimitFilterTest {
 
     private static final String AUTHORIZE = "/oauth2/authorization/google";
+    private static final String PEPPER = "login-rate-limit-test-pepper-0123456789";
     private static final String CALLBACK = "/login/oauth2/code/google";
 
     private final MutableClock clock = new MutableClock();
@@ -29,7 +30,7 @@ class LoginRateLimitFilterTest {
     private final FilterChain chain = (request, response) -> reached.incrementAndGet();
 
     private LoginRateLimitFilter filter(boolean trustLocal) {
-        return new LoginRateLimitFilter(new ClientIpResolver("127.0.0.1,::1"), 20, 300, trustLocal, "pepper", clock);
+        return new LoginRateLimitFilter(new ClientIpResolver("127.0.0.1,::1"), 20, 300, trustLocal, PEPPER, clock);
     }
 
     private MockHttpServletResponse hit(LoginRateLimitFilter filter, String path, String ip) throws Exception {
@@ -119,7 +120,7 @@ class LoginRateLimitFilterTest {
         assertThat(filter.trackedKeys()).isEqualTo(1);
 
         LoginRateLimitFilter refusing = new LoginRateLimitFilter(
-                new ClientIpResolver("127.0.0.1,::1"), 20, 0, false, "pepper", clock);
+                new ClientIpResolver("127.0.0.1,::1"), 20, 0, false, PEPPER, clock);
         for (int i = 0; i < 100; i++) assertThat(hit(refusing, AUTHORIZE, "198.51.100." + i).getStatus()).isEqualTo(429);
         assertThat(refusing.trackedKeys()).isZero();
     }
@@ -143,7 +144,19 @@ class LoginRateLimitFilterTest {
 
     @Test
     void flagOnInstallsTheFilter() {
-        context.withPropertyValues("flighttracker.profile.enabled=true")
+        context.withPropertyValues("flighttracker.profile.enabled=true",
+                        "flighttracker.rate-limit.ip-hash-pepper=" + PEPPER)
                 .run(ctx -> assertThat(ctx).hasSingleBean(LoginRateLimitFilter.class));
+    }
+
+    @Test
+    void flagOnWithAMissingOrShortPepperStopsTheStartUpNamingTheSetting() {
+        for (String pepper : new String[] {"", "   ", "too-short"}) {
+            context.withPropertyValues("flighttracker.profile.enabled=true",
+                            "flighttracker.rate-limit.ip-hash-pepper=" + pepper)
+                    .run(ctx -> assertThat(ctx).getFailure().rootCause()
+                            .hasMessageContaining("FLIGHTTRACKER_RATE_LIMIT_PEPPER")
+                            .hasMessageContaining("32 bytes"));
+        }
     }
 }

@@ -8,7 +8,7 @@ import com.flighttracker.profile.ProfileReader;
 import com.flighttracker.profile.ProfileResolver;
 import com.flighttracker.profile.ProfileService;
 import com.flighttracker.profile.ProfileSessions;
-import com.flighttracker.profile.ProfileWriteRateLimiter;
+import com.flighttracker.profile.ProfileRateLimiter;
 import com.flighttracker.profile.SubjectHash;
 import com.flighttracker.repository.FavoriteRepository;
 import com.flighttracker.repository.ProfileRepository;
@@ -92,7 +92,7 @@ class ProfileFavoriteWriteMockMvcTest {
             ProfileResolver.class, SubjectHash.class, ProfileRepository.class, ProfileSessionRepository.class, ProfileSessions.class,
             FavoriteRepository.class,
             WatchedFlightRepository.class, ProfileService.class, ProfileReader.class,
-            ProfileWriteRateLimiter.class})
+            ProfileRateLimiter.class})
     static class MinimalApp {
 
         /** A throwaway SQLite file; the app's own schema.sql runs against it at startup. */
@@ -337,7 +337,7 @@ class ProfileFavoriteWriteMockMvcTest {
     @Test
     void the121stWriteInAMinuteIs429WithTheGenericBody() throws Exception {
         // The clock is fixed, so every write lands in the same minute.
-        for (int i = 0; i < ProfileWriteRateLimiter.MAX_WRITES_PER_MINUTE; i++) {
+        for (int i = 0; i < ProfileRateLimiter.MAX_PER_MINUTE; i++) {
             mvc.perform(signedInDelete()).andExpect(status().isNoContent());
         }
         String body = mvc.perform(signedInPut("{\"kind\":\"route\",\"itemKey\":\"ESSA-ESGG\",\"data\":" + ROUTE_DATA + "}"))
