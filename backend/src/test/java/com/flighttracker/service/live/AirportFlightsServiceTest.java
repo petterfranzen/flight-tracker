@@ -176,6 +176,16 @@ class AirportFlightsServiceTest {
     }
 
     @Test
+    void search_anotherNameOfACityStartsAWordToo() {
+        when(airports.findMatching("munchen")).thenReturn(List.of(
+                new Airport("AAAA", "AAA", "Oldmunchen", null, "XX", 1.0, 1.0),
+                new Airport("EDDM", "MUC", "Munich Airport", "Munich", "DE", 48.35, 11.79)));
+        flies("BUSY1", "AAAA", "EGLL", 50, false);
+
+        assertThat(service.search("munchen")).map(Airport::iataCode).contains("MUC");
+    }
+
+    @Test
     void search_goesOnPastAnExactCodeTheSheetCannotOpen() {
         Airport airfield = new Airport("LIMA", null, "Torino-Aeritalia", "Torino", "IT", 45.08, 7.6);
         when(airports.icaoCodeForExactIataOrIcao("Lima")).thenReturn(Optional.of("LIMA"));

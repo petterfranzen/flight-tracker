@@ -3,6 +3,7 @@ package com.flighttracker.service.live;
 import com.flighttracker.dto.AirportFlights;
 import com.flighttracker.dto.AirportFlights.Flight;
 import com.flighttracker.model.Airport;
+import com.flighttracker.repository.AirportOtherNames;
 import com.flighttracker.repository.AirportRepository;
 import com.flighttracker.service.LiveVisibilityWindows;
 import com.flighttracker.service.coverage.RunwayIndex;
@@ -93,7 +94,8 @@ public class AirportFlightsService {
 
     /**
      * The airport a search text means, for the search box: the one with exactly that IATA or ICAO
-     * code if the sheet can open it, else the best of those whose code, name or city contains the text. Best is where a word
+     * code if the sheet can open it (but "Kobe" is the city, see icaoCodeForExactIataOrIcao), else the
+     * best of those whose code, name, city or other name contains the text. Best is where a word
      * starts with the text ("Nice" before Venice), then the most tracked flights (so "London" is
      * Heathrow). Only airports the sheet can open: with an IATA code and a position.
      */
@@ -104,12 +106,17 @@ public class AirportFlightsService {
         if (exact.isPresent()) return exact;
         List<Airport> matches = airportRepository.findMatching(text).stream().filter(AirportFlightsService::canOpen).toList();
         if (matches.size() < 2) return matches.stream().findFirst();
-        Pattern wordStart = Pattern.compile("(?iuU)\\b" + Pattern.quote(text));
+        Pattern wordStart = Pattern.compile("(?U)\\b" + Pattern.quote(AirportOtherNames.plainLetters(text)));
         Map<String, Integer> traffic = trackedFlightsByAirport();
         return matches.stream().min(Comparator
-                .comparing((Airport a) -> !wordStart.matcher(a.name() + " " + Objects.toString(a.municipality(), "")).find())
+                .comparing((Airport a) -> !wordStart.matcher(allNames(a)).find())
                 .thenComparing(a -> -traffic.getOrDefault(a.icaoCode(), 0))
                 .thenComparing(Airport::name));
+    }
+
+    private static String allNames(Airport a) {
+        return AirportOtherNames.plainLetters(a.name() + " " + Objects.toString(a.municipality(), "") + " "
+                + String.join(" ", AirportOtherNames.of(a.icaoCode())));
     }
 
     private static boolean canOpen(Airport a) {

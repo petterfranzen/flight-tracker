@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { LIVE_FIXTURE, mockFlightApi, renderedAirports, renderedPlanes, setMapView, waitForMapReady } from "./helpers";
+import { LIVE_FIXTURE, mockFlightApi, renderedAirports, renderedPlanes, setMapView, waitForMapReady, withMap } from "./helpers";
 
 // Opening an airport with planes parked on it: its code on the map wins over a
 // plane there (ui/defaultAirports.ts), and "Search by airport" lists the
@@ -11,6 +11,7 @@ const PX_PER_DEGREE = (256 * 2 ** ZOOM) / 360;
 /** The middle of the code chip, px right of the dot. */
 const LABEL_DX = 23;
 const ARLANDA = { icaoCode: "ESSA", iataCode: "ARN", name: "Stockholm-Arlanda Airport", municipality: "Stockholm", country: "SE", latitude: ARN.lat, longitude: ARN.lon };
+const LANDVETTER = { icaoCode: "ESGG", iataCode: "GOT", name: "Göteborg-Landvetter Airport", municipality: "Göteborg", country: "SE", latitude: 57.662799, longitude: 12.279800 };
 const PLANE = LIVE_FIXTURE.find((p) => p.icao24 === "4aad15")!;
 
 /** The fixture plane parked `dx` px right of and `dy` px below Arlanda's dot. */
@@ -40,6 +41,9 @@ async function clickNearArlanda(page: Page, dx: number, dy: number) {
   const dot = (await renderedAirports(page)).find((a) => a.code === "ARN")!;
   await page.mouse.click(dot.x + dx, dot.y + dy);
 }
+
+const mapView = (page: Page) =>
+  withMap(page, (map) => ({ lat: map.getCenter().lat, lon: map.getCenter().lon, zoom: map.getZoom(), moving: map.isMoving() }));
 
 const airportSheet = (page: Page) => page.locator(".details-panel", { hasText: "ARN" }).filter({ has: page.locator(".details-panel-eyebrow", { hasText: /airport/i }) });
 const planeSheet = (page: Page) => page.getByText(`ICAO24 ${PLANE.icao24.toUpperCase()}`);
@@ -111,6 +115,41 @@ for (const viewport of [{ width: 390, height: 844 }, { width: 1280, height: 800 
       await rows.nth(0).click();
       await expect(airportSheet(page)).toBeVisible();
       await expect(page.locator(".flight-search-airport-input")).toHaveValue("");
+    });
+
+    test("choosing an airport in the search moves the map to it, clear of its sheet", async ({ page }) => {
+      await openMap(page, parked(0, 0));
+      await page.route("**/api/airports/search*", (route) => route.fulfill({ json: [LANDVETTER] }));
+      await searchAirports(page, "Gothenburg");
+      await page.locator(".flight-search-option").first().click();
+      const sheet = page.locator(".details-panel", { hasText: "GOT" });
+      await expect(sheet).toBeVisible();
+
+      await expect(async () => {
+        const view = await mapView(page);
+        expect(view.moving).toBe(false);
+        expect(view.zoom).toBeCloseTo(10, 5);
+        const box = (await sheet.boundingBox())!;
+        const dot = (await renderedAirports(page)).find((a) => a.code === "GOT")!;
+        if (phone) expect(dot.y).toBeLessThan(box.y - 20);
+        else expect(dot.x < box.x - 20 || dot.x > box.x + box.width + 20).toBe(true);
+        expect(Math.abs(view.lat - LANDVETTER.latitude)).toBeLessThan(0.01);
+        expect(Math.abs(view.lon - LANDVETTER.longitude)).toBeLessThan(0.01);
+      }).toPass();
+    });
+
+    test("clicking an airport on the map leaves the map's view alone", async ({ page }) => {
+      await openMap(page, parked(-80, 0));
+      await setMapView(page, ARN.lat + 0.2, ARN.lon + 0.2, ZOOM);
+      await expect.poll(async () => (await renderedAirports(page)).some((a) => a.code === "ARN")).toBe(true);
+      const before = await mapView(page);
+      await clickNearArlanda(page, 0, 0);
+      await expect(airportSheet(page)).toBeVisible();
+      await page.waitForTimeout(500); // only to see that the map does not take off
+      const after = await mapView(page);
+      expect(after.zoom).toBe(before.zoom);
+      expect(Math.abs(after.lat - before.lat)).toBeLessThan(0.01);
+      expect(Math.abs(after.lon - before.lon)).toBeLessThan(0.01);
     });
 
     test("one letter asks for nothing, two do", async ({ page }) => {
