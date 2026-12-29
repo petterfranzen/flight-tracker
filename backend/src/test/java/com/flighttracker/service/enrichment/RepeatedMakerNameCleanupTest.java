@@ -19,7 +19,11 @@ import javax.sql.DataSource;
 import java.io.Closeable;
 import java.nio.file.Path;
 import java.sql.Connection;
+import java.sql.DriverManager;
+import java.sql.SQLException;
+import java.sql.Statement;
 import java.time.Clock;
+import java.util.ArrayList;
 import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -127,10 +131,7 @@ class RepeatedMakerNameCleanupTest {
     @Test
     void savesInBatches_andTheNextStartContinuesAfterOneFailed() {
         int rows = 2 * RepeatedMakerNameCleanup.BATCH_ROWS + 1;
-        jdbc.sql("""
-                WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < ?)
-                INSERT INTO aircraft (icao24, model, first_seen_at, last_seen_at)
-                SELECT printf('%06x', i), 'Boeing BOEING 737-8200', 0, 0 FROM n""").param(rows).update();
+        saveMany(rows);
         AircraftRepository batches = spy(aircraft);
         doCallRealMethod().doThrow(new IllegalStateException("cut short")).doCallRealMethod()
                 .when(batches).applyModelChanges(anyList());
@@ -144,6 +145,55 @@ class RepeatedMakerNameCleanupTest {
         assertThat(corrected()).isEqualTo(rows);
         assertThat(appState.get(RepeatedMakerNameCleanup.DONE_KEY)).contains(String.valueOf(rows - RepeatedMakerNameCleanup.BATCH_ROWS));
         verify(batches, times(4)).applyModelChanges(argThat(b -> b.size() <= RepeatedMakerNameCleanup.BATCH_ROWS));
+    }
+
+    @Test
+    void leavesTheWriteLockFreeBetweenBatches() {
+        saveMany(2 * RepeatedMakerNameCleanup.BATCH_ROWS + 1);
+        List<Integer> correctedAtEachPause = new ArrayList<>();
+        cleanup = new RepeatedMakerNameCleanup(aircraft, appState) {
+            @Override
+            void pause() {
+                correctedAtEachPause.add(corrected());
+                writeWithoutWaiting();
+            }
+        };
+
+        cleanup.run();
+
+        assertThat(correctedAtEachPause)
+                .containsExactly(RepeatedMakerNameCleanup.BATCH_ROWS, 2 * RepeatedMakerNameCleanup.BATCH_ROWS);
+        assertThat(appState.get(RepeatedMakerNameCleanup.DONE_KEY)).isPresent();
+    }
+
+    @Test
+    void stoppedDuringAPause_leavesTheRestToTheNextStart() {
+        saveMany(RepeatedMakerNameCleanup.BATCH_ROWS + 1);
+
+        Thread.currentThread().interrupt();
+        cleanup.run();
+
+        assertThat(Thread.interrupted()).as("still marked as stopping").isTrue();
+        assertThat(corrected()).isEqualTo(RepeatedMakerNameCleanup.BATCH_ROWS);
+        assertThat(appState.get(RepeatedMakerNameCleanup.DONE_KEY)).isEmpty();
+    }
+
+    /** Fails at once if the write lock is taken. */
+    private void writeWithoutWaiting() {
+        try (Connection c = DriverManager.getConnection("jdbc:sqlite:" + tempDir.resolve("cleanup.db"));
+             Statement s = c.createStatement()) {
+            s.execute("PRAGMA busy_timeout = 0");
+            s.executeUpdate("UPDATE aircraft SET last_seen_at = 1 WHERE icao24 = '000001'");
+        } catch (SQLException e) {
+            throw new AssertionError("another writer could not get in", e);
+        }
+    }
+
+    private void saveMany(int rows) {
+        jdbc.sql("""
+                WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < ?)
+                INSERT INTO aircraft (icao24, model, first_seen_at, last_seen_at)
+                SELECT printf('%06x', i), 'Boeing BOEING 737-8200', 0, 0 FROM n""").param(rows).update();
     }
 
     private int corrected() {

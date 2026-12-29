@@ -26,6 +26,9 @@ class RepeatedMakerNameCleanup {
     /** Rows saved per transaction, so that other writers never wait long for the write lock. */
     static final int BATCH_ROWS = 2_000;
 
+    /** Longer than the 100 ms SQLite sleeps at most between a waiting writer's tries, so each gets one in the gap. */
+    private static final long PAUSE_MS = 150;
+
     /** The name's first words, then the same words again as whole words. */
     private static final Pattern REPEATED = Pattern.compile("(?iu)^(\\S.*?) \\1(?![\\p{L}\\p{Nd}])");
 
@@ -46,12 +49,23 @@ class RepeatedMakerNameCleanup {
             List<ModelChange> changes = aircraft.findModelChanges(RepeatedMakerNameCleanup::makerOnce);
             int rows = 0;
             for (int from = 0; from < changes.size(); from += BATCH_ROWS) {
+                if (from > 0) pause();
                 rows += aircraft.applyModelChanges(changes.subList(from, Math.min(from + BATCH_ROWS, changes.size())));
             }
             appState.put(DONE_KEY, String.valueOf(rows));
             log.info("Corrected the repeated maker name on {} aircraft", rows);
         } catch (RuntimeException e) { // an error thrown out of a start-up listener would stop the app
             log.warn("Could not correct repeated maker names, will try at the next start", e);
+        }
+    }
+
+    /** Leaves the write lock free for a moment. If the app is stopping, ends the run; the next start does the rest. */
+    void pause() {
+        try {
+            Thread.sleep(PAUSE_MS);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new IllegalStateException("Stopped between two batches", e);
         }
     }
 
