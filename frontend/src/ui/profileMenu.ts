@@ -1,6 +1,6 @@
 import { h, clear } from "./h";
 import { activateModal, closeOnEscape, isPhone, type ModalHandle } from "./a11y";
-import { deleteAccount, fetchProviders, initProfile, signedInProvider, signOutRemote } from "../profile";
+import { deleteAccount, fetchProviders, initProfile, isUnavailable, onProfileChange, signedInProvider, signOutRemote } from "../profile";
 import "../components/ProfileMenu.css";
 
 /**
@@ -15,6 +15,9 @@ import "../components/ProfileMenu.css";
  *   card right under the header.
  * - Compact layout: a 48 px circle at the end of the control stack; the same
  *   menu opens as a bottom sheet (modal: focus trapped, Escape closes).
+ *
+ * When the profile could not be read the control says so and offers to try
+ * again; it does not look signed out.
  *
  * Signed out the menu offers the configured providers: plain links to Spring
  * Security's /oauth2/authorization/{id}, a server-side redirect with no
@@ -45,7 +48,7 @@ function personIcon(): SVGElement {
 
 /**
  * `header` is the .app-header card (hidden in the compact layout), `stack` the
- * control column. `onSignedIn` runs after a sign-in replaced the local lists,
+ * control column. `onSignedIn` runs whenever the local lists may have been replaced,
  * so the app can reload them into its store.
  */
 export async function mount(stack: HTMLElement, header: HTMLElement, onSignedIn: () => void): Promise<void> {
@@ -198,13 +201,29 @@ export async function mount(stack: HTMLElement, header: HTMLElement, onSignedIn:
     ];
   }
 
+  function unavailableItems(): HTMLElement[] {
+    return [
+      h("p", { className: "profile-menu-sub" }, "Your account could not be loaded. Changes are kept in this browser until it can be."),
+      h("button", { type: "button", className: "profile-menu-item", onClick: () => void retry() }, "Try again"),
+    ];
+  }
+
+  async function retry(): Promise<void> {
+    status.textContent = "Loading…";
+    await initProfile();
+    status.textContent = isUnavailable() ? "Still could not load your account." : "";
+  }
+
   function render(): void {
     const provider = signedInProvider();
     const signedIn = provider !== null;
-    const label = signedIn ? providerName(provider) : "Sign in";
+    const failed = isUnavailable();
+    const label = signedIn ? providerName(provider) : failed ? "Account" : "Sign in";
+    const name = signedIn ? `Account: signed in with ${label}` : failed ? "Account: could not be loaded" : "Sign in";
+    const title = signedIn ? `Signed in with ${label}` : failed ? "Account not loaded" : "Sign in";
     headerButton.textContent = label;
-    headerButton.setAttribute("aria-label", signedIn ? `Account: signed in with ${label}` : "Sign in");
-    fab.setAttribute("aria-label", signedIn ? `Account: signed in with ${label}` : "Sign in");
+    headerButton.setAttribute("aria-label", name);
+    fab.setAttribute("aria-label", name);
     fab.classList.toggle("profile-fab--signed-in", signedIn);
     headerButton.setAttribute("aria-expanded", String(open));
     fab.setAttribute("aria-expanded", String(open));
@@ -217,14 +236,23 @@ export async function mount(stack: HTMLElement, header: HTMLElement, onSignedIn:
       h(
         "div",
         { className: "profile-menu-head" },
-        h("h2", { id: "profile-menu-title", className: "profile-menu-title" }, signedIn ? `Signed in with ${label}` : "Sign in"),
+        h("h2", { id: "profile-menu-title", className: "profile-menu-title" }, title),
         h("button", { type: "button", className: "profile-menu-close", "aria-label": "Close", onClick: close }, "✕"),
       ),
-      ...(signedIn ? signedInItems(provider) : signedOutItems()),
+      ...(signedIn ? signedInItems(provider) : failed ? unavailableItems() : signedOutItems()),
       status,
       h("p", { className: "profile-menu-note" }, PRIVACY_NOTE, signedIn ? "Signing out here does not sign you out of the provider. " : "", h("a", { href: "/privacy" }, "Privacy")),
     );
   }
+
+  onProfileChange(() => {
+    onSignedIn();
+    // A question asked about the account shown before is not carried over.
+    confirming = false;
+    const focusInside = menu.contains(document.activeElement);
+    render();
+    if (open && focusInside) menu.querySelector<HTMLElement>(".profile-menu-item")?.focus();
+  });
 
   render();
   if (takeSignInError() && signedInProvider() === null) {

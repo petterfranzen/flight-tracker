@@ -4,6 +4,7 @@ import com.flighttracker.controller.ProfileController;
 import com.flighttracker.controller.ProfileDataController;
 import com.flighttracker.controller.SessionSignOut;
 import com.flighttracker.model.Profile;
+import com.flighttracker.profile.AccountTag;
 import com.flighttracker.profile.ProfileAuthentication;
 import com.flighttracker.profile.ProfileProperties;
 import com.flighttracker.profile.ProfileReader;
@@ -185,6 +186,49 @@ class ProfileDeleteMockMvcTest {
     /** The cookie of a browser that has signed in as {@link #subject}. */
     private Cookie signedInCookie() {
         return new Cookie("FT_SESSION", sessions.start(resolver.resolve("google", subject)));
+    }
+
+    /** Every kind of write under /api/profile, as a page of the account {@code tag} names sends it. */
+    private List<MockHttpServletRequestBuilder> writesFor(String tag) {
+        String favorite = "{\"kind\":\"aircraft\",\"itemKey\":\"4aad15\",\"data\":{\"icao24\":\"4aad15\"}}";
+        String flight = "{\"flightNumber\":\"SK1\",\"flightDate\":\"2026-10-01\",\"airport\":\"ARN\",\"label\":\"x\"}";
+        return List.of(
+                        put("/api/profile/favorite").content(favorite),
+                        put("/api/profile/watched").content(flight),
+                        post("/api/profile/merge")
+                                .content("{\"favorites\":[" + favorite + "],\"watched\":[" + flight + "]}"),
+                        delete("/api/profile/favorite?kind=aircraft&itemKey=4aad15"),
+                        delete("/api/profile/watched?flightNumber=SK1&flightDate=2026-10-01&airport=ARN"),
+                        delete("/api/profile"))
+                .stream()
+                .map(request -> request.contentType(MediaType.APPLICATION_JSON).with(signedIn()).cookie(csrfToken)
+                        .header("X-XSRF-TOKEN", csrfToken.getValue())
+                        .header(AccountTag.HEADER, tag))
+                .toList();
+    }
+
+    @Test
+    void aWriteMeantForAnotherAccountIsA412AndChangesNothing() throws Exception {
+        Profile mine = resolver.resolve("google", subject);
+        Profile other = resolver.resolve("google", subject + "-other");
+        favorites.upsert(new FavoriteRepository.Key(mine.id(), "aircraft", "48415e"), "{}");
+
+        for (MockHttpServletRequestBuilder write : writesFor(AccountTag.of(other))) {
+            mvc.perform(write).andExpect(status().isPreconditionFailed());
+        }
+
+        assertThat(profiles.findByProviderAndSubjectHash("google", subjectHash.of("google", subject))).isPresent();
+        assertThat(favorites.findByProfileId(mine.id())).hasSize(1);
+        assertThat(watchedFlights.findByProfileId(mine.id())).isEmpty();
+        assertThat(favorites.findByProfileId(other.id())).isEmpty();
+    }
+
+    @Test
+    void aWriteNamingTheSessionsOwnAccountIsDone() throws Exception {
+        for (MockHttpServletRequestBuilder write : writesFor(AccountTag.of(resolver.resolve("google", subject)))) {
+            mvc.perform(write).andExpect(status().is2xxSuccessful());
+        }
+        assertThat(profiles.findByProviderAndSubjectHash("google", subjectHash.of("google", subject))).isEmpty();
     }
 
     @Test

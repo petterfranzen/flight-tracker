@@ -75,7 +75,7 @@ test("flag off: the app asks GET /api/auth/providers and nothing else", async ({
 });
 
 for (const status of [401, 404, 503]) {
-  test(`GET /api/profile ${status}: signed out, local lists untouched, toggles stay local`, async ({ page }) => {
+  test(`GET /api/profile ${status}: not signed in, local lists untouched, toggles stay local`, async ({ page }) => {
     const seen = profileRequests(page);
     await page.route("**/api/profile**", (route) => route.fulfill({ status }));
     await openModules(page, { [AIRCRAFT_KEY]: [LOCAL_AIRCRAFT], [MERGED_KEY]: "1" });
