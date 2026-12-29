@@ -1,6 +1,7 @@
 package com.flighttracker.config;
 
 import com.flighttracker.controller.ProfileController;
+import com.flighttracker.controller.SignInClaimController;
 import com.flighttracker.model.Profile;
 import com.flighttracker.profile.AccountTag;
 import com.flighttracker.profile.ProfileProperties;
@@ -80,7 +81,8 @@ class OidcLoginRoundTripTest {
     @SpringBootConfiguration
     @EnableAutoConfiguration(exclude = DataSourceAutoConfiguration.class)
     @EnableConfigurationProperties(ProfileProperties.class)
-    @Import({ProfileSecurityConfig.class, ProfileController.class, ProfileStoreTestConfig.class})
+    @Import({ProfileSecurityConfig.class, ProfileController.class, SignInClaimController.class,
+            ProfileStoreTestConfig.class})
     static class MinimalApp {
     }
 
@@ -126,7 +128,7 @@ class OidcLoginRoundTripTest {
                 .findFirst().orElseThrow();
         assertThat(binding)
                 .as("the start binds the pending request to this browser with a short-lived cookie")
-                .contains("HttpOnly", "SameSite=Lax", "Path=/login/oauth2/code", "Max-Age=600");
+                .contains("HttpOnly", "SameSite=Lax", "Path=/;", "Max-Age=600");
 
         // 2. The provider authenticates and redirects back to the app's callback.
         HttpResponse<Void> fromProvider = get(client, authorizeUrl, null);
@@ -262,4 +264,95 @@ class OidcLoginRoundTripTest {
                 .findFirst();
     }
 
+    @Test
+    void aHomeScreenSignInThatFinishesInAnotherBrowserIsClaimedWithItsCode() throws Exception {
+        String binding = startInApp();
+        HttpResponse<String> page = finishElsewhere();
+        String code = codeOn(page);
+
+        assertThat(page.headers().firstValue("Content-Type").orElseThrow()).startsWith("text/html");
+        assertThat(sessionCookie(page)).as("the other browser is not signed in").isEmpty();
+
+        assertThat(claim(binding, "00000000".equals(code) ? "11111111" : "00000000").statusCode()).isEqualTo(400);
+        assertThat(claim(null, code).statusCode()).as("the code without the cookie").isEqualTo(410);
+
+        HttpResponse<Void> claimed = claim(binding, code.substring(0, 4) + " " + code.substring(4));
+        assertThat(claimed.statusCode()).isEqualTo(204);
+        String session = sessionCookie(claimed).orElseThrow();
+        assertThat(profileStatus(session)).isEqualTo(200);
+        assertThat(claimed.headers().allValues("Set-Cookie"))
+                .as("the binding cookie and the old CSRF token are gone")
+                .anyMatch(header -> header.startsWith(BoundedAuthorizationRequestRepository.COOKIE_NAME + "=;"))
+                .anyMatch(header -> header.startsWith("XSRF-TOKEN=;"));
+
+        assertThat(claim(binding, code).statusCode()).as("a code works once").isEqualTo(410);
+    }
+
+    @Test
+    void aHomeScreenSignInThatComesBackToTheAppNeedsNoCode() throws Exception {
+        String binding = startInApp();
+        HttpResponse<Void> back = get(HttpClient.newHttpClient(), callback, binding);
+        assertThat(back.statusCode()).isEqualTo(302);
+        assertThat(back.headers().firstValue("Location")).contains("/");
+        assertThat(profileStatus(sessionCookie(back).orElseThrow())).isEqualTo(200);
+    }
+
+    @Test
+    void aClaimReplacesTheSessionTheAppCameWith() throws Exception {
+        String before = sessionCookie(logIn(null)).orElseThrow();
+        String binding = startInApp();
+        String code = codeOn(finishElsewhere());
+
+        HttpResponse<Void> claimed = claim(binding + "; " + before.split(";", 2)[0], code);
+        assertThat(profileStatus(sessionCookie(claimed).orElseThrow())).isEqualTo(200);
+        assertThat(profileStatus(before)).isEqualTo(401);
+    }
+
+    @Test
+    void aClaimWithoutTheCsrfTokenIsRefused() throws Exception {
+        String binding = startInApp();
+        String code = codeOn(finishElsewhere());
+        HttpRequest bare = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + PORT + "/api/auth/claim"))
+                .header("Content-Type", "application/json").header("Cookie", binding)
+                .POST(HttpRequest.BodyPublishers.ofString("{\"code\":\"" + code + "\"}")).build();
+        HttpResponse<Void> refused = HttpClient.newHttpClient().send(bare, HttpResponse.BodyHandlers.discarding());
+        assertThat(refused.statusCode()).isEqualTo(403);
+        assertThat(sessionCookie(refused)).isEmpty();
+    }
+
+    /** Where the provider sent the browser back to, from the last {@link #startInApp}. */
+    private String callback;
+
+    /** Starts a sign-in as the home-screen app does; its binding cookie. */
+    private String startInApp() throws Exception {
+        HttpClient app = HttpClient.newBuilder().followRedirects(HttpClient.Redirect.NEVER).build();
+        HttpResponse<Void> started = get(app, "http://127.0.0.1:" + PORT + "/oauth2/authorization/fake?app", null);
+        callback = get(app, started.headers().firstValue("Location").orElseThrow(), null)
+                .headers().firstValue("Location").orElseThrow();
+        return started.headers().allValues("Set-Cookie").stream()
+                .filter(header -> header.startsWith(BoundedAuthorizationRequestRepository.COOKIE_NAME + "="))
+                .findFirst().orElseThrow().split(";", 2)[0];
+    }
+
+    private HttpResponse<String> finishElsewhere() throws Exception {
+        HttpResponse<String> page = getBody(HttpClient.newHttpClient(), callback, null);
+        assertThat(page.statusCode()).isEqualTo(200);
+        return page;
+    }
+
+    private static String codeOn(HttpResponse<String> page) {
+        var shown = java.util.regex.Pattern.compile("class=\"code\">(\\d{4}) (\\d{4})<").matcher(page.body());
+        assertThat(shown.find()).as("a code on the page").isTrue();
+        return shown.group(1) + shown.group(2);
+    }
+
+    private static HttpResponse<Void> claim(String cookies, String code) throws Exception {
+        String token = "11111111-2222-3333-4444-555555555555";
+        HttpRequest request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + PORT + "/api/auth/claim"))
+                .header("Content-Type", "application/json")
+                .header("X-XSRF-TOKEN", token)
+                .header("Cookie", "XSRF-TOKEN=" + token + (cookies == null ? "" : "; " + cookies))
+                .POST(HttpRequest.BodyPublishers.ofString("{\"code\":\"" + code + "\"}")).build();
+        return HttpClient.newHttpClient().send(request, HttpResponse.BodyHandlers.discarding());
+    }
 }

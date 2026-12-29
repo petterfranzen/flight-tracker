@@ -246,4 +246,36 @@ class BoundedAuthorizationRequestRepositoryTest {
             now = now.plus(by);
         }
     }
+
+    @Test
+    void aHomeScreenStartResolvesOnceInAnotherBrowserMarkedAsFinishedElsewhere() {
+        BoundedAuthorizationRequestRepository repository = new BoundedAuthorizationRequestRepository();
+        MockHttpServletRequest start = new MockHttpServletRequest();
+        start.setParameter(BoundedAuthorizationRequestRepository.APP_PARAMETER, "");
+        MockHttpServletResponse started = response();
+        repository.saveAuthorizationRequest(request("state-1"), start, started);
+        MockHttpServletRequest app = new MockHttpServletRequest();
+        app.setCookies(started.getCookie(BoundedAuthorizationRequestRepository.SECURE_COOKIE_NAME));
+
+        MockHttpServletRequest elsewhere = callback("state-1");
+        assertThat(repository.removeAuthorizationRequest(elsewhere, response())).isNotNull();
+        assertThat(elsewhere.getAttribute(BoundedAuthorizationRequestRepository.FINISHED_ELSEWHERE))
+                .as("names the browser that started it")
+                .isEqualTo(BoundedAuthorizationRequestRepository.starterOf(app, true));
+        assertThat(repository.removeAuthorizationRequest(callback("state-1"), response())).isNull();
+    }
+
+    @Test
+    void aHomeScreenStartThatComesBackIsNotMarked() {
+        BoundedAuthorizationRequestRepository repository = new BoundedAuthorizationRequestRepository();
+        MockHttpServletRequest start = new MockHttpServletRequest();
+        start.setParameter(BoundedAuthorizationRequestRepository.APP_PARAMETER, "");
+        MockHttpServletResponse started = response();
+        repository.saveAuthorizationRequest(request("state-1"), start, started);
+
+        MockHttpServletRequest back = callback("state-1");
+        back.setCookies(started.getCookie(BoundedAuthorizationRequestRepository.SECURE_COOKIE_NAME));
+        assertThat(repository.removeAuthorizationRequest(back, response())).isNotNull();
+        assertThat(back.getAttribute(BoundedAuthorizationRequestRepository.FINISHED_ELSEWHERE)).isNull();
+    }
 }

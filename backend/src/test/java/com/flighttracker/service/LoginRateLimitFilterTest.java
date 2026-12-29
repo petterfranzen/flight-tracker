@@ -9,6 +9,7 @@ import org.springframework.mock.web.MockHttpServletResponse;
 
 import java.time.Clock;
 import java.time.Duration;
+import java.util.List;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -45,7 +46,7 @@ class LoginRateLimitFilterTest {
     void the21stLoginRequestInAMinuteIsRefusedWithTheGenericBody() throws Exception {
         LoginRateLimitFilter filter = filter(false);
         for (int i = 0; i < 20; i++) {
-            String path = i % 2 == 0 ? AUTHORIZE : CALLBACK; // both paths share one budget
+            String path = List.of(AUTHORIZE, CALLBACK, "/api/auth/claim").get(i % 3); // they share one budget
             assertThat(hit(filter, path, "203.0.113.9").getStatus()).isEqualTo(200);
         }
         MockHttpServletResponse refused = hit(filter, AUTHORIZE, "203.0.113.9");

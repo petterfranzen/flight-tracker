@@ -338,17 +338,18 @@ class ProfileSecurityChainTest {
     }
 
     @Test
-    void theCsrfMatcherIsTheAuthorizeMatcherPlusSignOut() {
+    void theCsrfMatcherIsTheAuthorizeMatcherPlusSignOutAndTheSignInClaim() {
         // One source of truth: the CSRF rule guards writes on exactly the paths the authorize
-        // rule protects, plus the sign-out POST — and nothing else.
+        // rule protects, plus the sign-out and sign-in claim POSTs — and nothing else.
         assertThat(ProfileSecurityConfig.CSRF_PROTECTED_PATHS)
                 .containsAll(ProfileSecurityConfig.AUTHENTICATED_PATHS)
-                .contains(ProfileSecurityConfig.LOGOUT_PATH)
-                .hasSize(ProfileSecurityConfig.AUTHENTICATED_PATHS.size() + 1);
+                .contains(ProfileSecurityConfig.LOGOUT_PATH, ProfileSecurityConfig.CLAIM_PATH)
+                .hasSize(ProfileSecurityConfig.AUTHENTICATED_PATHS.size() + 2);
 
         assertThat(csrfProtects("POST", "/api/profile")).as("the profile write API").isTrue();
         assertThat(csrfProtects("POST", "/api/profile/favorites")).as("under the API").isTrue();
         assertThat(csrfProtects("POST", "/api/auth/logout")).as("sign-out").isTrue();
+        assertThat(csrfProtects("POST", "/api/auth/claim")).as("the sign-in claim").isTrue();
         // The old matcher was startsWith("/api/profile"), which token-checked this too.
         assertThat(csrfProtects("POST", "/api/profileX")).as("outside the API pattern").isFalse();
         assertThat(csrfProtects("GET", "/api/profile")).as("a safe read is never token-checked").isFalse();

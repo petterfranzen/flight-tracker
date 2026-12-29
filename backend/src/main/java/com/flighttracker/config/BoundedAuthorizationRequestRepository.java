@@ -8,6 +8,7 @@ import org.springframework.http.ResponseCookie;
 import org.springframework.security.oauth2.client.web.AuthorizationRequestRepository;
 import org.springframework.security.oauth2.core.endpoint.OAuth2AuthorizationRequest;
 import org.springframework.security.oauth2.core.endpoint.OAuth2ParameterNames;
+import org.springframework.web.util.WebUtils;
 
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
@@ -54,6 +55,11 @@ import java.util.function.Function;
  * {@code SameSite=Lax} cookie; only its SHA-256 is
  * stored, and a callback resolves only when it carries the matching cookie. The
  * cookie is cleared once the callback consumes the request. No session is involved.
+ *
+ * <p>One exception, for the iPhone home-screen app, whose sign-in can come back in Safari
+ * without that cookie: a login started with {@link #APP_PARAMETER} still resolves there,
+ * marked {@link #FINISHED_ELSEWHERE}. The success handler must then never sign that
+ * browser in; it shows a code instead ({@link SignInCodes}).
  */
 public class BoundedAuthorizationRequestRepository implements AuthorizationRequestRepository<OAuth2AuthorizationRequest> {
 
@@ -72,12 +78,15 @@ public class BoundedAuthorizationRequestRepository implements AuthorizationReque
     /**
      * Over https the cookie is {@code __Host-FT_OAUTH_BIND}, for the reason
      * {@link SessionCookie} gives: only this very host can set it. That prefix needs
-     * {@code Path=/}. Plain-http development keeps the bare name and the narrow path.
+     * {@code Path=/}. Plain-http development keeps the bare name.
      */
     static final String SECURE_COOKIE_NAME = "__Host-" + COOKIE_NAME;
 
-    /** The bare cookie is sent only to the provider's callback ({@code /login/oauth2/code/*}). */
-    static final String COOKIE_PATH = "/login/oauth2/code";
+    /** On {@code /oauth2/authorization/*}: the home-screen app is starting this login. */
+    static final String APP_PARAMETER = "app";
+
+    /** Request attribute: this callback is not in the browser that started the login. Its value is that browser's key. */
+    static final String FINISHED_ELSEWHERE = BoundedAuthorizationRequestRepository.class.getName() + ".elsewhere";
 
     private static final SecureRandom RANDOM = new SecureRandom();
 
@@ -139,7 +148,7 @@ public class BoundedAuthorizationRequestRepository implements AuthorizationReque
             Pending entry = pending.get(state);
             if (entry != null && startedBy(request, entry)) {
                 pending.remove(state);
-                setCookie(response, "", Duration.ZERO);
+                setCookie(response, "", Duration.ZERO, secureCookie);
             }
             return;
         }
@@ -147,8 +156,9 @@ public class BoundedAuthorizationRequestRepository implements AuthorizationReque
         String client = HexFormat.of().formatHex(sha256(clientSalt + clientKey.apply(request)));
         pending.remove(state);
         makeRoom(client);
-        pending.put(state, new Pending(authorizationRequest, sha256(nonce), clock.millis(), client));
-        setCookie(response, nonce, TTL);
+        pending.put(state, new Pending(authorizationRequest, sha256(nonce), clock.millis(), client,
+                request.getParameter(APP_PARAMETER) != null));
+        setCookie(response, nonce, TTL, secureCookie);
     }
 
     /** Leaves room for one more entry of this client, within its share and the total cap. */
@@ -189,19 +199,34 @@ public class BoundedAuthorizationRequestRepository implements AuthorizationReque
     /**
      * The request this browser started with this {@code state}, consumed once, and
      * the binding cookie cleared. A callback from any other browser resolves to
-     * nothing and leaves the pending request alone.
+     * nothing and leaves the pending request alone, unless the home-screen app started it:
+     * then it resolves once, marked {@link #FINISHED_ELSEWHERE}.
      */
     @Override
     public synchronized OAuth2AuthorizationRequest removeAuthorizationRequest(HttpServletRequest request,
             HttpServletResponse response) {
         String state = state(request);
         Pending entry = state == null ? null : pending.get(state);
-        if (entry == null || !startedBy(request, entry)) {
+        if (entry == null) {
+            return null;
+        }
+        boolean here = startedBy(request, entry);
+        if (!here && !entry.fromApp()) {
             return null;
         }
         pending.remove(state);
-        setCookie(response, "", Duration.ZERO);
+        if (here) {
+            setCookie(response, "", Duration.ZERO, secureCookie);
+        } else {
+            request.setAttribute(FINISHED_ELSEWHERE, HexFormat.of().formatHex(entry.nonceHash()));
+        }
         return isExpired(entry) ? null : entry.request();
+    }
+
+    /** The {@link #FINISHED_ELSEWHERE} key of the browser that sent this request; null without the cookie. */
+    static String starterOf(HttpServletRequest request, boolean secureCookie) {
+        Cookie cookie = WebUtils.getCookie(request, cookieName(secureCookie));
+        return cookie == null ? null : HexFormat.of().formatHex(sha256(cookie.getValue()));
     }
 
     private static String state(HttpServletRequest request) {
@@ -215,7 +240,7 @@ public class BoundedAuthorizationRequestRepository implements AuthorizationReque
             return false;
         }
         for (Cookie cookie : cookies) {
-            if (cookieName().equals(cookie.getName())
+            if (cookieName(secureCookie).equals(cookie.getName())
                     && MessageDigest.isEqual(sha256(cookie.getValue()), entry.nonceHash())) {
                 return true;
             }
@@ -223,16 +248,16 @@ public class BoundedAuthorizationRequestRepository implements AuthorizationReque
         return false;
     }
 
-    private String cookieName() {
+    private static String cookieName(boolean secureCookie) {
         return secureCookie ? SECURE_COOKIE_NAME : COOKIE_NAME;
     }
 
-    private void setCookie(HttpServletResponse response, String value, Duration maxAge) {
+    static void setCookie(HttpServletResponse response, String value, Duration maxAge, boolean secureCookie) {
         if (response == null) {
             return;
         }
-        ResponseCookie cookie = ResponseCookie.from(cookieName(), value)
-                .path(secureCookie ? "/" : COOKIE_PATH)
+        ResponseCookie cookie = ResponseCookie.from(cookieName(secureCookie), value)
+                .path("/")
                 .maxAge(maxAge)
                 .httpOnly(true)
                 .secure(secureCookie)
@@ -254,6 +279,7 @@ public class BoundedAuthorizationRequestRepository implements AuthorizationReque
     }
 
     /** One stored authorization request, the hash of its binding nonce, when it was saved and whose it is. */
-    private record Pending(OAuth2AuthorizationRequest request, byte[] nonceHash, long savedAtMillis, String client) {
+    private record Pending(OAuth2AuthorizationRequest request, byte[] nonceHash, long savedAtMillis, String client,
+            boolean fromApp) {
     }
 }

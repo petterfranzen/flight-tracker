@@ -3,8 +3,6 @@ package com.flighttracker.config;
 import com.flighttracker.profile.ProfileResolver;
 import com.flighttracker.profile.ProfileSessions;
 import com.flighttracker.service.ClientIpResolver;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
@@ -12,7 +10,6 @@ import org.springframework.boot.web.server.Cookie.SameSite;
 import org.springframework.boot.web.servlet.FilterRegistrationBean;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
-import org.springframework.dao.DataAccessException;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.config.annotation.web.configuration.WebSecurityCustomizer;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
@@ -40,10 +37,10 @@ import org.springframework.security.web.servlet.util.matcher.PathPatternRequestM
 import org.springframework.security.web.util.matcher.AndRequestMatcher;
 import org.springframework.security.web.util.matcher.OrRequestMatcher;
 import org.springframework.security.web.util.matcher.RequestMatcher;
-import org.springframework.transaction.TransactionException;
 
 import jakarta.servlet.http.HttpServletRequest;
 
+import java.time.Clock;
 import java.util.List;
 import java.util.Set;
 
@@ -134,13 +131,14 @@ import java.util.Set;
 @Configuration
 public class ProfileSecurityConfig {
 
-    private static final Logger log = LoggerFactory.getLogger(ProfileSecurityConfig.class);
-
     /** The only paths that require a session; everything else permits anonymous use. */
     static final String PROFILE_PATHS = "/api/profile/**";
 
     /** Sign-out (step 3b-1): a state-changing POST that must carry a token like a profile write. */
     static final String LOGOUT_PATH = "/api/auth/logout";
+
+    /** Finishing a home-screen sign-in with its code ({@link SignInCodes}): it starts a session, so it carries a token too. */
+    static final String CLAIM_PATH = "/api/auth/claim";
 
     /**
      * The single source of truth for "requires a session": the set the authorize rule
@@ -151,11 +149,11 @@ public class ProfileSecurityConfig {
 
     /**
      * The paths CSRF guards a state-changing request on: exactly the authorize set, plus
-     * the sign-out POST (step 3b-1). Nothing else is ever token-checked, so CSRF on cannot
+     * the sign-out POST (step 3b-1) and the sign-in claim. Nothing else is ever token-checked, so CSRF on cannot
      * 403 an endpoint that works today (notably {@code POST /api/health}, which keeps its
      * 405 rather than becoming a 403).
      */
-    static final List<String> CSRF_PROTECTED_PATHS = List.of(PROFILE_PATHS, LOGOUT_PATH);
+    static final List<String> CSRF_PROTECTED_PATHS = List.of(PROFILE_PATHS, LOGOUT_PATH, CLAIM_PATH);
 
     /**
      * The URL Spring Security is told the login page lives at. There is no server-rendered
@@ -220,7 +218,8 @@ public class ProfileSecurityConfig {
             ObjectProvider<ClientRegistrationRepository> registrations,
             ObjectProvider<OAuth2UserService<OAuth2UserRequest, OAuth2User>> oauth2UserService,
             ProfileSessions sessions,
-            ProfileResolver profiles,
+            SignInStart signIn,
+            SignInCodes signInCodes,
             SessionCookie sessionCookie,
             ObjectProvider<ClientIpResolver> clientIpResolver)
             throws Exception {
@@ -285,7 +284,7 @@ public class ProfileSecurityConfig {
                         .tokenEndpoint(token ->
                                 token.accessTokenResponseClient(SignInProviderCalls.tokenClient()))
                         .authorizedClientRepository(new DiscardingAuthorizedClientRepository())
-                        .successHandler(startSession(sessions, profiles, sessionCookie))
+                        .successHandler(startSession(signIn, signInCodes))
                         .failureHandler(loginFailureRedirect());
                 // GitHub is plain OAuth2 and its /user returns a login, a name, an avatar
                 // and an email even at no scope; keep only the account id (design §1.5).
@@ -349,25 +348,21 @@ public class ProfileSecurityConfig {
     }
 
     /**
-     * A completed login starts a stored session. Its id is always new, and whatever
-     * session the browser came with is ended, so a planted cookie is never adopted
-     * (session fixation). If the new session cannot be stored the browser keeps the one it
-     * came with, and goes back to the SPA's sign-in error like any other failed login.
+     * A completed login starts a session ({@link SignInStart}); if that cannot be stored it
+     * goes back to the SPA's sign-in error like any other failed login. One that did not come
+     * back to the browser that started it signs nobody in: it shows the code to type into the
+     * home-screen app ({@link SignInCodes}).
      */
-    private static AuthenticationSuccessHandler startSession(
-            ProfileSessions sessions, ProfileResolver profiles, SessionCookie cookie) {
+    private static AuthenticationSuccessHandler startSession(SignInStart signIn, SignInCodes codes) {
         AuthenticationSuccessHandler toTheMap = loginSuccessRedirect();
         return (request, response, login) -> {
-            String token;
-            try {
-                token = sessions.replace(cookie.read(request), profiles.resolve(login));
-            } catch (DataAccessException | TransactionException e) {
-                log.warn("sign-in: could not store the session", e);
+            if (request.getAttribute(BoundedAuthorizationRequestRepository.FINISHED_ELSEWHERE) instanceof String starter) {
+                SignInCodePage.write(response, codes.issue(starter, login));
+            } else if (signIn.start(request, response, login)) {
+                toTheMap.onAuthenticationSuccess(request, response, login);
+            } else {
                 relativeRedirect().sendRedirect(request, response, LOGIN_PAGE + "?error");
-                return;
             }
-            cookie.write(response, token, ProfileSessions.ABSOLUTE_LIMIT);
-            toTheMap.onAuthenticationSuccess(request, response, login);
         };
     }
 
@@ -401,6 +396,18 @@ public class ProfileSecurityConfig {
         // login page (the SPA shows its own error from the ?error it is sent to).
         failure.setAllowSessionCreation(false);
         return failure;
+    }
+
+    @Bean
+    @ConditionalOnProperty(prefix = "flighttracker.profile", name = "enabled", havingValue = "true")
+    SignInStart signInStart(ProfileSessions sessions, ProfileResolver profiles, SessionCookie cookie) {
+        return new SignInStart(sessions, profiles, cookie);
+    }
+
+    @Bean
+    @ConditionalOnProperty(prefix = "flighttracker.profile", name = "enabled", havingValue = "true")
+    SignInCodes signInCodes(SessionCookie cookie) {
+        return new SignInCodes(Clock.systemUTC(), cookie.secure());
     }
 
     /** The session cookie, from the container's own cookie settings. */

@@ -1,6 +1,7 @@
 package com.flighttracker.config;
 
 import com.flighttracker.controller.ProfileController;
+import com.flighttracker.controller.SignInClaimController;
 import com.flighttracker.controller.ProfileDataController;
 import com.flighttracker.controller.SessionSignOut;
 import com.flighttracker.profile.ProfileProperties;
@@ -48,7 +49,7 @@ class ProfileFlagOffMockMvcTest {
     @EnableAutoConfiguration(exclude = DataSourceAutoConfiguration.class)
     @EnableConfigurationProperties({ProfileProperties.class, OAuthClientProperties.class})
     @Import({ProfileSecurityConfig.class, OAuthClientConfig.class, ProfileController.class,
-            ProfileDataController.class, SessionSignOut.class})
+            ProfileDataController.class, SessionSignOut.class, SignInClaimController.class})
     static class MinimalApp {
     }
 
@@ -95,6 +96,14 @@ class ProfileFlagOffMockMvcTest {
         mvc.perform(post("/api/profile/merge")
                         .contentType(org.springframework.http.MediaType.APPLICATION_JSON)
                         .content("{\"favorites\":[],\"watched\":[]}"))
+                .andExpect(status().isNotFound());
+    }
+
+    @Test
+    void theSignInClaimDoesNotExistWithTheFlagOff() throws Exception {
+        mvc.perform(post("/api/auth/claim")
+                        .contentType(org.springframework.http.MediaType.APPLICATION_JSON)
+                        .content("{\"code\":\"12345678\"}"))
                 .andExpect(status().isNotFound());
     }
 

@@ -29,7 +29,8 @@ import java.util.concurrent.atomic.AtomicReference;
 /**
  * Per-client limit on the sign-in paths (social login step 5c-4): the OAuth
  * authorization start ({@code /oauth2/authorization/*}) and the provider's
- * callback ({@code /login/oauth2/code/*}) together may be hit at most
+ * callback ({@code /login/oauth2/code/*}), and the code that finishes a home-screen
+ * sign-in ({@code /api/auth/claim}), together may be hit at most
  * {@code login-per-ip-per-minute} times a minute and {@code login-per-ip-per-day}
  * times in a rolling 24h per client key; past that the request is answered
  * {@code 429} with the app's generic error body, before Spring Security's chain
@@ -56,10 +57,11 @@ public class LoginRateLimitFilter extends OncePerRequestFilter implements Ordere
 
     static final Duration SWEEP_INTERVAL = Duration.ofMinutes(10);
 
-    /** The same patterns, and the same matcher, Spring Security's oauth2Login uses by default. */
+    /** The patterns Spring Security's oauth2Login uses by default, with the same matcher, and the claim. */
     private static final RequestMatcher LOGIN_PATHS = new OrRequestMatcher(
             PathPatternRequestMatcher.withDefaults().matcher("/oauth2/authorization/*"),
-            PathPatternRequestMatcher.withDefaults().matcher("/login/oauth2/code/*"));
+            PathPatternRequestMatcher.withDefaults().matcher("/login/oauth2/code/*"),
+            PathPatternRequestMatcher.withDefaults().matcher("/api/auth/claim"));
 
     private final ClientIpResolver clientIpResolver;
     private final int perMinuteMax;
