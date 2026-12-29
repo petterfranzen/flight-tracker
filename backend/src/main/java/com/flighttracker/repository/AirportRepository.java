@@ -54,50 +54,79 @@ public class AirportRepository {
     }
 
     /**
-     * ICAO codes of every airport whose ICAO/IATA code, name or
-     * municipality contains {@code needle} (case-insensitive) — the airport
-     * search resolves "Kalmar" to ESMQ once here, then matches live flights
-     * against the codes in memory instead of one lookup per flight.
-     */
-    /**
      * Resolves an exact IATA code (3 uppercase letters) or ICAO code (4
      * uppercase alphanumerics) to its {@code icao_code}, case-insensitively.
      * Returns empty when no airport holds that exact code — see
      * LiveFlightSearch.byAirport for how this short-circuits the airport
-     * pattern match.
+     * pattern match. Also empty for an ICAO code that spells the city of an
+     * airport with an IATA code: "Kobe" is the city, not Okeechobee (KOBE).
      */
     public Optional<String> icaoCodeForExactIataOrIcao(String code) {
         return jdbcClient.sql("""
                 SELECT icao_code FROM airport
                 WHERE UPPER(iata_code) = :code
-                   OR UPPER(icao_code) = :code
+                   OR (UPPER(icao_code) = :code
+                       AND NOT EXISTS (SELECT 1 FROM airport city
+                                       WHERE UPPER(city.municipality) = :code
+                                         AND city.iata_code IS NOT NULL
+                                         AND city.icao_code <> airport.icao_code))
                 """)
                 .param("code", code.toUpperCase(Locale.ROOT))
                 .query(String.class)
                 .optional();
     }
 
+    /**
+     * ICAO codes of every airport whose ICAO/IATA code, name, municipality
+     * or other name (AirportOtherNames) contains {@code needle}, ignoring
+     * case and, for text in plain letters, accents — the airport
+     * search resolves "Kalmar" to ESMQ once here, then matches live flights
+     * against the codes in memory instead of one lookup per flight.
+     */
     public Set<String> findIcaoCodesMatching(String needle) {
         return findMatching(needle).stream().map(Airport::icaoCode).collect(Collectors.toSet());
     }
 
-    /** The same airports as {@link #findIcaoCodesMatching}, whole rows. */
+    /**
+     * The same airports as {@link #findIcaoCodesMatching}, whole rows. Part of another name counts
+     * only when no other airport with an IATA code matches: "Kobe" is not København, but
+     * "Gothenb" is Göteborg. An airport whose only match is an ICAO code that spells the city of
+     * another one is left out, as in {@link #icaoCodeForExactIataOrIcao}.
+     */
     public List<Airport> findMatching(String needle) {
-        String lower = needle.toLowerCase(Locale.ROOT);
-        return jdbcClient.sql("SELECT * FROM airport WHERE " + MATCHES)
-                .param("like", likePattern(needle))
-                .query(AirportRepository::mapRow)
-                .list().stream()
-                .filter(a -> Stream.of(a.icaoCode(), a.iataCode(), a.name(), a.municipality())
-                        .anyMatch(field -> field != null && field.toLowerCase(Locale.ROOT).contains(lower)))
-                .toList();
+        List<Airport> found = findMatching(needle, AirportOtherNames.icaoCodesNamed(needle));
+        boolean airportFound = found.stream().anyMatch(a -> a.iataCode() != null);
+        return airportFound ? found : findMatching(needle, AirportOtherNames.icaoCodesNamedLike(needle));
     }
 
+    private List<Airport> findMatching(String needle, Set<String> otherNamed) {
+        List<Airport> found = jdbcClient.sql("SELECT * FROM airport WHERE " + MATCHES)
+                .param("like", likePattern(needle))
+                .param("otherNamed", otherNamed.isEmpty() ? Set.of("") : otherNamed)
+                .query(AirportRepository::mapRow)
+                .list().stream()
+                .filter(a -> otherNamed.contains(a.icaoCode())
+                        || AirportOtherNames.contains(a.icaoCode(), needle) || namesContain(a, needle))
+                .toList();
+        boolean isCity = found.stream().anyMatch(a -> a.iataCode() != null && needle.equalsIgnoreCase(a.municipality()));
+        return isCity
+                ? found.stream().filter(a -> !needle.equalsIgnoreCase(a.icaoCode()) || namesContain(a, needle)).toList()
+                : found;
+    }
+
+    private static boolean namesContain(Airport a, String needle) {
+        return Stream.of(a.iataCode(), a.name(), a.municipality())
+                .anyMatch(field -> field != null && AirportOtherNames.contains(field, needle));
+    }
+
+    /** A name with any character outside ASCII is always a candidate; {@link #findMatching} compares it without its accents. */
     private static final String MATCHES = """
             (LOWER(icao_code) LIKE :like ESCAPE '\\'
              OR LOWER(COALESCE(iata_code, '')) LIKE :like ESCAPE '\\'
              OR LOWER(name) LIKE :like ESCAPE '\\'
-             OR LOWER(COALESCE(municipality, '')) LIKE :like ESCAPE '\\')
+             OR LOWER(COALESCE(municipality, '')) LIKE :like ESCAPE '\\'
+             OR name GLOB '*[^ -~]*' OR municipality GLOB '*[^ -~]*'
+             OR icao_code IN (:otherNamed))
             """;
 
     /**
