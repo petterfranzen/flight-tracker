@@ -49,7 +49,7 @@ class SpaRevalidationTest {
     @BeforeEach
     void serveABuild() throws Exception {
         Files.createDirectories(classes.resolve("static"));
-        for (String file : new String[] {"sw.js", "index.html", "privacy.html", "manifest.json"}) {
+        for (String file : new String[] {"sw.js", "index.html", "privacy.html", "sign-in-elsewhere.html", "manifest.json"}) {
             write(file, "older " + file);
         }
         context = new AnnotationConfigWebApplicationContext();
@@ -66,7 +66,7 @@ class SpaRevalidationTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"/sw.js", "/index.html", "/privacy", "/manifest.json"})
+    @ValueSource(strings = {"/sw.js", "/index.html", "/privacy", "/sign-in-elsewhere", "/manifest.json"})
     void aNewerTimeAloneNeverMeansNotModified(String path) throws Exception {
         mvc.perform(get(path).header("If-Modified-Since", NEWER_BUILD))
                 .andExpect(status().isOk())

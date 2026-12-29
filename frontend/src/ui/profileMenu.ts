@@ -1,6 +1,7 @@
 import { h, clear } from "./h";
 import { activateModal, closeOnEscape, isPhone, type ModalHandle } from "./a11y";
 import { closeControlPanels } from "./controlStack";
+import { isIosHomeScreenApp } from "./installPrompt";
 import type { AppStore, ProfileState } from "../state/appState";
 import {
   deleteAccount,
@@ -11,12 +12,14 @@ import {
   isSignedIn,
   isUnavailable,
   leftoverCounts,
+  markSignInStarted,
   onProfileChange,
   profileState,
   resumeSession,
   signedInProvider,
   shownAccount,
   signInProviders,
+  signInStarted,
   signOutRemote,
   takeLeftovers,
 } from "../profile";
@@ -40,6 +43,10 @@ import "../components/ProfileMenu.css";
  * Signed out the menu offers the configured providers: plain links to Spring
  * Security's /oauth2/authorization/{id}, a server-side redirect with no
  * provider script on the page.
+ *
+ * The iOS home-screen app has its own cookies, so a sign-in started there that
+ * ends in Safari signs nobody in (Safari then shows /sign-in-elsewhere). Back
+ * in the app the menu says so, once, with a link to try again.
  */
 
 const PROVIDERS = [
@@ -93,6 +100,8 @@ export function mount(stack: HTMLElement, header: HTMLElement, onState: (state: 
   let signInFailed = false;
   // Whether this visit has asked about the lists no account has (the question stays in the menu).
   let askedLeftovers = false;
+  // The provider of a sign-in that brought nobody back signed in, while the menu says so.
+  let tryAgain: string | null = null;
   // One live region, kept across renders so a change of its text is announced.
   const status = h("p", { className: "profile-menu-status", role: "status" });
   let trap: ModalHandle | null = null;
@@ -164,11 +173,30 @@ export function mount(stack: HTMLElement, header: HTMLElement, onState: (state: 
     }
   }
 
+  /** Back in the app from a sign-in (null: none was started): says so when nobody is signed in. */
+  function sayNotSignedIn(provider: string | null): void {
+    if (!provider || signInStarted() !== provider || profileState() !== "signedOut" || isUnavailable()) return;
+    markSignInStarted(null);
+    if (!open) openMenu();
+    tryAgain = provider;
+    render();
+    say("You are not signed in yet. If Safari opened, try again here and stay in the window that opens.");
+  }
+
+  async function onReturn(): Promise<void> {
+    const started = signInStarted();
+    if (document.visibilityState !== "visible" || !started) return;
+    await initProfile();
+    sayNotSignedIn(started);
+  }
+
   async function connect(): Promise<void> {
+    const started = signInStarted();
     answered = (await fetchProviders()) !== null;
     // Not offered, now or as last heard: there is no session to ask for. initProfile() ends in onProfileChange().
     if (signInProviders().length > 0) await initProfile();
     else sync();
+    sayNotSignedIn(started);
   }
 
   function requestSignIn(): void {
@@ -215,6 +243,7 @@ export function mount(stack: HTMLElement, header: HTMLElement, onState: (state: 
     const focusInside = menu.contains(document.activeElement);
     open = next;
     confirming = null;
+    tryAgain = null;
     render();
     status.textContent = "";
     if (next) {
@@ -358,8 +387,19 @@ export function mount(stack: HTMLElement, header: HTMLElement, onState: (state: 
 
   function providerLinks(): HTMLElement[] {
     return PROVIDERS.filter((p) => signInProviders().includes(p.id)).map((p) =>
-      h("a", { className: "profile-menu-item", href: `/oauth2/authorization/${p.id}` }, `Continue with ${p.name}`),
+      h(
+        "a",
+        { className: "profile-menu-item", href: `/oauth2/authorization/${p.id}`, onClick: () => leaveForSignIn(p.id) },
+        `${p.id === tryAgain ? "Try again" : "Continue"} with ${p.name}`,
+      ),
     );
+  }
+
+  /** In the iOS home-screen app the provider's page may open over this one, which then stays as it is. */
+  function leaveForSignIn(provider: string): void {
+    if (!isIosHomeScreenApp()) return;
+    markSignInStarted(provider);
+    status.textContent = "";
   }
 
   function signedOutItems(): HTMLElement[] {
@@ -439,7 +479,14 @@ export function mount(stack: HTMLElement, header: HTMLElement, onState: (state: 
   window.addEventListener("online", () => {
     if (!answered) void connect();
   });
+  if (isIosHomeScreenApp()) {
+    document.addEventListener("visibilitychange", () => void onReturn());
+    window.addEventListener("pageshow", (e) => {
+      if (e.persisted) void onReturn();
+    });
+  }
   signInFailed = takeSignInError();
+  if (signInFailed) markSignInStarted(null); // said below, in its own words
   resumeSession();
   sync();
   void connect();

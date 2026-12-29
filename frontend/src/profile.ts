@@ -77,6 +77,8 @@ const TAG_KEY = "flighttracker:profileAccount";
 const OFFERED_KEY = "flighttracker:signInOffered";
 /** Lists no account has: saved before anybody signed in, or never sent before a session ended. A ProfileSnapshot. */
 const LEFT_KEY = "flighttracker:profileLeft";
+/** The sign-in last started in the iOS home-screen app: "<ms> <provider>"; see signInStarted(). */
+const STARTED_KEY = "flighttracker:signInStarted";
 /** Writes not yet accepted by the server, oldest first. */
 const QUEUE_KEY = "flighttracker:profileQueue";
 
@@ -86,6 +88,8 @@ const LIST_KEYS = [ROUTES_KEY, AIRCRAFT_KEY, WATCHED_KEY];
 const TIMEOUT_MS = 10_000;
 /** After a 429 no change is sent for this long (the server's limit is per rolling minute); a failed read waits as long. */
 const RETRY_MS = 60_000;
+/** How long a started sign-in counts: the server forgets it after as long. */
+const STARTED_MS = 10 * 60_000;
 
 /** One queued write. `item` is "favorite|<kind>|<itemKey>" or "watched|<watchKey>": the coalescing key. */
 interface QueuedWrite {
@@ -386,6 +390,7 @@ function startSession(id: string | null, tag: string | null): void {
   // The tag first: another tab takes the session up when it sees SESSION_KEY.
   write(TAG_KEY, tag);
   write(SESSION_KEY, id ?? "");
+  write(STARTED_KEY, null);
   setSaveListener(writeThrough);
 }
 
@@ -751,6 +756,24 @@ async function send(method: string, url: string, body?: unknown, endOn401 = true
   } catch {
     return null;
   }
+}
+
+/** Remembers that a sign-in with this provider was started here; null forgets it. */
+export function markSignInStarted(provider: string | null): void {
+  write(STARTED_KEY, provider && `${Date.now()} ${provider}`);
+}
+
+/** The provider of a sign-in started here in the last minutes that has not signed anybody in; else null. */
+export function signInStarted(): string | null {
+  let started: string | null = null;
+  try {
+    started = localStorage.getItem(STARTED_KEY);
+  } catch {
+    // no storage: not remembered
+  }
+  const [at, provider] = (started ?? "").split(" ");
+  const age = Date.now() - Number(at);
+  return provider && !signedIn && age >= 0 && age < STARTED_MS ? provider : null;
 }
 
 /** The XSRF-TOKEN cookie Spring Security's SPA CSRF handler sets for the page to echo. */

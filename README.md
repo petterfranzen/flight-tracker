@@ -203,7 +203,7 @@ a restart has to be started again. To sign everyone out, delete every row of
 | Endpoint | Does |
 |---|---|
 | `GET /api/auth/providers` | `{"enabled":false}` when the flag is off, else `{"enabled":true,"providers":["google","github"]}` (only configured ones); always 200, public, cached 5 min |
-| `GET /oauth2/authorization/{google,github}` | start sign-in (302 to the provider); the provider returns to `/login/oauth2/code/{google,github}`, which redirects to `/` (`/?error` on failure) |
+| `GET /oauth2/authorization/{google,github}` | start sign-in (302 to the provider); the provider returns to `/login/oauth2/code/{google,github}`, which redirects to `/` (`/?error` on failure, `/sign-in-elsewhere` in a browser that did not start it) |
 | `GET /api/profile` | provider, account (an opaque tag, the same for one account always), favorites, watched (503 when the flag is off, 401 when signed out) |
 | `PUT`/`DELETE /api/profile/favorite` | add or remove a favorite (PUT 200, DELETE 204) |
 | `PUT`/`DELETE /api/profile/watched` | add or remove a watched flight (PUT 200, DELETE 204) |

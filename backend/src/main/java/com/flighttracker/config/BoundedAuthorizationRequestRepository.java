@@ -15,6 +15,7 @@ import java.security.NoSuchAlgorithmException;
 import java.security.SecureRandom;
 import java.time.Clock;
 import java.time.Duration;
+import java.util.Arrays;
 import java.util.Base64;
 import java.util.Collections;
 import java.util.HexFormat;
@@ -202,6 +203,22 @@ public class BoundedAuthorizationRequestRepository implements AuthorizationReque
         pending.remove(state);
         setCookie(response, "", Duration.ZERO);
         return isExpired(entry) ? null : entry.request();
+    }
+
+    /**
+     * Whether this callback belongs to a pending request that another browser started:
+     * the request carries no binding cookie at all. A browser with a login of its own
+     * under way does not count.
+     */
+    synchronized boolean startedElsewhere(HttpServletRequest request) {
+        String state = state(request);
+        Pending entry = state == null ? null : pending.get(state);
+        return entry != null && !isExpired(entry) && !hasBindingCookie(request);
+    }
+
+    private boolean hasBindingCookie(HttpServletRequest request) {
+        Cookie[] cookies = request.getCookies();
+        return cookies != null && Arrays.stream(cookies).anyMatch(cookie -> cookieName().equals(cookie.getName()));
     }
 
     private static String state(HttpServletRequest request) {

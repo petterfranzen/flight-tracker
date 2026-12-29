@@ -121,6 +121,26 @@ class BoundedAuthorizationRequestRepositoryTest {
     }
 
     @Test
+    void onlyAPendingRequestInABrowserWithoutItsCookieWasStartedElsewhere() {
+        TestClock clock = new TestClock();
+        BoundedAuthorizationRequestRepository repository =
+                new BoundedAuthorizationRequestRepository(clock, true, HttpServletRequest::getRemoteAddr);
+        MockHttpServletRequest starter = start(repository, "state-1");
+        MockHttpServletRequest other = start(repository, "state-2");
+
+        assertThat(repository.startedElsewhere(callback("state-1"))).isTrue();
+        assertThat(repository.startedElsewhere(starter)).as("the browser that started it").isFalse();
+        MockHttpServletRequest secondStart = callback("state-1");
+        secondStart.setCookies(other.getCookies());
+        assertThat(repository.startedElsewhere(secondStart)).as("a browser with a login of its own").isFalse();
+        assertThat(repository.startedElsewhere(callback("unknown"))).isFalse();
+        assertThat(repository.startedElsewhere(new MockHttpServletRequest())).isFalse();
+
+        clock.advance(BoundedAuthorizationRequestRepository.TTL.plusSeconds(1));
+        assertThat(repository.startedElsewhere(callback("state-1"))).as("expired").isFalse();
+    }
+
+    @Test
     void anUnknownStateResolvesToNothing() {
         BoundedAuthorizationRequestRepository repository = new BoundedAuthorizationRequestRepository();
         assertThat(repository.loadAuthorizationRequest(callback("never-saved"))).isNull();
