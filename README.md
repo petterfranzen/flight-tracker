@@ -114,7 +114,15 @@ phone the target is at least 44 px where no plane is in the way. "Search by
 airport", from two characters, also lists the airport itself first
 (`GET /api/airports/search?q=`: an exact code, else the best match on name or
 city, busiest first; own data, no provider call; 600 lookups an hour per
-client, then a 429). The sheet has **Departures** and **Arrivals**: the
+client, then a 429). Letters match without their accents ("Malmo"), and other
+common names of a city ("Gothenburg", "München") come from our own short list,
+`backend/src/main/resources/airport-other-names.tsv`; add a missing name there.
+A well-known city's name ("Lima", "London", "Paris") is always its main airport,
+from `airport-main-cities.tsv` beside it, however busy another place of that name is.
+A text that is both an ICAO code and another airport's city ("Kobe", "Palu") is
+the city. Choosing the airport from the search also moves the map there and, like
+choosing a plane, ends following your own location; clicking an airport on the
+map leaves the map where it is. The sheet has **Departures** and **Arrivals**: the
 flights the tracker sees right now whose route it knows, not the airport's
 timetable. `GET /api/airports/flights?code=<IATA or ICAO>` serves them
 (`AirportFlightsService`) from the in-memory live state and the routes already
@@ -184,14 +192,22 @@ that started it, and is cleared when the callback is consumed). Writes under
 it); a signed-out call is 401.
 
 **Limits:** 200 favorites, 50 watched flights, 2048 bytes per favorite (see
-above); 120 writes per minute per profile (every PUT, DELETE of a favorite or
-watched flight, and merge; `DELETE /api/profile` and the export are exempt);
-sign-in paths (start and callback together) 20 per minute and 300 per day per
-client IP, and 16 callbacks at a time in all. Each call to a provider gives up
+above); 120 requests per minute per profile (reading the profile, the export,
+every PUT, DELETE of a favorite or watched flight, and merge); sign-out and
+`DELETE /api/profile` together 120 per minute per client IP, in an allowance no
+other request uses; sign-in paths (start and callback together) 20 per minute and 300 per day per
+client IP, 50 sign-ins under way per client IP (a new one replaces the oldest)
+and 1,000 in all, and 16 callbacks at a time in all. Each call to a provider gives up
 after 3 s without a connection or 5 s without a whole answer; the login then
 fails as `/?error`. Request bodies: 16 KiB, merge 512 KiB (413 above). Over a cap, or a
 merge whose union is over one, the API answers 409; a bad row 400; over a rate
 limit 429.
+
+**Start-up check:** with sign-in on, the app refuses to start unless
+`FLIGHTTRACKER_SUBJECT_PEPPER` and `FLIGHTTRACKER_RATE_LIMIT_PEPPER` are both set
+(32 bytes or more) and, once a provider is configured, `FLIGHTTRACKER_PUBLIC_BASE_URL`
+is an https address. A provider with only one of its two values set is not offered,
+and the log says which value is missing.
 
 Operators: the one-time setup is in `deploy/hetzner/README.md`.
 

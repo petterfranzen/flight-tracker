@@ -82,9 +82,25 @@ public class LoginRateLimitFilter extends OncePerRequestFilter implements Ordere
         this.perMinuteMax = perMinuteMax;
         this.perDayMax = perDayMax;
         this.trustLocal = trustLocal;
-        this.pepper = pepper == null ? "" : pepper;
+        this.pepper = requirePepper(pepper);
         this.clock = clock;
         this.lastSweep = new AtomicReference<>(clock.instant());
+    }
+
+    /**
+     * Every sign-in start needs the pepper, so with sign-in on a missing or short one stops
+     * the app from starting, as {@code SubjectHash} does for its own: the mistake shows at
+     * deploy time instead of at the first sign-in. Not {@link IpHashPepper}'s random
+     * stand-in, which is for runs without sign-in.
+     */
+    private static String requirePepper(String configured) {
+        String pepper = configured == null ? "" : configured.trim();
+        if (pepper.getBytes(StandardCharsets.UTF_8).length < ClientKeyToken.MIN_PEPPER_BYTES) {
+            throw new IllegalStateException("Sign-in is on, so flighttracker.rate-limit.ip-hash-pepper "
+                    + "(FLIGHTTRACKER_RATE_LIMIT_PEPPER) must be set, to at least "
+                    + ClientKeyToken.MIN_PEPPER_BYTES + " bytes");
+        }
+        return pepper;
     }
 
     @Override
@@ -157,7 +173,7 @@ public class LoginRateLimitFilter extends OncePerRequestFilter implements Ordere
     }
 
     /** The 429 in the same one-field shape as GenericErrorController. */
-    private static void reject(HttpServletResponse response) throws IOException {
+    static void reject(HttpServletResponse response) throws IOException {
         response.setStatus(HttpStatus.TOO_MANY_REQUESTS.value());
         response.setContentType(MediaType.APPLICATION_JSON_VALUE);
         response.setCharacterEncoding(StandardCharsets.UTF_8.name());

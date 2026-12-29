@@ -297,7 +297,21 @@ test("a 5xx keeps the write queued; the next initProfile replays it", async ({ p
   await expect.poll(() => stored(page, QUEUE_KEY)).toBeNull();
 });
 
-test("a 4xx other than 401 drops that op and sends the next", async ({ page }) => {
+test("a 429 keeps the write queued and sends it again a minute later", async ({ page }) => {
+  await page.clock.install();
+  let status = 429;
+  const { writes } = await signedIn(page, () => status);
+  await toggleAircraft(page, LOCAL_AIRCRAFT);
+  await expect.poll(() => writes).toEqual([FAVORITE_PUT]);
+  await expect.poll(() => queued(page)).toEqual([FAVORITE_PUT]);
+
+  status = 200;
+  await page.clock.fastForward(61_000);
+  await expect.poll(() => writes).toEqual([FAVORITE_PUT, FAVORITE_PUT]);
+  await expect.poll(() => stored(page, QUEUE_KEY)).toBeNull();
+});
+
+test("a 4xx other than 401 or 429 drops that op and sends the next", async ({ page }) => {
   const warnings: string[] = [];
   page.on("console", (m) => {
     if (m.type() === "warning") warnings.push(m.text());
