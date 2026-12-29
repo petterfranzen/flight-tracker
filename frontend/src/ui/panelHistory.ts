@@ -1,4 +1,5 @@
 import type { AppStore } from "../state/appState";
+import { airportLink, flightLink, withLink, type Link } from "../selection/link";
 import { closeTopModal, modalCount, onModalsChange } from "./a11y";
 
 /** On a history entry: how many layers were open above the map when it was made. */
@@ -18,6 +19,9 @@ function entryDepth(): number {
  *
  * `sync` makes the two agree, whichever changed. It also clears an entry with
  * no layer: a reload with a panel open, or Forward after Back closed one.
+ *
+ * It also keeps the address naming what is open (selection/link.ts). A link
+ * the page was opened with stays there until it is open or given up.
  */
 export function mount(store: AppStore): void {
   // history.go() lands later, as a popstate; until then history.state is still the old entry's.
@@ -26,6 +30,21 @@ export function mount(store: AppStore): void {
 
   const panelOpen = (): boolean => store.get("selectedId") !== null || store.get("airportDossier") !== null;
   const layers = (): number => modalCount() + (panelOpen() ? 1 : 0);
+
+  function openLink(): Link | null {
+    const airport = store.get("airportDossier");
+    if (airport) return airportLink(airport.code);
+    const id = store.get("selectedId");
+    if (id === null) return store.get("pendingLink");
+    const pos = store.get("selectedPos");
+    return flightLink(pos?.icao24 === id ? pos.callsign : null, id);
+  }
+
+  /** Only when it changed: browsers limit how often a page may do this. */
+  function syncAddress(): void {
+    const address = withLink(new URL(location.href), openLink());
+    if (address !== null) history.replaceState(history.state, "", address);
+  }
 
   /** Modals lie over the panel, so the panel is on top only once they are gone. */
   function closeTopLayer(): void {
@@ -54,7 +73,9 @@ export function mount(store: AppStore): void {
     if (entryDepth() > open) {
       goingBack = true;
       history.go(open - entryDepth());
+      return; // the address belongs to the entry it lands on
     }
+    syncAddress();
   }
 
   // One change can close a layer and open another (a drawer for another
@@ -65,7 +86,8 @@ export function mount(store: AppStore): void {
     queued = true;
     queueMicrotask(sync);
   }
-  store.subscribeMany(["selectedId", "airportDossier"], queueSync);
+  // selectedPos: the callsign can arrive, or change, after the selection.
+  store.subscribeMany(["selectedId", "airportDossier", "selectedPos", "pendingLink"], queueSync);
   onModalsChange(queueSync);
 
   window.addEventListener("popstate", () => {

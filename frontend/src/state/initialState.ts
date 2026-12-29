@@ -1,5 +1,6 @@
 import type { AppState } from "./appState";
 import { loadFavoriteAircraft, loadFavoriteRoutes } from "../favorites";
+import { readLink } from "../selection/link";
 import { loadUnits } from "../units";
 import { loadWatched } from "../watchlist";
 
@@ -37,6 +38,8 @@ export function createInitialState(): AppState {
     watchedDetails: {},
     departureToast: null,
     watchNotice: null,
+    pendingLink: readLink(location.search),
+    linkNotice: null,
 
     // Placeholders — replaced with real closures below once every module
     // they need (map, layers) exists. Never called before that happens:

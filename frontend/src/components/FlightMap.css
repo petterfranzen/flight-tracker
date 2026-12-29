@@ -424,6 +424,8 @@ html.standalone .app-shell {
   text-align: center;
   text-transform: uppercase;
 }
+/* Share beside the favourites takes only its word's width, so theirs still fit two lines. */
+[data-theme="cyberpunk"] .details-panel-favorite-toggle + .details-panel-share { flex: none; padding-inline: 8px; }
 [data-theme="cyberpunk"] .details-panel-favorite-toggle:hover:not(:disabled) {
   background: rgba(60, 224, 255, 0.08);
   border-color: var(--color-accent);
@@ -1197,6 +1199,9 @@ html.standalone .app-shell {
   .details-panel-flight {
     min-height: 44px;
   }
+
+  /* Three buttons in the row: two lines of text still fit the 44px. */
+  [data-theme="cyberpunk"] .details-panel-favorite-toggle { padding-block: 4px; }
 
   /* The collapsed peek: the expand handle, the callsign, the route when it is
      known and how fresh the position is (plus "Focus plane" when it's off screen). The rest —

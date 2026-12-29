@@ -184,8 +184,16 @@ test.describe("Back and the open panel", () => {
     await open(page, PHONE);
     await select(page);
     await expect.poll(() => onPanelEntry(page)).toBe(true);
+    const steps = await page.evaluate(() => history.length);
     await page.reload();
     await waitForMapReady(page);
+    // The address names the flight, so the reload opens it again, on one step as before.
+    await expect(title(page)).toHaveText(target.callsign!);
+    await expect.poll(() => layersOnEntry(page)).toBe(1);
+    expect(await page.evaluate(() => history.length)).toBe(steps);
+
+    await page.goBack();
+    await expect(panel(page)).toHaveCount(0);
     await expect.poll(() => onPanelEntry(page)).toBe(false);
 
     // Forward reaches the closed panel's entry, which steps back out of itself.

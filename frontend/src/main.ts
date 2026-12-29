@@ -47,6 +47,8 @@ import * as profileMenu from "./ui/profileMenu";
 import * as installPrompt from "./ui/installPrompt";
 import * as offlineBanner from "./ui/offlineBanner";
 import * as dossierPanel from "./ui/dossierPanel";
+import * as linkNotice from "./ui/linkNotice";
+import * as openLink from "./ui/openLink";
 import * as panelHistory from "./ui/panelHistory";
 import * as bootScreen from "./ui/bootScreen";
 import * as resumeDialog from "./ui/resumeDialog";
@@ -495,8 +497,9 @@ function mountUi(shell: Shell, store: AppStore, map: FlightMap, traffic: Traffic
   bootScreen.mount(shell.bootScreenRoot, store);
   resumeDialog.mount(shell.resumeDialogRoot, store);
   dossierPanel.mount(shell.dossierRoot, store);
-  panelHistory.mount(store); // Back closes the open panel
+  panelHistory.mount(store); // Back closes the open panel; the address names it
   watchToast.mount(shell.watchToastRoot, store);
+  linkNotice.mount(shell.watchToastRoot, store);
   flightResume.mount(shell.watchToastRoot, store); // offers the flight open at the last visit
   mountLastFlight(store); // after flightResume has read the stored one
 
@@ -642,7 +645,9 @@ function boot(): void {
   // own mount-time call, fired only now that every layer it can cascade
   // into (markers, clusters, route) exists. The opening view
   // (map/openingView.ts) goes first.
-  applyOpeningView(map, shell.mapRoot).then(() => {
+  const openingView = applyOpeningView(map, shell.mapRoot);
+  openLink.mount(store, openingView); // the flight or airport in the page's address
+  openingView.then(() => {
     feeds.viewportData.handleViewportChange(boundsFromMap(map), map.getZoom(), true);
     // Tests drive the map only after this (tests/helpers.ts waitForMapReady):
     // until here the opening view can still move it, and its first request

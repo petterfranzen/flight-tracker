@@ -20,6 +20,9 @@
 }
 .watch-toast[hidden] { display: none; }
 .watch-toast-text { font-weight: 600; white-space: nowrap; }
+/* A sentence, not a flight and an event: it wraps on a phone. */
+.link-notice { width: max-content; }
+.link-notice .watch-toast-text { white-space: normal; }
 .watch-toast-go, .watch-toast-close {
   background: none;
   color: var(--color-text);
