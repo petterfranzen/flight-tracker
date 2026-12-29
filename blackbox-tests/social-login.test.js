@@ -28,6 +28,7 @@
 // The jar and the provider are started once in `before()` and shared by every
 // case: a boot per case would dominate the run, and none of them need a fresh
 // app. The fake's `mode` and request log are reset before each case.
+import { createHash } from "node:crypto";
 import assert from "node:assert/strict";
 import { after, before, beforeEach, test } from "node:test";
 import { startFakeOidc } from "./support/fake-oidc.js";
@@ -179,13 +180,20 @@ test("a real login against the fake provider yields a session and exactly the pr
   const afterLogin = cookieValue(done.rawCookies, SESSION_COOKIE);
   assert.ok(afterLogin, "the completed login must set a session cookie");
 
-  // 4. With that session the profile read is the provider id and the two lists of
-  //    step 5a-2 (D4) -- empty for a brand-new profile, and with no profile id or
-  //    subject anywhere -- plus no email, no name, no avatar, because none was ever
+  // 4. With that session the profile read is the provider id, the opaque account
+  //    tag (AccountTag: the browser uses it to tell two accounts apart) and the two
+  //    lists of step 5a-2 (D4) -- empty for a brand-new profile, and with no profile
+  //    id or subject anywhere -- plus no email, no name, no avatar, because none was ever
   //    asked for.
   const profile = await hop(`${app.baseUrl}/api/profile`, jar);
   assert.equal(profile.res.status, 200);
-  assert.deepEqual(await profile.res.json(), { provider: "google", favorites: [], watched: [] });
+  const { account, ...rest } = await profile.res.json();
+  assert.deepEqual(rest, { provider: "google", favorites: [], watched: [] });
+  assert.match(account, /^[A-Za-z0-9_-]{16}$/, "the account tag must be 16 opaque characters");
+  for (const encoding of ["base64url", "hex"]) {
+    const subjectHash = createHash("sha256").update(SUBJECT).digest(encoding);
+    assert.ok(!subjectHash.startsWith(account), "the account tag must not come from the provider subject");
+  }
 
   // 5. The negative half: the feature must not have made every request stateful.
   //    An anonymous health check is answered without a session. The one cookie the
