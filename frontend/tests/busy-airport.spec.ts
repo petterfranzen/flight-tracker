@@ -69,6 +69,20 @@ for (const viewport of [{ width: 390, height: 844 }, { width: 1280, height: 800 
       await expect(airportSheet(page)).toHaveCount(0);
     });
 
+    test("where airports are close, each dot opens its own airport", async ({ page }) => {
+      await openMap(page, parked(0, 0));
+      await setMapView(page, 40.7, -74, 6); // Newark's code lies over the dots of JFK and LaGuardia
+      const codes = ["JFK", "LGA", "EWR"];
+      await expect.poll(async () => (await renderedAirports(page)).map((a) => a.code)).toEqual(expect.arrayContaining(codes));
+      for (const code of codes) {
+        const dot = (await renderedAirports(page)).find((a) => a.code === code)!;
+        await page.mouse.click(dot.x, dot.y);
+        await expect(page.locator(".details-panel")).toContainText(code);
+        await page.locator(".details-panel").getByRole("button", { name: /close/i }).first().click();
+        await expect(page.locator(".details-panel")).toHaveCount(0);
+      }
+    });
+
     test(phone ? "the code is a 44 px target" : "the code is only as big a target as it looks", async ({ page }) => {
       await openMap(page, parked(-80, 0));
       for (const dy of [-21, 21]) {
@@ -97,6 +111,21 @@ for (const viewport of [{ width: 390, height: 844 }, { width: 1280, height: 800 
       await rows.nth(0).click();
       await expect(airportSheet(page)).toBeVisible();
       await expect(page.locator(".flight-search-airport-input")).toHaveValue("");
+    });
+
+    test("one letter asks for nothing, two do", async ({ page }) => {
+      await openMap(page, parked(0, 0));
+      const asked: string[] = [];
+      page.on("request", (r) => {
+        const url = new URL(r.url());
+        if (/^\/api\/(airports|flights)\/search$/.test(url.pathname)) asked.push(url.searchParams.get("q") ?? url.searchParams.get("airport") ?? "");
+      });
+      await searchAirports(page, "a");
+      await page.waitForTimeout(600); // only to see that nothing is asked
+      await expect(page.locator("#flight-search-route-listbox")).toHaveCount(0);
+      expect(asked).toEqual([]);
+      await searchAirports(page, "ar");
+      await expect.poll(() => asked).toEqual(["ar", "ar"]);
     });
 
     for (const [what, answer] of [

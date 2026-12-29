@@ -45,7 +45,14 @@ test("GET /api/airports/search finds an airport by code and by name", async () =
   }
 });
 
-test("GET /api/airports/search: no match is an empty list, over-long text a 400", async () => {
-  assert.deepEqual(await (await fetch(apiUrl("/api/airports/search?q=zzqqxx"))).json(), []);
+test("GET /api/airports/search goes on past a code no airport sheet can open", async () => {
+  const found = await (await fetch(apiUrl("/api/airports/search?q=Lima"))).json();
+  assert.deepEqual(found.map((a) => a.iataCode), ["LIM"]);
+});
+
+test("GET /api/airports/search: no match or one letter is an empty list, over-long text a 400", async () => {
+  for (const q of ["zzqqxx", "a"]) {
+    assert.deepEqual(await (await fetch(apiUrl(`/api/airports/search?q=${q}`))).json(), [], q);
+  }
   assert.equal((await fetch(apiUrl(`/api/airports/search?q=${"A".repeat(65)}`))).status, 400);
 });

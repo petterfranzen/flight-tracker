@@ -19,6 +19,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.regex.Pattern;
@@ -92,19 +93,21 @@ public class AirportFlightsService {
 
     /**
      * The airport a search text means, for the search box: the one with exactly that IATA or ICAO
-     * code, else the best of those whose code, name or city contains the text. Best is where a word
+     * code if the sheet can open it, else the best of those whose code, name or city contains the text. Best is where a word
      * starts with the text ("Nice" before Venice), then the most tracked flights (so "London" is
      * Heathrow). Only airports the sheet can open: with an IATA code and a position.
      */
     public Optional<Airport> search(String text) {
-        Optional<Airport> exact = airportRepository.icaoCodeForExactIataOrIcao(text).flatMap(airportRepository::findById);
-        if (exact.isPresent()) return exact.filter(AirportFlightsService::canOpen);
+        // An exact code the sheet cannot open does not end the search: LIMA is an airfield, and "Lima" a city.
+        Optional<Airport> exact = airportRepository.icaoCodeForExactIataOrIcao(text)
+                .flatMap(airportRepository::findById).filter(AirportFlightsService::canOpen);
+        if (exact.isPresent()) return exact;
         List<Airport> matches = airportRepository.findMatching(text).stream().filter(AirportFlightsService::canOpen).toList();
         if (matches.size() < 2) return matches.stream().findFirst();
         Pattern wordStart = Pattern.compile("(?iuU)\\b" + Pattern.quote(text));
         Map<String, Integer> traffic = trackedFlightsByAirport();
         return matches.stream().min(Comparator
-                .comparing((Airport a) -> !wordStart.matcher(a.name() + " " + a.municipality()).find())
+                .comparing((Airport a) -> !wordStart.matcher(a.name() + " " + Objects.toString(a.municipality(), "")).find())
                 .thenComparing(a -> -traffic.getOrDefault(a.icaoCode(), 0))
                 .thenComparing(Airport::name));
     }

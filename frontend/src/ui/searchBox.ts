@@ -33,6 +33,8 @@ export interface SearchBoxConfig {
   suggestOnly?: boolean;
   /** Rows also spell out the airports of the route, on a line of their own. */
   airportNames?: boolean;
+  /** Fewer characters than this are not searched for, and open no list (default 1). */
+  minLength?: number;
   /** Whether a flight still answers the text being typed: the others go at once, not when the new results arrive. */
   matches?: (p: LiveFlight, query: string) => boolean;
 }
@@ -133,7 +135,11 @@ export class SearchBox {
 
   /** The list is on screen. */
   get showing(): boolean {
-    return this.open && this.query.trim().length > 0 && (!this.config.suggestOnly || this.results.length > 0);
+    return this.open && this.searchable(this.query.trim()) && (!this.config.suggestOnly || this.results.length > 0);
+  }
+
+  private searchable(trimmed: string): boolean {
+    return trimmed.length >= (this.config.minLength ?? 1);
   }
 
   /** Writes the query back to the input if something else changed it. */
@@ -179,7 +185,7 @@ export class SearchBox {
     const trimmed = this.query.trim();
     const seq = ++this.requestSeq;
     this.left = false;
-    this.loading = trimmed.length > 0;
+    this.loading = this.searchable(trimmed);
     if (!this.loading) this.results = [];
     // Rows of the previous text stay until the new ones arrive, as far as they
     // answer the new text too, but none stays picked.

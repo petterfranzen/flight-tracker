@@ -4,7 +4,6 @@ import { AIRPORTS } from "../worldMapData";
 import type { AirportSelection } from "../types/flight";
 import { isPhone } from "./a11y";
 import { canvas, cssToken, drawLabel, measureLabel, serveImages, type LabelStyle } from "../map/glImages";
-import { beats } from "../map/hit";
 import { PLANES_LAYER } from "../map/planes";
 import { ROUTE_BOTTOM_LAYER_ID, ROUTE_LAYER_ID } from "../map/route";
 
@@ -28,12 +27,21 @@ const HIT_PX = DOT_BOX_PX / 2 + 1;
 const LABEL_LEFT_PX = DOT_BOX_PX / 2 + 4;
 // On a phone an airport is at least this wide and high to the finger.
 const TOUCH_PX = 44;
-// Hit priorities (map/hit.ts; planes are 0 selected, 1 otherwise): a tap on the
-// code itself always means the airport, the dot competes with the planes by
-// distance, and the finger's margin around both never takes a plane's tap.
-const LABEL_PRIORITY = -1;
-const DOT_PRIORITY = 1;
-const MARGIN_PRIORITY = 2;
+
+/** A part of an airport under a click: its place among the airports there, and among everything else (map/hit.ts). */
+interface AirportPart {
+  /** Lower wins over the other airports: where they are close, one's code can lie over another's dot. */
+  rank: number;
+  /**
+   * Against the planes (0 selected, 1 otherwise): a tap on the code always means
+   * the airport, the dot competes by distance, and the finger's margin around
+   * both never takes a plane's tap.
+   */
+  priority: number;
+}
+const DOT: AirportPart = { rank: 0, priority: 1 };
+const LABEL: AirportPart = { rank: 1, priority: -1 };
+const MARGIN: AirportPart = { rank: 2, priority: 2 };
 
 // The rank filter, in MapLibre zoom (the app's minus one, see map/map.ts):
 // at app zoom level L (floored) airports up to MAX_RANK_BY_ZOOM[L] are drawn.
@@ -156,7 +164,7 @@ function airportHit(map: FlightMap, rendered: RenderedQuery, pt: Point, onAirpor
   const label = labelStyle();
   const touch = isPhone() ? TOUCH_PX : 0;
   const reach = Math.max(HIT_PX, touch / 2);
-  let best: MapHit | null = null;
+  let best: (AirportTarget & { ap: AirportSelection }) | null = null;
   for (const f of rendered([
     [pt.x - reach, pt.y - reach],
     [pt.x + reach, pt.y + reach],
@@ -165,24 +173,32 @@ function airportHit(map: FlightMap, rendered: RenderedQuery, pt: Point, onAirpor
     const { code, name } = f.properties as { code: string; name: string };
     const at = map.project(lat, lon);
     const target = airportTarget(pt.x - at.x, pt.y - at.y, measureLabel(code, label), touch);
-    const hit = target && { ...target, id: `airport:${code}`, activate: () => onAirportSelect({ code, name, lat, lon }) };
-    if (hit && beats(hit, best)) best = hit;
+    if (!target) continue;
+    const closer = !best || target.part.rank < best.part.rank || (target.part === best.part && target.distance < best.distance);
+    if (closer) best = { ...target, ap: { code, name, lat, lon } };
   }
-  return best;
+  if (!best) return null;
+  const { part, distance, ap } = best;
+  return { id: `airport:${ap.code}`, priority: part.priority, distance, activate: () => onAirportSelect(ap) };
+}
+
+interface AirportTarget {
+  part: AirportPart;
+  distance: number;
 }
 
 /** Which part of an airport is hit `dx`, `dy` px from its centre, if any: its code chip, its dot, or the margin. */
-function airportTarget(dx: number, dy: number, chip: { width: number; height: number }, touch: number): Pick<MapHit, "priority" | "distance"> | null {
+function airportTarget(dx: number, dy: number, chip: { width: number; height: number }, touch: number): AirportTarget | null {
   const right = LABEL_LEFT_PX + chip.width;
   if (dx >= LABEL_LEFT_PX && dx <= right && Math.abs(dy) <= chip.height / 2) {
-    return { priority: LABEL_PRIORITY, distance: Math.hypot(dx - (LABEL_LEFT_PX + right) / 2, dy) };
+    return { part: LABEL, distance: Math.hypot(dx - (LABEL_LEFT_PX + right) / 2, dy) };
   }
-  if (Math.abs(dx) <= HIT_PX && Math.abs(dy) <= HIT_PX) return { priority: DOT_PRIORITY, distance: Math.hypot(dx, dy) };
+  if (Math.abs(dx) <= HIT_PX && Math.abs(dy) <= HIT_PX) return { part: DOT, distance: Math.hypot(dx, dy) };
   // Dot and chip together, widened to the touch size around their middle.
   const middle = (right - DOT_BOX_PX / 2) / 2;
   const halfWidth = Math.max(touch, right + DOT_BOX_PX / 2) / 2;
   if (Math.abs(dx - middle) > halfWidth || Math.abs(dy) > touch / 2) return null;
-  return { priority: MARGIN_PRIORITY, distance: Math.hypot(dx - middle, dy) };
+  return { part: MARGIN, distance: Math.hypot(dx - middle, dy) };
 }
 
 /** What the airport layer drew, one entry per airport, for tests. */

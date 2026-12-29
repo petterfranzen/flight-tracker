@@ -53,6 +53,7 @@ function airportSearchBox(status: HTMLElement, attach: (list: HTMLElement) => vo
     optionIdPrefix: "flight-search-route-option",
     search: searchByAirport,
     airportNames: true,
+    minLength: 2, // one letter matches most airports; the server's minimum too (AirportController)
     status,
     attach,
     ...choice,

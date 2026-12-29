@@ -176,6 +176,26 @@ class AirportFlightsServiceTest {
     }
 
     @Test
+    void search_goesOnPastAnExactCodeTheSheetCannotOpen() {
+        Airport airfield = new Airport("LIMA", null, "Torino-Aeritalia", "Torino", "IT", 45.08, 7.6);
+        when(airports.icaoCodeForExactIataOrIcao("Lima")).thenReturn(Optional.of("LIMA"));
+        when(airports.findById("LIMA")).thenReturn(Optional.of(airfield));
+        when(airports.findMatching("Lima")).thenReturn(List.of(airfield,
+                new Airport("SPJC", "LIM", "Jorge Chávez", "Lima", "PE", -12.02, -77.11)));
+
+        assertThat(service.search("Lima")).map(Airport::iataCode).contains("LIM");
+    }
+
+    @Test
+    void search_anAirportWithoutACityIsNotOneCalledNull() {
+        when(airports.findMatching("nu")).thenReturn(List.of(
+                new Airport("AAAA", "AAA", "Kinuma", null, "XX", 1.0, 1.0),
+                new Airport("BBBB", "BBB", "Nuuk", null, "GL", 64.19, -51.68)));
+
+        assertThat(service.search("nu")).map(Airport::iataCode).contains("BBB");
+    }
+
+    @Test
     void search_leavesOutAnAirportTheSheetCannotOpen() {
         when(airports.findMatching("strip")).thenReturn(List.of(
                 new Airport("ESXX", null, "Strip One", null, "SE", 60.0, 15.0),

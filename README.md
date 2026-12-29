@@ -109,10 +109,12 @@ panel; watched flights, in the search panel's "Watched flights" list.
 ## Flights at an airport
 
 Clicking an airport's dot or its code opens its sheet. The code wins over a
-plane parked on it, and on a phone the target is at least 44 px. "Search by
-airport" also lists the airport itself first (`GET /api/airports/search?q=`: an
-exact code, else the best match on name or city, busiest first; own data, no
-provider call). The sheet has **Departures** and **Arrivals**: the
+plane parked on it, a dot wins over a neighbouring airport's code, and on a
+phone the target is at least 44 px where no plane is in the way. "Search by
+airport", from two characters, also lists the airport itself first
+(`GET /api/airports/search?q=`: an exact code, else the best match on name or
+city, busiest first; own data, no provider call; 600 lookups an hour per
+client, then a 429). The sheet has **Departures** and **Arrivals**: the
 flights the tracker sees right now whose route it knows, not the airport's
 timetable. `GET /api/airports/flights?code=<IATA or ICAO>` serves them
 (`AirportFlightsService`) from the in-memory live state and the routes already
