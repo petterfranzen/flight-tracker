@@ -100,6 +100,19 @@ test("Search lists the planes with their type and registration, and asks the sch
   await expect(message(page)).toHaveText("No matching flights"); // surely a flight number: nothing to explain
 });
 
+test("only a search for a type or a registration says that those aren't known for every plane", async ({ page }) => {
+  await boot(page);
+  for (const text of ["A388", "737-900ER", "AT72", "Boeing 757", "jumbo jet", "9V-SKU", "N423AS"]) {
+    await field(page).fill(text);
+    await expect(list(page), text).toContainText(`No live flight matches. ${KNOWN_ONLY}`);
+  }
+  for (const text of ["Lufthansa", "U2 8001", "A3 80", "KLM", "Maxair"]) {
+    await field(page).fill(text);
+    await expect(list(page), text).toContainText("No live flight matches");
+    await expect(list(page), text).not.toContainText(KNOWN_ONLY);
+  }
+});
+
 test("a search that failed is not called an empty one", async ({ page }) => {
   await boot(page);
   let asked = 0;

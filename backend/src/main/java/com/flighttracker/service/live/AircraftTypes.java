@@ -31,27 +31,48 @@ final class AircraftTypes {
 
     private static final String NEO = " ?(?:NEO|\\d\\d\\dN)";
 
+    /**
+     * The rest of a variant number. The models carry the customer's code in place of the two zeros
+     * people write: a "737-800" is "737 8JP", a "777-300ER" is "777 31HER". The "00" may be half typed.
+     */
+    private static final String CUSTOMER = "[A-Z0-9]{2}";
+    private static final String REST = "[A-Z]{0,3}(?![A-Z0-9])";
+
     /** The first that matches the whole text counts. */
     private static final List<Rule> RULES = List.of(
             new Rule("A(319|320|321)NEO", m -> "A" + m.group(1) + NEO),
             new Rule("A(19|20|21)N", m -> "A3" + m.group(1) + NEO),
             new Rule("A330NEO", m -> "A330 ?(?:NEO|[89]\\d\\d)"),
-            new Rule("A35K", m -> "A350 ?10"),
+            new Rule("A35K|A35010(?:00?)?", m -> "A350 ?10"),
+            new Rule("A300600[A-Z]*|A306", m -> "A300 ?(?:[BCF]\\d ?)?6"),
+            new Rule("A220([13])00?|CS([13])00?", m -> bd500(firstGroup(m))),
+            new Rule("A3([1-8]\\d)([1-9])00?([A-Z]*)", m -> airbus("A3" + m.group(1), m.group(2), m.group(3))),
             new Rule("A3([3458])([2-9])", m -> "A3" + m.group(1) + "0 ?" + m.group(2)),
             new Rule("A220|CSERIES", m -> "(?:A220|BD ?500)"),
-            new Rule("BCS([13])", m -> "(?:A220 ?" + m.group(1) + "|BD ?500 ?1A1" + ("1".equals(m.group(1)) ? "0" : "1") + ")"),
-            new Rule("B?737MAX|MAX", m -> "737 ?(?:\\d+ ?)?(?:MAX|8200)"),
+            new Rule("BCS([13])", m -> bd500(m.group(1))),
+            new Rule("B?737MAX|MAX", m -> "737 ?(?:(?:\\d+ ?)?(?:MAX|8200)|(?:[789]|10)(?![A-Z0-9]))"),
+            new Rule("B?737(?:MAX)?8200|MAX8200", m -> "737 ?(?:MAX ?)?8 ?200"),
+            new Rule("B?73710", m -> maxOf("10")),
             new Rule("B?737MAX(7|8|9|10)|B3([789])M|MAX(7|8|9|10)", m -> maxOf(firstGroup(m))),
             // "737 86N": a customer's two characters after the variant; "737 8200" is a MAX. B737 is any 737.
             new Rule("B73([1-689])", m -> "737 ?" + m.group(1) + "\\w\\w(?:ER|\\b)"),
+            new Rule("B?777200?F", m -> "777 ?(?:F|2" + CUSTOMER + "F)"),
+            new Rule("B?7478(?:00?)?F", m -> "747 ?8(?:" + CUSTOMER + ")?F"),
+            new Rule("B?7478(?:00?)?I", m -> "747 ?8(?:I|" + CUSTOMER + ")?(?![A-Z0-9])"),
+            new Rule("B?747800?", m -> "747 ?8"),
+            new Rule("B?787(?:([89])00?|(10)00?)", m -> "787 ?" + firstGroup(m)),
+            new Rule("B?(7[0-7]7)([1-9])00?([A-Z]*)", m -> boeing(m.group(1), m.group(2), m.group(3))),
             new Rule("B77W", m -> "777 ?3.*ER"),
             new Rule("B77L", m -> "777 ?(?:2\\w*LR|F)"),
             new Rule("B78X", m -> "787 ?10"),
             new Rule("B7([0-8])([1-689])", m -> "7" + m.group(1) + "7 ?" + m.group(2)),
+            new Rule("(?:E|ERJ|EMB)19([05])E2", m -> "(?:ERJ|EMB|EMBRAER|E) ?19(?:0 ?" + ("0".equals(m.group(1)) ? "3" : "4") + "00|" + m.group(1) + " ?E2)"),
+            new Rule("CRJ(1000|[1279]00)(?:ER|LR)?", m -> crj(m.group(1))),
             new Rule("(?:E|ERJ|EMB)(1[3479][05])", m -> embraer(m.group(1))),
             new Rule("E7[05][LSW]?", m -> embraer(m.group().startsWith("E70") ? "170" : "175")),
             new Rule("DASH8|DHC8|DH8[A-D]", m -> "(?:DASH|DHC) ?8"),
-            new Rule("Q400|DASH8Q?400", m -> "(?:Q ?400|(?:DASH|DHC) ?8 ?Q?4)"),
+            new Rule("Q400|(?:DASH|DHC)8Q?400", m -> "(?:Q ?400|(?:DASH|DHC) ?8 ?Q?4)"),
+            new Rule("ATR72([56])00", m -> "ATR ?72 ?(?:" + m.group(1) + "00|212A)"), // both were certified as the 212A
             new Rule("AT(?:R?72|7[2-6])", m -> "ATR ?72"),
             new Rule("AT(?:R?42|4[2-6])", m -> "ATR ?42"),
             // A bare number is a type only when it names one: 747, 320, 220. "200" is a variant of half of them.
@@ -86,9 +107,39 @@ final class AircraftTypes {
         return name.chars().allMatch(Character::isDigit) ? Optional.empty() : Optional.of(spaced(name));
     }
 
+    /** "A380-800" is "A380 861"; an "A320-200" is "A320 232", and with the neo's engines "A320 251N". */
+    private static String airbus(String family, String variant, String suffix) {
+        String model = family + " ?" + variant;
+        return switch (suffix) {
+            case "" -> model + "\\d\\d(?![0-9N])";
+            // An A330-900 is a neo by its number, an A320-200 by its N.
+            case "NEO", "N" -> family.equals("A330") ? model : model + "(?:\\d\\dN| ?00 ?NEO)";
+            default -> model + "\\d\\d ?" + suffix;
+        };
+    }
+
+    /** "737-800" is "737 8JP", "777-300ER" is "777 31HER"; "737 8200" and "737 8 MAX" are neither. */
+    private static String boeing(String family, String variant, String suffix) {
+        return family + " ?" + variant + "(?!MAX)" + CUSTOMER + (suffix.isEmpty() ? REST : " ?[A-Z]{0,3} ?" + suffix);
+    }
+
+    private static String bd500(String variant) {
+        return "(?:A220 ?" + variant + "|BD ?500 ?1A1" + ("1".equals(variant) ? "0" : "1") + ")";
+    }
+
+    private static String crj(String variant) {
+        String certified = switch (variant) {
+            case "700" -> "2C1";
+            case "900" -> "2D";
+            case "1000" -> "2E";
+            default -> "2B19";
+        };
+        return "(?:C?RJ ?" + variant + "|CL ?600 ?" + certified + ")";
+    }
+
     private static String maxOf(String variant) {
         String ryanair = "8".equals(variant) ? "|8200" : "";
-        return "737 ?(?:MAX ?" + variant + "|" + variant + " ?MAX" + ryanair + ")";
+        return "737 ?(?:MAX ?" + variant + "|" + variant + "(?: ?MAX|(?![A-Z0-9]))" + ryanair + ")";
     }
 
     private static String firstGroup(MatchResult m) {

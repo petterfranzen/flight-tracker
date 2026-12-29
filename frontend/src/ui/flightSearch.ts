@@ -125,12 +125,24 @@ function nothingFound(query: ScheduleQuery): string {
   return note ? `No matching flights.${note}` : "No matching flights";
 }
 
+/** Text that asks for an aircraft type: "A380-800", "747", "AT72", "Dreamliner". */
+const TYPE = new RegExp(
+  "^\\s*(?:" +
+    "A[ -]?(?:[23]\\d\\d|[12]\\dN|3\\d[A-Z])|(?:B[ -]?)?7[0-8]7|B[37]\\d[A-Z\\d]|(?:E|ERJ|EMB)[ -]?(?:1\\d\\d|7[05])|" +
+    "AT[47]\\d|DH8|DHC|Q[ -]?[1-4]00|CRJ|CS[13]00|BCS|MD[ -]?\\d\\d|" +
+    "(?:airbus|boeing|embraer|bombardier|atr|dash|fokker|saab|cessna|piper|pilatus|gulfstream|learjet|antonov|concorde|" +
+    "dreamliner|jumbo|super ?jumbo|triple ?seven|max)\\b)",
+  "i",
+);
+/** A registration: "SE-ROA", "9V-SKU", "N423AS". */
+const REGISTRATION = /^\s*(?:[A-Z0-9]{1,2}-[A-Z0-9]{1,5}|N\d{1,5}[A-Z]{0,2})\s*$/i;
+
 /**
- * Said after an empty answer to a text that may be a type, a registration or an airline, so that "no A380"
- * isn't read as none in the air. "A380" could be a flight number too (A3 80); "SK528" is nothing else.
+ * Said after an empty answer to a type or a registration, so that "no A380" isn't read as none in
+ * the air. Airlines and flights are found by the callsign, which every plane sends.
  */
 const detailsNote = (text: string): string =>
-  isFlightNumber(text) && !/^\s*[A-Z]\s*\d/i.test(text) ? "" : " Type and registration are known only for planes looked up here before.";
+  TYPE.test(text) || REGISTRATION.test(text) ? " Type and registration are known only for planes looked up here before." : "";
 
 /** Both lookups for one query: the schedule (Swedavia boards) unless the text can't be on one, and live planes for the text. */
 async function runSearch(query: ScheduleQuery): Promise<{ rows: ScheduledFlight[]; live: LiveFlight[]; error: string }> {

@@ -77,6 +77,94 @@ class AircraftTypesTest {
         assertThat(matches(text, model)).isFalse();
     }
 
+    /** 15 common types, each asked for in three ways, under the names the planes are kept by. */
+    @ParameterizedTest
+    @CsvSource(delimiter = '|', textBlock = """
+            A380-800, A380 800, Airbus A380-800      | Airbus A380 861; Airbus A380 841; Airbus A380 842; Airbus A380-800
+            737-800, B737-800, Boeing 737 800        | Boeing 737 8JP; Boeing 737-86N; Boeing 737 8AS; Boeing 737-8K5(WL); Boeing 737-800
+            737-700, B737-700, Boeing 737-700        | Boeing 737 7H4; Boeing 737-76N; Boeing 737-700
+            737-900ER, B737-900ER, Boeing 737 900ER  | Boeing 737 990ER; Boeing 737-9GPER; Boeing 737-900ER
+            747-400, B747-400, Boeing 747 400        | Boeing 747 4H6; Boeing 747 4R7F; Boeing 747 436; Boeing 747 47UF; Boeing 747-446F(SCD)
+            757-200, B757-200, Boeing 757 200        | Boeing 757 2Q8; Boeing 757 236; Boeing 757-224; Boeing 757 24APF
+            767-300ER, B767-300ER, Boeing 767 300ER  | Boeing 767 332ER; Boeing 767-3Z9ER; Boeing 767 300ER
+            777-200ER, B777-200ER, Boeing 777 200ER  | Boeing 777 222ER; Boeing 777-2H6ER; Boeing 777-236(ER)
+            777-300ER, B777-300ER, Boeing 777 300ER  | Boeing 777 31HER; Boeing 777 3DZER; Boeing 777-336ER; Boeing 777-300ER
+            787-9, 787-900, Boeing 787-9             | Boeing 787 9; Boeing 787-9 Dreamliner
+            A319-100, A319 100, Airbus A319-100      | Airbus A319 111; Airbus A319-132; Airbus A319-100
+            A320-200, A320 200, Airbus A320-200      | Airbus A320 232; Airbus A320 214; Airbus A320-214(WL); Airbus A320-200
+            A321-200, A321 200, Airbus A321-200      | Airbus A321 231; Airbus A321-211; Airbus A321 200
+            A330-300, A330 300, Airbus A330-300      | Airbus A330 343; Airbus A330-302; Airbus A330 343E; Airbus A330-300
+            A350-900, A350 900, Airbus A350-900      | Airbus A350 941; Airbus A350-941; Airbus A350-900
+            """)
+    void aVariant_howeverItIsWritten_findsEveryNameItIsKeptBy(String texts, String models) {
+        for (String text : texts.split(", ")) {
+            for (String model : models.split("; ")) {
+                assertThat(matches(text, model)).as("%s finds %s", text, model).isTrue();
+            }
+        }
+    }
+
+    @ParameterizedTest
+    @CsvSource(textBlock = """
+            A320-200N,    Airbus A320 251N
+            A320-200neo,  Airbus A320-251N
+            A330-900neo,  Airbus A330 941
+            A330-200F,    Airbus A330 243F
+            A350-1000,    Airbus A350 1041
+            A300-600,     Airbus A300 B4 622R
+            A300-600F,    Airbus A300F4-605R
+            A220-300,     Bombardier BD-500-1A11
+            CS100,        Bombardier BD-500-1A10
+            737-80,       Boeing 737 8JP
+            737-10,       Boeing 737-10
+            737 MAX 8,    Boeing 737 8
+            737 MAX,      Boeing 737-9
+            737-8200,     Boeing 737 MAX 8-200
+            747-400F,     Boeing 747 4R7F
+            747-8F,       Boeing 747 87UF
+            747-8i,       Boeing 747 830
+            747-800,      Boeing 747 8F
+            777-200LR,    Boeing 777 2DZLR
+            777-200F,     Boeing 777 F1H
+            787-10,       Boeing 787 10
+            E190-E2,      Embraer ERJ 190-300 STD
+            E195-E2,      Embraer ERJ 190-400 STD
+            CRJ900,       Bombardier CL-600-2D24
+            CRJ-700,      Bombardier CL-600-2C10
+            DHC-8-400,    De Havilland Canada DHC-8-402Q
+            ATR 72-600,   ATR 72 212A
+            """)
+    void otherVariantsAndHalfTypedOnes(String text, String model) {
+        assertThat(matches(text, model)).isTrue();
+    }
+
+    @ParameterizedTest
+    @CsvSource(textBlock = """
+            737-800,    Boeing 737-8200
+            737-800,    Boeing 737 8 MAX
+            737-800,    Boeing 737 MAX 8
+            737-800,    Boeing 737 7H4
+            737 MAX,    Boeing 737 8JP
+            747-400,    Boeing 747 8F
+            747-400F,   Boeing 747 4H6
+            747-8i,     Boeing 747 87UF
+            777-300ER,  Boeing 777 222ER
+            777-300ER,  Boeing 777 3D7
+            777-200LR,  Boeing 777 222ER
+            787-9,      Boeing 787 8
+            A320-200,   Airbus A320 251N
+            A320-200N,  Airbus A320 232
+            A321-200,   Airbus A320 232
+            A330-300,   Airbus A330 243
+            A350-900,   Airbus A350 1041
+            A350-1000,  Airbus A350 941
+            A220-300,   Bombardier BD-500-1A10
+            CRJ900,     Bombardier CL-600-2B19
+            """)
+    void aVariantIsNotItsSister(String text, String model) {
+        assertThat(matches(text, model)).isFalse();
+    }
+
     /** "200" would be half of all planes, and is far more often the number of a flight. */
     @ParameterizedTest
     @ValueSource(strings = {"200", "800", "784", "1", "A3", "", "%", "(?"})

@@ -61,6 +61,23 @@ class LiveFlightSearchTest {
     }
 
     @Test
+    void theFlightThatWasTypedComesFirst_howeverManyPlanesOfThatTypeThereAre() {
+        for (int i = 10; i < 20; i++) {
+            plane("DLH" + i, "Airbus A320 214", null, null);
+            plane("QFA" + i, "Airbus A380 842", null, null);
+            plane("SHT" + i, null, null, null);
+        }
+        plane("AEE20", null, null, null);
+        plane("AEE80", null, null, null);
+        plane("SHT1", null, null, null);
+        plane("BAW1", null, null, null);
+        assertThat(found("A320")).hasSize(LiveFlightSearch.RESULT_LIMIT).startsWith("AEE20", "DLH10");
+        assertThat(found("A380")).hasSize(LiveFlightSearch.RESULT_LIMIT).startsWith("AEE80", "QFA10");
+        assertThat(found("BA1")).startsWith("BAW1", "SHT1", "SHT10");
+        assertThat(found("SHT1")).startsWith("SHT1", "SHT10");
+    }
+
+    @Test
     void anAirline_byItsCallsigns_orByWhoOperatesThePlane() {
         assertThat(found("Emirates")).containsExactly("UAE160");
         assertThat(found("british air")).containsExactly("BAW784", "SHT78A");

@@ -16,18 +16,20 @@ import java.util.stream.Collectors;
 
 /**
  * One search text, and how well an aircraft answers it. Text with a digit is read as a type before
- * a flight number ("A380" is also Aegean's flights 80 and 800 to 809); text without one as an
+ * the start of a flight number ("A380" is also Aegean's flights 800 to 809, but its flight 80 is
+ * exactly what was typed and comes first); text without one as an
  * airline before a type ("Air" is Air France, then an Airbus). One use, one thread: it remembers
  * its answers per type and operator, which thousands of aircraft share.
  */
 final class LiveTextQuery {
 
-    private static final int CALLSIGN_START = 0;
-    private static final int REGISTRATION = 1;
-    private static final int LIKELY_NAME = 2;
-    private static final int FLIGHT_NUMBER = 3;
-    private static final int OTHER_NAME = 4;
-    private static final int CALLSIGN_PART = 5;
+    private static final int EXACT_FLIGHT = 0;
+    private static final int CALLSIGN_START = 1;
+    private static final int REGISTRATION = 2;
+    private static final int LIKELY_NAME = 3;
+    private static final int FLIGHT_NUMBER = 4;
+    private static final int OTHER_NAME = 5;
+    private static final int CALLSIGN_PART = 6;
 
     /** Shorter text than this is only read as part of a callsign. */
     private static final int MIN_NAME_LENGTH = 3;
@@ -58,6 +60,7 @@ final class LiveTextQuery {
     /** The aircraft's rank, 0 the best; empty when it does not answer the text. */
     OptionalInt rank(String callsign, AircraftInfo info) {
         String cs = callsign == null ? "" : callsign.trim().toUpperCase(Locale.ROOT);
+        if (!cs.isEmpty() && (cs.equals(compact) || flightCallsigns.contains(cs))) return OptionalInt.of(EXACT_FLIGHT);
         if (cs.startsWith(text) || !compact.isEmpty() && cs.startsWith(compact)) return OptionalInt.of(CALLSIGN_START);
         if (info != null && isRegistration(info.registration())) return OptionalInt.of(REGISTRATION);
         boolean type = info != null && isType(info.model());
