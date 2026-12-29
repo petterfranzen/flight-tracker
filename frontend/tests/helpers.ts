@@ -331,10 +331,28 @@ export async function declutterSpacing(page: Page): Promise<{ box: number; key: 
 }
 
 /**
- * MapLibre's feature query can throw while a source update is half applied
+ * The map follows its container's size a moment late. On a phone the sheet
+ * opening or closing resizes it, and until the map catches up everything it
+ * drew is about to move, so a position read then is one to miss. Gives up
+ * after 2 s: under freezeClock the map may never catch up.
+ */
+async function mapFitsContainer(page: Page): Promise<void> {
+  const fits = () =>
+    withMap(page, (map) => {
+      const box = map.getContainer();
+      const canvas = map.gl.getCanvas();
+      return Math.abs(canvas.clientHeight - box.clientHeight) <= 1 && Math.abs(canvas.clientWidth - box.clientWidth) <= 1;
+    });
+  for (let waited = 0; waited < 2_000 && !(await fits()); waited += 50) await page.waitForTimeout(50);
+}
+
+/**
+ * Reads what the map drew, once it has its container's size. MapLibre's
+ * feature query can throw while a source update is half applied
  * ("feature index out of bounds"): ask again a moment later.
  */
 async function retryMidUpdate<T>(page: Page, read: () => Promise<T>): Promise<T> {
+  await mapFitsContainer(page);
   for (let attempt = 1; ; attempt++) {
     try {
       return await read();
