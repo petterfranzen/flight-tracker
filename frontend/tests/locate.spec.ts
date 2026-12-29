@@ -77,3 +77,35 @@ test("a denied permission shows a polite toast and nothing throws", async ({ pag
   // than prompting again.
   await expect(page.locator(".map-locate-button")).toBeDisabled();
 });
+
+test("following survives a lost position and ends when the permission is withdrawn", async ({ page, context }) => {
+  await context.setGeolocation(MADRID);
+  // The watch is driven by hand: a browser can't be told to lose its fix.
+  await page.addInitScript(() => {
+    navigator.geolocation.watchPosition = (ok, fail) => {
+      Object.assign(window, {
+        __fix: (latitude: number, longitude: number) => ok({ coords: { latitude, longitude } } as GeolocationPosition),
+        __fail: (code: number) => fail?.({ code, message: "", PERMISSION_DENIED: 1, POSITION_UNAVAILABLE: 2, TIMEOUT: 3 }),
+      });
+      return 1;
+    };
+  });
+  await page.setViewportSize(PHONE);
+  await mockFlightApi(page);
+  await page.goto("/");
+  await waitForMapReady(page, 60_000);
+  await context.grantPermissions(["geolocation"]);
+  const button = page.locator(".map-locate-button");
+  await clickLocate(page);
+  await expect(button).toHaveAccessibleName("Follow my location");
+  await clickLocate(page);
+  await expect(button).toHaveAccessibleName("Stop following my location");
+
+  await page.evaluate(() => (window as unknown as { __fail(code: number): void }).__fail(2));
+  await expect(button).toHaveAccessibleName("Stop following my location");
+  await page.evaluate(() => (window as unknown as { __fix(lat: number, lon: number): void }).__fix(41.4, 2.2));
+  await expect.poll(async () => (await mapCentre(page)).lat, { timeout: 60_000 }).toBeCloseTo(41.4, 1);
+
+  await page.evaluate(() => (window as unknown as { __fail(code: number): void }).__fail(1));
+  await expect(button).toHaveAccessibleName("Follow my location");
+});
