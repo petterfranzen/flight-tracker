@@ -2,6 +2,7 @@ package com.flighttracker.config;
 
 import com.flighttracker.controller.ProfileController;
 import com.flighttracker.profile.ProfileProperties;
+import com.flighttracker.profile.ProfileRateLimiter;
 import com.flighttracker.profile.ProfileReader;
 import com.flighttracker.profile.ProfileResolver;
 import com.flighttracker.profile.ProfileSessions;
@@ -74,7 +75,7 @@ class ProfileReadMockMvcTest {
     @EnableAutoConfiguration(exclude = DataSourceAutoConfiguration.class)
     @EnableConfigurationProperties({ProfileProperties.class, OAuthClientProperties.class})
     @Import({ProfileSecurityConfig.class, OAuthClientConfig.class, ProfileController.class,
-            ProfileResolver.class, SubjectHash.class, ProfileReader.class,
+            ProfileResolver.class, SubjectHash.class, ProfileReader.class, ProfileRateLimiter.class,
             ProfileRepository.class, ProfileSessionRepository.class, ProfileSessions.class,
             FavoriteRepository.class, WatchedFlightRepository.class})
     static class MinimalApp {
@@ -119,11 +120,15 @@ class ProfileReadMockMvcTest {
 
     /** A signed-in read: the app's own Google registration, with a known subject. */
     private MockHttpServletRequestBuilder signedInRead() {
+        return signedInRead(SUBJECT);
+    }
+
+    private MockHttpServletRequestBuilder signedInRead(String subject) {
         ClientRegistration google = registrations.findByRegistrationId(OAuthClientConfig.GOOGLE_REGISTRATION_ID);
         return get("/api/profile")
                 .with(oidcLogin()
                         .clientRegistration(google)
-                        .idToken(token -> token.claim("sub", SUBJECT)));
+                        .idToken(token -> token.claim("sub", subject)));
     }
 
     /** The profile the read resolved/created for {@link #SUBJECT}. */
@@ -182,6 +187,17 @@ class ProfileReadMockMvcTest {
                 .andExpect(jsonPath("$.watched[0].airport").value("ESSA"))
                 .andExpect(jsonPath("$.watched[0].label").value("to Gothenburg"))
                 .andExpect(jsonPath("$.watched[0].profileId").doesNotExist());
+    }
+
+    @Test
+    void readsPastTheProfilesRequestAllowanceAreRefused() throws Exception {
+        for (int i = 0; i < ProfileRateLimiter.MAX_PER_MINUTE; i++) {
+            mvc.perform(signedInRead("busy-reader")).andExpect(status().isOk());
+        }
+        mvc.perform(signedInRead("busy-reader"))
+                .andExpect(status().isTooManyRequests())
+                .andExpect(jsonPath("$.error").value("Too Many Requests"));
+        mvc.perform(signedInRead()).andExpect(status().isOk());
     }
 
     /** Runs a signed-in read (which resolves the profile) and returns its id. */

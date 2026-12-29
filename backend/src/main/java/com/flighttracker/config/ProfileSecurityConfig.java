@@ -2,6 +2,7 @@ package com.flighttracker.config;
 
 import com.flighttracker.profile.ProfileResolver;
 import com.flighttracker.profile.ProfileSessions;
+import com.flighttracker.service.ClientIpResolver;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.ObjectProvider;
@@ -22,6 +23,10 @@ import org.springframework.security.web.authentication.AuthenticationSuccessHand
 import org.springframework.security.web.authentication.HttpStatusEntryPoint;
 import org.springframework.security.oauth2.client.registration.ClientRegistration;
 import org.springframework.security.oauth2.client.registration.ClientRegistrationRepository;
+import org.springframework.security.oauth2.core.endpoint.OAuth2AuthorizationRequest;
+import org.springframework.security.oauth2.client.web.OAuth2AuthorizationRequestResolver;
+import org.springframework.security.oauth2.client.web.OAuth2AuthorizationRequestRedirectFilter;
+import org.springframework.security.oauth2.client.web.DefaultOAuth2AuthorizationRequestResolver;
 import org.springframework.security.oauth2.client.userinfo.OAuth2UserRequest;
 import org.springframework.security.oauth2.client.userinfo.OAuth2UserService;
 import org.springframework.security.oauth2.core.user.OAuth2User;
@@ -82,7 +87,7 @@ import java.util.Set;
  *       {@code -100}), so the responses the chain itself writes — the 401, the
  *       CSRF 403, the {@code /oauth2/authorization/*} and
  *       {@code /login/oauth2/code/*} 302s, the StrictHttpFirewall 400 and an
- *       unknown-registration 500 — carry the app headers too.
+ *       failed-login 302 — carry the app headers too.
  *       {@link SecurityHeadersFilter} also re-adds {@code Cache-Control:
  *       no-store} on the feature's own paths ({@code /api/profile/**},
  *       {@code /api/auth/**}, the two OAuth redirects), the value Spring's header
@@ -216,7 +221,8 @@ public class ProfileSecurityConfig {
             ObjectProvider<OAuth2UserService<OAuth2UserRequest, OAuth2User>> oauth2UserService,
             ProfileSessions sessions,
             ProfileResolver profiles,
-            SessionCookie sessionCookie)
+            SessionCookie sessionCookie,
+            ObjectProvider<ClientIpResolver> clientIpResolver)
             throws Exception {
         http
                 // One owner for the response headers: the app's own SecurityHeadersFilter.
@@ -260,17 +266,22 @@ public class ProfileSecurityConfig {
         // A provider is "off" when no registration exists for it (design §4/§7): with no
         // client-id and secret supplied there is no ClientRegistrationRepository bean, so
         // the login filter is simply not installed — no sign-in offered, not a broken app.
-        if (registrations.getIfAvailable() != null) {
+        ClientRegistrationRepository providers = registrations.getIfAvailable();
+        if (providers != null) {
             OAuth2UserService<OAuth2UserRequest, OAuth2User> idOnly = oauth2UserService.getIfAvailable();
             // The pending authorization request lives here, not in a session (section9-hq
             // #404): the redirect and the callback that returns read the same instance. A
-            // nonce cookie binds each pending request to the browser that started it.
+            // nonce cookie binds each pending request to the browser that started it. A test
+            // context may supply no resolver; then a client is its peer address.
+            ClientIpResolver clients = clientIpResolver.getIfAvailable(() -> new ClientIpResolver(""));
             BoundedAuthorizationRequestRepository authorizationRequests =
-                    new BoundedAuthorizationRequestRepository(sessionCookie.secure());
+                    new BoundedAuthorizationRequestRepository(sessionCookie.secure(),
+                            request -> ClientIpResolver.rateLimitKey(clients.resolve(request)));
             http.oauth2Login(oauth2 -> {
                 oauth2.loginPage(LOGIN_PAGE)
                         .authorizationEndpoint(endpoint ->
-                                endpoint.authorizationRequestRepository(authorizationRequests))
+                                endpoint.authorizationRequestRepository(authorizationRequests)
+                                        .authorizationRequestResolver(knownProvidersOnly(providers)))
                         .tokenEndpoint(token ->
                                 token.accessTokenResponseClient(SignInProviderCalls.tokenClient()))
                         .authorizedClientRepository(new DiscardingAuthorizedClientRepository())
@@ -286,6 +297,32 @@ public class ProfileSecurityConfig {
             });
         }
         return http.build();
+    }
+
+    /**
+     * Starts a login only for a provider that is set up. For any other name the request goes
+     * on through the chain and is answered like every other unknown path.
+     */
+    private static OAuth2AuthorizationRequestResolver knownProvidersOnly(ClientRegistrationRepository providers) {
+        DefaultOAuth2AuthorizationRequestResolver resolver = new DefaultOAuth2AuthorizationRequestResolver(providers);
+        RequestMatcher start = PathPatternRequestMatcher.withDefaults()
+                .matcher(OAuth2AuthorizationRequestRedirectFilter.DEFAULT_AUTHORIZATION_REQUEST_BASE_URI + "/{provider}");
+        return new OAuth2AuthorizationRequestResolver() {
+            @Override
+            public OAuth2AuthorizationRequest resolve(HttpServletRequest request) {
+                String provider = start.matcher(request).getVariables().get("provider");
+                return known(provider) ? resolver.resolve(request) : null;
+            }
+
+            @Override
+            public OAuth2AuthorizationRequest resolve(HttpServletRequest request, String provider) {
+                return known(provider) ? resolver.resolve(request, provider) : null;
+            }
+
+            private boolean known(String provider) {
+                return provider != null && !provider.isBlank() && providers.findByRegistrationId(provider) != null;
+            }
+        };
     }
 
     /**

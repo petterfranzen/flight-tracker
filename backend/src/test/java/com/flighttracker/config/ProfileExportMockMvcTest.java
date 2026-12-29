@@ -8,7 +8,7 @@ import com.flighttracker.profile.ProfileReader;
 import com.flighttracker.profile.ProfileResolver;
 import com.flighttracker.profile.ProfileService;
 import com.flighttracker.profile.ProfileSessions;
-import com.flighttracker.profile.ProfileWriteRateLimiter;
+import com.flighttracker.profile.ProfileRateLimiter;
 import com.flighttracker.profile.SubjectHash;
 import com.flighttracker.repository.FavoriteRepository;
 import com.flighttracker.repository.ProfileRepository;
@@ -30,6 +30,7 @@ import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.mock.web.MockHttpServletResponse;
 import org.springframework.security.oauth2.client.registration.ClientRegistration;
 import org.springframework.security.oauth2.client.registration.ClientRegistrationRepository;
+import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.request.RequestPostProcessor;
 import tools.jackson.databind.JsonNode;
@@ -49,6 +50,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.oidcLogin;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 /**
@@ -86,7 +88,7 @@ class ProfileExportMockMvcTest {
             ProfileResolver.class, SubjectHash.class, ProfileRepository.class, ProfileSessionRepository.class, ProfileSessions.class,
             FavoriteRepository.class,
             WatchedFlightRepository.class, ProfileService.class, ProfileReader.class,
-            ProfileWriteRateLimiter.class})
+            ProfileRateLimiter.class})
     static class MinimalApp {
 
         /** A throwaway SQLite file; the app's own schema.sql runs against it at startup. */
@@ -207,6 +209,17 @@ class ProfileExportMockMvcTest {
                 .doesNotContain(subjectHash.of("google", subject))
                 .doesNotContain("profileId")
                 .doesNotContain("subject");
+    }
+
+    @Test
+    @DirtiesContext(methodMode = DirtiesContext.MethodMode.AFTER_METHOD)
+    void theExportSharesTheProfilesRequestAllowance() throws Exception {
+        for (int i = 0; i < ProfileRateLimiter.MAX_PER_MINUTE; i++) {
+            export();
+        }
+        mvc.perform(get("/api/profile/export").with(signedIn()))
+                .andExpect(status().isTooManyRequests())
+                .andExpect(content().json("{\"error\":\"Too Many Requests\"}"));
     }
 
     @Test
