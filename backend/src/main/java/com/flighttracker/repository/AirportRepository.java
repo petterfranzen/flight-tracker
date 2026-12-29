@@ -90,7 +90,8 @@ public class AirportRepository {
     /**
      * The same airports as {@link #findIcaoCodesMatching}, whole rows. Part of another name counts
      * only when no other airport with an IATA code matches: "Kobe" is not København, but
-     * "Gothenb" is Göteborg.
+     * "Gothenb" is Göteborg. An airport whose only match is an ICAO code that spells the city of
+     * another one is left out, as in {@link #icaoCodeForExactIataOrIcao}.
      */
     public List<Airport> findMatching(String needle) {
         List<Airport> found = findMatching(needle, AirportOtherNames.icaoCodesNamed(needle));
@@ -99,15 +100,23 @@ public class AirportRepository {
     }
 
     private List<Airport> findMatching(String needle, Set<String> otherNamed) {
-        return jdbcClient.sql("SELECT * FROM airport WHERE " + MATCHES)
+        List<Airport> found = jdbcClient.sql("SELECT * FROM airport WHERE " + MATCHES)
                 .param("like", likePattern(needle))
                 .param("otherNamed", otherNamed.isEmpty() ? Set.of("") : otherNamed)
                 .query(AirportRepository::mapRow)
                 .list().stream()
                 .filter(a -> otherNamed.contains(a.icaoCode())
-                        || Stream.of(a.icaoCode(), a.iataCode(), a.name(), a.municipality())
-                        .anyMatch(field -> field != null && AirportOtherNames.contains(field, needle)))
+                        || AirportOtherNames.contains(a.icaoCode(), needle) || namesContain(a, needle))
                 .toList();
+        boolean isCity = found.stream().anyMatch(a -> a.iataCode() != null && needle.equalsIgnoreCase(a.municipality()));
+        return isCity
+                ? found.stream().filter(a -> !needle.equalsIgnoreCase(a.icaoCode()) || namesContain(a, needle)).toList()
+                : found;
+    }
+
+    private static boolean namesContain(Airport a, String needle) {
+        return Stream.of(a.iataCode(), a.name(), a.municipality())
+                .anyMatch(field -> field != null && AirportOtherNames.contains(field, needle));
     }
 
     /** A name with any character outside ASCII is always a candidate; {@link #findMatching} compares it without its accents. */

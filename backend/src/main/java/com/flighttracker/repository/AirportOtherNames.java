@@ -32,10 +32,13 @@ public final class AirportOtherNames {
         return BY_ICAO.getOrDefault(icaoCode, List.of());
     }
 
-    /** ICAO codes of the airports with another name that is the text, or has it as whole words. */
+    /**
+     * ICAO codes of the airports with another name that is the text. The whole name: one word of it
+     * can be another place ("Porto Rico", "Alma-Ata").
+     */
     static Set<String> icaoCodesNamed(String text) {
-        Pattern words = Pattern.compile("(?U)\\b" + Pattern.quote(plainLetters(text)) + "\\b");
-        return icaoCodesWhere(name -> contains(name, text) && words.matcher(plainLetters(name)).find());
+        return icaoCodesWhere(name -> name.length() == text.length() && contains(name, text)
+                || plainLetters(name).equals(text.toLowerCase(Locale.ROOT)));
     }
 
     /** ICAO codes of the airports with another name containing the text, as {@link #contains} has it. */

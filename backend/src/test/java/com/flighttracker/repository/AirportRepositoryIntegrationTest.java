@@ -76,6 +76,22 @@ class AirportRepositoryIntegrationTest {
         assertThat(repository.icaoCodeForExactIataOrIcao("kobe")).isEmpty();
         assertThat(repository.icaoCodeForExactIataOrIcao("rjbe")).contains("RJBE");
         assertThat(repository.icaoCodeForExactIataOrIcao("ukb")).contains("RJBE");
+        for (String text : new String[] {"kobe", "KOBE"}) {
+            assertThat(repository.findIcaoCodesMatching(text)).as(text).containsExactly("RJBE");
+        }
+        assertThat(repository.findIcaoCodesMatching("kob")).containsExactlyInAnyOrder("KOBE", "RJBE");
+    }
+
+    @Test
+    void oneWordOfALongerOtherNameIsNotThatAirport() {
+        insert("TJSJ", "SJU", "Luis Munoz Marin International Airport", "San Juan");
+        insert("LPPR", "OPO", "Francisco de Sá Carneiro Airport", "Porto");
+        insert("EDDM", "MUC", "Munich Airport", "Munich");
+        insert("LFMN", "NCE", "Nice-Côte d'Azur Airport", "Nice");
+        assertThat(repository.findIcaoCodesMatching("porto")).containsExactly("LPPR");
+        assertThat(repository.findIcaoCodesMatching("porto rico")).containsExactly("TJSJ");
+        assertThat(repository.findIcaoCodesMatching("monaco")).containsExactly("LFMN");
+        assertThat(repository.findIcaoCodesMatching("munchen")).containsExactly("EDDM");
     }
 
     @Test

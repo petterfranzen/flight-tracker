@@ -10,7 +10,8 @@ import "../components/Locate.css";
  * (navigator.geolocation, high accuracy) and flies the map there through
  * the FlightMap adapter — which honours prefers-reduced-motion — then marks
  * it with a GL dot (map/userLocation.ts). A second tap follows the position
- * (watchPosition) until a third tap or any pan of the map stops it.
+ * (watchPosition) until a third tap, any pan of the map or a chosen plane or
+ * airport stops it.
  *
  * The position stays in the browser: it is never sent to the backend,
  * logged or stored, and the map view around it is not saved either
@@ -44,6 +45,8 @@ export function mount(root: HTMLElement, map: FlightMap): () => void {
   let phase: Phase = "idle";
   let following = false;
   let denied = false;
+  /** The map went somewhere else while the position was being looked up. */
+  let leftWhileLocating = false;
   let watchId: number | null = null;
   let position: { lat: number; lon: number } | null = null;
   let toastTimer: ReturnType<typeof setTimeout> | null = null;
@@ -123,10 +126,11 @@ export function mount(root: HTMLElement, map: FlightMap): () => void {
       return;
     }
     phase = "locating";
+    leftWhileLocating = false;
     render();
     geo.getCurrentPosition(
       (pos) => {
-        applyPosition(pos.coords.latitude, pos.coords.longitude, true);
+        applyPosition(pos.coords.latitude, pos.coords.longitude, !leftWhileLocating);
         phase = "centred";
         render();
       },
@@ -185,11 +189,17 @@ export function mount(root: HTMLElement, map: FlightMap): () => void {
   }
 
   // Any pan of the map ends following — the user is looking somewhere else.
-  map.onUserMoveStart(() => {
+  // So does a chosen plane or airport, which the map flies to.
+  function lookElsewhere(): void {
     if (following) {
       stopFollowing();
       render();
     }
+  }
+  map.onUserMoveStart(lookElsewhere);
+  map.onFlyTo(() => {
+    leftWhileLocating = true;
+    lookElsewhere();
   });
 
   render();

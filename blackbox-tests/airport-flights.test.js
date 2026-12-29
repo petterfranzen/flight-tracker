@@ -46,7 +46,7 @@ test("GET /api/airports/search finds an airport by code and by name", async () =
 });
 
 test("GET /api/airports/search knows other common names, and letters without accents", async () => {
-  for (const [q, code] of [["Gothenburg", "GOT"], ["goteborg", "GOT"], ["Copenhagen", "CPH"], ["Munich", "MUC"], ["München", "MUC"], ["münch", "MUC"], ["Zurich", "ZRH"]]) {
+  for (const [q, code] of [["Gothenburg", "GOT"], ["goteborg", "GOT"], ["Copenhagen", "CPH"], ["Munich", "MUC"], ["München", "MUC"], ["münch", "MUC"], ["Monaco", "NCE"], ["Zurich", "ZRH"]]) {
     const found = await (await fetch(apiUrl(`/api/airports/search?q=${encodeURIComponent(q)}`))).json();
     assert.deepEqual(found.map((a) => a.iataCode), [code], q);
   }

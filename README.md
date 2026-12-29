@@ -118,8 +118,9 @@ client, then a 429). Letters match without their accents ("Malmo"), and other
 common names of a city ("Gothenburg", "München") come from our own short list,
 `backend/src/main/resources/airport-other-names.tsv`; add a missing name there.
 A text that is both an ICAO code and another airport's city ("Kobe", "Palu") is
-the city. Choosing the airport from the search also moves the map there;
-clicking one on the map leaves the map where it is. The sheet has **Departures** and **Arrivals**: the
+the city. Choosing the airport from the search also moves the map there and, like
+choosing a plane, ends following your own location; clicking an airport on the
+map leaves the map where it is. The sheet has **Departures** and **Arrivals**: the
 flights the tracker sees right now whose route it knows, not the airport's
 timetable. `GET /api/airports/flights?code=<IATA or ICAO>` serves them
 (`AirportFlightsService`) from the in-memory live state and the routes already
