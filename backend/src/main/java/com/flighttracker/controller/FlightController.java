@@ -2,6 +2,7 @@ package com.flighttracker.controller;
 
 import com.flighttracker.dto.Bounds;
 import com.flighttracker.dto.ClusterPoint;
+import com.flighttracker.dto.LiveFlight;
 import com.flighttracker.dto.LiveMarker;
 import com.flighttracker.dto.LiveOverview;
 import com.flighttracker.dto.TrackStatus;
@@ -222,7 +223,8 @@ public class FlightController {
      * when given, it takes over from `q` entirely rather than combining
      * with it (the two are presented as distinct search modes in the UI,
      * not one merged query). See LiveFlightSearch.byCallsign and
-     * byAirport for ranking/matching details.
+     * byAirport for ranking/matching details. Either way each result carries
+     * the route already known for its callsign, if any; nothing calls out.
      *
      * No LIKE-pattern escaping needed any more (a literal `%`/`_`/`\`
      * typed by the user used to need escaping before this reached SQL) —
@@ -231,8 +233,8 @@ public class FlightController {
      * no special casing.
      */
     @GetMapping("/search")
-    public List<FlightPosition> search(@RequestParam(required = false) String q,
-                                        @RequestParam(required = false) String airport) {
+    public List<LiveFlight> search(@RequestParam(required = false) String q,
+                                    @RequestParam(required = false) String airport) {
         Cutoffs c = Cutoffs.at(Instant.now());
         String trimmedAirport = searchText(airport);
         if (!trimmedAirport.isEmpty()) {

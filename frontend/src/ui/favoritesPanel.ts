@@ -81,7 +81,7 @@ export function mount(root: HTMLElement, store: AppStore): () => void {
         try {
           const [originMatches, destinationMatches] = await Promise.all([searchFlightsByAirport(r.origin), searchFlightsByAirport(r.destination)]);
           const destinationIcaos = new Set(destinationMatches.map((p) => p.icao24));
-          const match = originMatches.find((p) => destinationIcaos.has(p.icao24)) ?? null;
+          const match: FlightPosition | null = originMatches.find((p) => destinationIcaos.has(p.icao24)) ?? null;
           return [key, match] as const;
         } catch {
           return [key, null] as const;

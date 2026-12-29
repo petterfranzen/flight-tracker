@@ -1,8 +1,12 @@
 package com.flighttracker.controller;
 
+import com.flighttracker.dto.AirportFlights;
 import com.flighttracker.dto.AirportInfo;
 import com.flighttracker.model.Airport;
 import com.flighttracker.repository.AirportRepository;
+import com.flighttracker.service.live.AirportFlightsRateLimiter;
+import com.flighttracker.service.live.AirportFlightsService;
+import jakarta.servlet.http.HttpServletRequest;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -10,6 +14,9 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.server.ResponseStatusException;
+
+import java.time.Duration;
+import java.util.Optional;
 
 /**
  * Was AirportGatesController. It also served /api/airports/gates, which
@@ -27,13 +34,18 @@ import org.springframework.web.server.ResponseStatusException;
 @RequestMapping("/api/airports")
 public class AirportController {
 
-    /** The longest {@code code} /info looks up; an IATA code is 3 letters. */
+    /** The longest {@code code} looked up; an IATA code is 3 letters. */
     static final int MAX_CODE_LENGTH = 8;
 
     private final AirportRepository airportRepository;
+    private final AirportFlightsService airportFlights;
+    private final AirportFlightsRateLimiter flightsLimiter;
 
-    public AirportController(AirportRepository airportRepository) {
+    public AirportController(AirportRepository airportRepository, AirportFlightsService airportFlights,
+                             AirportFlightsRateLimiter flightsLimiter) {
         this.airportRepository = airportRepository;
+        this.airportFlights = airportFlights;
+        this.flightsLimiter = flightsLimiter;
     }
 
     /**
@@ -47,13 +59,34 @@ public class AirportController {
      */
     @GetMapping("/info")
     public ResponseEntity<AirportInfo> info(@RequestParam String code) {
-        if (code.length() > MAX_CODE_LENGTH) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "code is too long");
-        }
+        requireShortCode(code);
         return airportRepository.findByIataCode(code)
                 .map(AirportController::toInfo)
                 .map(ResponseEntity::ok)
                 .orElseGet(() -> ResponseEntity.notFound().build());
+    }
+
+    /**
+     * The tracked flights to and from one airport (IATA or ICAO code), for the airport sheet: live
+     * state and routes already in memory, no upstream call, one airport's answer cached for a few
+     * seconds. 404 and 400 as for /info; over {@value AirportFlightsRateLimiter#MAX_PER_HOUR} an
+     * hour per client it is a 429 with {@code Retry-After}, before any lookup.
+     */
+    @GetMapping("/flights")
+    public ResponseEntity<AirportFlights> flights(@RequestParam String code, HttpServletRequest request) {
+        requireShortCode(code);
+        Optional<Duration> retryAfter = flightsLimiter.tryAcquire(request);
+        if (retryAfter.isPresent()) {
+            long seconds = Math.max(1, retryAfter.get().toSeconds());
+            return ResponseEntity.status(HttpStatus.TOO_MANY_REQUESTS).header("Retry-After", String.valueOf(seconds)).build();
+        }
+        return ResponseEntity.of(airportFlights.forAirport(code));
+    }
+
+    private static void requireShortCode(String code) {
+        if (code.length() > MAX_CODE_LENGTH) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "code is too long");
+        }
     }
 
     private static AirportInfo toInfo(Airport a) {

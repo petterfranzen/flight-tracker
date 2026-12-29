@@ -1,5 +1,5 @@
 import type { Units } from "../units";
-import type { AircraftDossier, AirportInfo, AirportSelection, LiveMarker, SelectedPosition, TrackStatus } from "../types/flight";
+import type { AircraftDossier, AirportFlights, AirportInfo, AirportSelection, LiveMarker, SelectedPosition, TrackStatus } from "../types/flight";
 import type { FavoriteAircraft, FavoriteRoute } from "../favorites";
 import type { WatchedFlight } from "../watchlist";
 import type { ScheduledFlight } from "../api/flightApi";
@@ -50,6 +50,8 @@ export interface AppState extends Record<string, unknown> {
 
   airportDossier: AirportSelection | null;
   airportInfo: AirportInfo | null;
+  /** The open airport's tracked flights (selection/airportFlights.ts): null while loading, "failed" when there is nothing to show. */
+  airportFlights: AirportFlights | "failed" | null;
 
   favoriteRoutes: FavoriteRoute[];
   favoriteAircraft: FavoriteAircraft[];

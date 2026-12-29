@@ -1,4 +1,4 @@
-import type { AircraftDossier, AirportInfo, AircraftUsage, Bounds, ClusterPoint, FlightPosition, LiveMarker, LiveOverview, PollingStatus, TrackStatus } from "../types/flight";
+import type { AircraftDossier, AirportFlights, AirportInfo, AircraftUsage, Bounds, ClusterPoint, FlightPosition, LiveFlight, LiveMarker, LiveOverview, PollingStatus, TrackStatus } from "../types/flight";
 import { clusterMockFleet, filterByBounds, getMockFleet, getMockPlaneCount } from "./mockFleet";
 import { request } from "./reachability";
 
@@ -120,7 +120,7 @@ export async function fetchLiveCount(active = true): Promise<number> {
  * Search-box autocomplete: live aircraft whose callsign matches `query`
  * (server ranks prefix matches first — see FlightController.search).
  */
-export async function searchFlights(query: string): Promise<FlightPosition[]> {
+export async function searchFlights(query: string): Promise<LiveFlight[]> {
   return getJson({ url: `/api/flights/search?q=${encodeURIComponent(query)}`, what: "flight search" });
 }
 
@@ -129,7 +129,7 @@ export async function searchFlights(query: string): Promise<FlightPosition[]> {
  * aircraft whose origin OR destination airport matches `query` (name,
  * IATA code, ICAO code, or city — see FlightController.search).
  */
-export async function searchFlightsByAirport(query: string): Promise<FlightPosition[]> {
+export async function searchFlightsByAirport(query: string): Promise<LiveFlight[]> {
   return getJson({ url: `/api/flights/search?airport=${encodeURIComponent(query)}`, what: "flight airport search" });
 }
 
@@ -214,6 +214,11 @@ export async function restartPolling(): Promise<RestartOutcome> {
  */
 export async function fetchAirportInfo(code: string): Promise<AirportInfo | null> {
   return getJsonOrNull({ url: `/api/airports/info?code=${encodeURIComponent(code)}`, what: "airport info fetch" });
+}
+
+/** The tracked flights to and from one airport; null when the server does not know the code. */
+export async function fetchAirportFlights(code: string): Promise<AirportFlights | null> {
+  return getJsonOrNull({ url: `/api/airports/flights?code=${encodeURIComponent(code)}`, what: "airport flights fetch" });
 }
 
 /** One row of a Swedavia board (ScheduleController); `icao24` is set once the flight is airborne in live state. */
