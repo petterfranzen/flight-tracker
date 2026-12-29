@@ -1,0 +1,37 @@
+# The type names adsbdb gave for 176 airline planes in the air on 2026-12-29, by the variant a person would ask for.
+# AircraftTypesTest: a variant finds all the names on its lines and no other name in this file. "-": names no variant here means.
+737-800	Boeing 737-800; Boeing 737NG 800/W; Boeing 737NG 823/W; Boeing 737NG 846/W; Boeing 737NG 84PBCF/W; Boeing 737NG 85C/W; Boeing 737NG 85N/W; Boeing 737NG 86J/W; Boeing 737NG 86N/W; Boeing 737NG 86Q/W; Boeing 737NG 87L/W; Boeing 737NG 881/W; Boeing 737NG 890/W; Boeing 737NG 8B6/W; Boeing 737NG 8EH/W; Boeing 737NG 8F2/W; Boeing 737NG 8FE/W; Boeing 737NG 8H6/W; Boeing 737NG 8HG/W; Boeing 737NG 8K2/W; Boeing 737NG 8SH/W; Boeing 737NG 8U3/W; Boeing 737NG 8V3/W
+737-700	Boeing 737NG 7CT/W; Boeing 737NG 7H4/W
+737-900ER	Boeing 737-9GPER
+737 MAX 8	Boeing 737-8; Boeing 737MAX 8
+737 MAX 9	Boeing 737-9; Boeing 737MAX 9
+747-400	Boeing 747 409F
+747-8	Boeing 747 8F
+757-200	Boeing 757 223PCF/W
+767-300	Boeing 767 300F; Boeing 767 304ERBDSF; Boeing 767 323ERBCF/W; Boeing 767 3S2F
+767-300ER	Boeing 767 304ERBDSF; Boeing 767 323ERBCF/W
+777-200ER	Boeing 777 236ER
+777F	Boeing 777 F1H
+777-300ER	Boeing 777 300ER; Boeing 777 32WER; Boeing 777 333ER; Boeing 777 367ER
+787-8	Boeing 787 8
+787-9	Boeing 787 9
+787-10	Boeing 787 10; Boeing 787-10
+A300-600	Airbus A300 F4-622R
+A319-100	Airbus A319 112
+A320-200	Airbus A320 211; Airbus A320 214; Airbus A320 214SL; Airbus A320 232; Airbus A320 232SL; Airbus A320-214; Airbus A320-232
+A320neo	Airbus A320 251NSL; Airbus A320 271NSL; Airbus A320 272NSL; Airbus A320-271N
+A321-200	Airbus A321 211; Airbus A321 213SL; Airbus A321 231; Airbus A321 231(P2F); Airbus A321 231SL
+A321neo	Airbus A321 251NSL; Airbus A321 253NXSL; Airbus A321 271NSL; Airbus A321 271NXSL; Airbus A321-251NX; Airbus A321-271NX
+A330-200	Airbus A330 223
+A330-300	Airbus A330 302; Airbus A330 323X; Airbus A330 343E
+A350-900	Airbus A350 941; Airbus A350-941
+A380	Airbus A380 861
+E145	Embraer ERJ-145 LR
+E175	Embraer EMB-175 LL; Embraer EMB-175 LR; Embraer EMB-175 SU
+E190	Embraer EMB-190 LR
+E195	Embraer EMB-195 LR
+CRJ-700	Bombardier CRJ 700 702ER NG
+CRJ-900	Bombardier CRJ 900 LR NG
+Dash 8	Bombardier DHC-8 402 NG
+ATR 72	Avions de Transport Regional ATR 72 600
+-	Airbus Helicopters MBB-BK 117 D-2 (H145); Bombardier Global 6000; Cessna 172S; Cessna 182T; Comac ARJ-21-700; Embraer Phenom 300; Piper PA-28-181; Textron Aviation Citation Latitude

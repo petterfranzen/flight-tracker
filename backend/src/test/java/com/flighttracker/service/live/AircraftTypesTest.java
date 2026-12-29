@@ -1,8 +1,20 @@
 package com.flighttracker.service.live;
 
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
+import org.springframework.core.io.ClassPathResource;
+
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.stream.Collectors;
+import java.util.stream.Stream;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -29,6 +41,12 @@ class AircraftTypesTest {
             max 8,           Boeing 737-8 MAX
             B38M,            Boeing 737-8200
             B738,            Boeing 737-86N
+            B738,            Boeing 737NG 8AS/W
+            B739,            Boeing 737NG 924/ER/W
+            737-900ER,       Boeing 737NG 924/ER/W
+            737-700,         Boeing 737NG 76N/W
+            737NG,           Boeing 737NG 8AS/W
+            737NG,           Boeing 737 7H4
             B77W,            Boeing 777 3DZER
             320,             Airbus Industrie A320-251N
             Airbus A320,     Airbus Industrie A320-251N
@@ -64,6 +82,10 @@ class AircraftTypesTest {
             737,        Boeing 747 436
             737 MAX,    Boeing 737-86N
             B738,       Boeing 737-8200
+            B738,       Boeing 737NG 76N/W
+            737 MAX,    Boeing 737NG 8AS/W
+            737NG,      Boeing 737MAX 8
+            737NG,      Boeing 737-8200
             B738,       Boeing 737 7H4
             A320neo,    Airbus A320 214
             A320,       Airbus A321 231
@@ -163,6 +185,26 @@ class AircraftTypesTest {
             """)
     void aVariantIsNotItsSister(String text, String model) {
         assertThat(matches(text, model)).isFalse();
+    }
+
+    /** The names adsbdb really gives (adsbdb-type-names.tsv), so the spellings here aren't guesses. */
+    @ParameterizedTest
+    @MethodSource("variantsInTheField")
+    void aVariantFindsAllItsNamesInTheField_andNoneOfItsSisters(String variant, Set<String> own, Set<String> all) {
+        for (String text : List.of(variant, variant.replace('-', ' '), AircraftTypes.compact(variant))) {
+            assertThat(all.stream().filter(model -> matches(text, model))).as(text).containsExactlyInAnyOrderElementsOf(own);
+        }
+    }
+
+    static Stream<Arguments> variantsInTheField() throws IOException {
+        Map<String, Set<String>> byVariant = new LinkedHashMap<>();
+        for (String line : new ClassPathResource("adsbdb-type-names.tsv").getContentAsString(StandardCharsets.UTF_8).lines().toList()) {
+            if (line.startsWith("#")) continue;
+            String[] cells = line.split("\t");
+            byVariant.put(cells[0], Set.of(cells[1].split("; ")));
+        }
+        Set<String> all = byVariant.values().stream().flatMap(Set::stream).collect(Collectors.toSet());
+        return byVariant.entrySet().stream().filter(e -> !e.getKey().equals("-")).map(e -> Arguments.of(e.getKey(), e.getValue(), all));
     }
 
     /** "200" would be half of all planes, and is far more often the number of a flight. */

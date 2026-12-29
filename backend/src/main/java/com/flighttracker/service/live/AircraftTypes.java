@@ -36,7 +36,8 @@ final class AircraftTypes {
      * people write: a "737-800" is "737 8JP", a "777-300ER" is "777 31HER". The "00" may be half typed.
      */
     private static final String CUSTOMER = "[A-Z0-9]{2}";
-    private static final String REST = "[A-Z]{0,3}(?![A-Z0-9])";
+    /** What may follow it: "ER", "F", or a conversion, as in "767 304ERBDSF". */
+    private static final String REST = "[A-Z]{0,6}(?![A-Z0-9])";
 
     /** The first that matches the whole text counts. */
     private static final List<Rule> RULES = List.of(
@@ -54,6 +55,7 @@ final class AircraftTypes {
             new Rule("B?737(?:MAX)?8200|MAX8200", m -> "737 ?(?:MAX ?)?8 ?200"),
             new Rule("B?73710", m -> maxOf("10")),
             new Rule("B?737MAX(7|8|9|10)|B3([789])M|MAX(7|8|9|10)", m -> maxOf(firstGroup(m))),
+            new Rule("B?737NG", m -> "737 ?[6-9]\\w\\w(?:ER|\\b)"),
             // "737 86N": a customer's two characters after the variant; "737 8200" is a MAX. B737 is any 737.
             new Rule("B73([1-689])", m -> "737 ?" + m.group(1) + "\\w\\w(?:ER|\\b)"),
             new Rule("B?777200?F", m -> "777 ?(?:F|2" + CUSTOMER + "F)"),
@@ -80,6 +82,8 @@ final class AircraftTypes {
             new Rule("220|3[1-8]0|318|319|321", m -> "A?" + m.group()));
 
     private static final Pattern MAKER_IN_FRONT = Pattern.compile("^(?:AIRBUS|BOEING|EMBRAER)(?=\\w*\\d|DREAMLINER|JUMBO|SUPERJUMBO)");
+    /** adsbdb writes the generation into the family: "737NG 8AS/W". The variant after it says as much. */
+    private static final Pattern NEXT_GENERATION = Pattern.compile("(?<=\\b737) ?NG(?= \\d)");
     private static final Pattern NOT_ALPHANUMERIC = Pattern.compile("[^A-Z0-9]+");
 
     private AircraftTypes() {
@@ -171,6 +175,7 @@ final class AircraftTypes {
     }
 
     private static String words(String model) {
-        return NOT_ALPHANUMERIC.matcher(model.toUpperCase(Locale.ROOT)).replaceAll(" ");
+        String words = NOT_ALPHANUMERIC.matcher(model.toUpperCase(Locale.ROOT)).replaceAll(" ");
+        return NEXT_GENERATION.matcher(words).replaceAll("");
     }
 }
