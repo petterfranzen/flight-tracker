@@ -228,7 +228,7 @@
 
   /* Three suggestions and the top of the next; the rest scrolls, so the whole
      form stays in view beside an open legend. */
-  .flight-search-form > .flight-search-results { max-height: 170px; }
+  .flight-search-form > .flight-search-results { max-height: 164px; }
 
   /* One height for every field and for Search (#553), and a 32px hit area
      for Search and the remove buttons (a pointer target, not the phone's 44px). */
