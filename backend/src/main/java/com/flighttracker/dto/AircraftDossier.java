@@ -24,9 +24,9 @@ import java.time.Instant;
  *    destination airport, divided by current groundspeed. Null whenever
  *    any input is missing or the estimate wouldn't be meaningful —
  *    aircraft already on the ground, destination coordinates unknown (no
- *    route at all for this callsign, or a destination code neither adsbdb
- *    nor the local airport reference table — see AirportLookupService —
- *    has coordinates for), or groundspeed too low to divide by sanely.
+ *    route at all for this callsign, or a destination code the local
+ *    airport reference table — see AirportLookupService — has no
+ *    coordinates for), or groundspeed too low to divide by sanely.
  *  - cruisingAltitudeM: highest altitude reached so far in the current leg
  *    (see FlightPositionRepository.findMaxAltitudeSince). Still meaningful
  *    after landing (that flight's peak); null only if there's no airborne
@@ -52,8 +52,7 @@ import java.time.Instant;
  * backfilled onto that aircraft once — see AircraftController.
  * resolveAirport. originAirportIata/destinationAirportIata come from that
  * same live lookup; Aircraft has nowhere to persist an IATA code at all
- * (adsbdb and OpenSky's fallback route lookup both only ever return the
- * ICAO code), so these are always resolved fresh, never cached.
+ * (a Route only carries the ICAO code), so these are always resolved fresh, never cached.
  */
 public record AircraftDossier(
         String icao24,

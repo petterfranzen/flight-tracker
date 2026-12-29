@@ -129,7 +129,7 @@ class EstimatorAgentTest {
         LiveAircraft a = new LiveAircraft(1L, "abc123", "SAS123", observedAt, 0.0, 0.0,
                 10_000.0, 200.0, 90.0, 0.0, false, "opensky", null, 5.0, 5.0, NOW.minusSeconds(30), null);
         givenLive(a);
-        when(routeService.cached("SAS123")).thenReturn(Optional.of(routeTo(0.0, 90.0))); // far east, won't clip
+        when(routeService.routeFor(any(), eq("SAS123"))).thenReturn(Optional.of(routeTo(0.0, 90.0))); // far east, won't clip
 
         newAgent().refresh();
 
@@ -166,7 +166,7 @@ class EstimatorAgentTest {
     void eligibleAndStaleEstimateAircraft_bothWrittenWithCorrectValues() {
         Instant observedAt = NOW.minus(Duration.ofHours(1));
         givenLive(airborne("abc123", 0.0, 0.0, observedAt), onGround("def456", observedAt));
-        when(routeService.cached("SAS123")).thenReturn(Optional.of(routeTo(0.0, 90.0)));
+        when(routeService.routeFor(any(), eq("SAS123"))).thenReturn(Optional.of(routeTo(0.0, 90.0)));
         when(liveStateStore.icao24sWithEstimate()).thenReturn(Set.of("def456"));
 
         newAgent().refresh();
@@ -227,7 +227,7 @@ class EstimatorAgentTest {
 
     private void assertDeadReckoned(LiveAircraft a) {
         givenLive(a);
-        when(routeService.cached("SAS123")).thenReturn(Optional.of(routeTo(0.0, 90.0)));
+        when(routeService.routeFor(any(), eq("SAS123"))).thenReturn(Optional.of(routeTo(0.0, 90.0)));
 
         newAgent().refresh();
 

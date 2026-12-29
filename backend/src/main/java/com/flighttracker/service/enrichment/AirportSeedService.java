@@ -2,6 +2,7 @@ package com.flighttracker.service.enrichment;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.core.io.ClassPathResource;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.scheduling.annotation.Scheduled;
@@ -20,9 +21,8 @@ import java.util.List;
  * mirror) CSV extract — every real large/medium/small airport with a
  * 4-letter ICAO code, trimmed to just the columns this app uses (~10k
  * rows, ~680KB). Static reference data, not a live per-request API call:
- * adsbdb has no standalone "look up this code" endpoint (only ever
- * returns a name as part of a resolved route), so this exists purely to
- * backfill the gap — see AirportLookupService.
+ * route sources only give airport codes, so names and coordinates come
+ * from here — see AirportLookupService and CallsignRouteService.
  *
  * Re-applied on a schedule (RESYNC_INTERVAL_MS), not just once at
  * startup: an ICAO/IATA designation or airport name essentially never
@@ -54,9 +54,11 @@ public class AirportSeedService {
     private static final long RESYNC_INTERVAL_MS = 24 * 60 * 60 * 1000L;
 
     private final JdbcTemplate jdbcTemplate;
+    private final ApplicationEventPublisher events;
 
-    public AirportSeedService(JdbcTemplate jdbcTemplate) {
+    public AirportSeedService(JdbcTemplate jdbcTemplate, ApplicationEventPublisher events) {
         this.jdbcTemplate = jdbcTemplate;
+        this.events = events;
     }
 
     @Scheduled(initialDelay = 0, fixedRate = RESYNC_INTERVAL_MS)
@@ -81,6 +83,7 @@ public class AirportSeedService {
                 """,
                 rows);
         log.info("Synced airport reference table: {} rows", rows.size());
+        events.publishEvent(new AirportsSyncedEvent());
     }
 
     private List<Object[]> readTsv() {

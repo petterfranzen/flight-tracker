@@ -32,7 +32,7 @@ class AircraftEnrichmentServiceRouteTest {
 
     @Test
     void callsignRouteWinsAndOpenSkyIsNotAsked() {
-        when(callsignRoutes.resolve("KLM1111")).thenReturn(Optional.of(AMS_ARN));
+        when(callsignRoutes.routeFor("48415e", "KLM1111")).thenReturn(Optional.of(AMS_ARN));
 
         assertThat(service.routeFor("48415e", "KLM1111", NOW.minusSeconds(3600))).contains(AMS_ARN);
         verify(flightsClient, never()).fetchRoute(any(), any());
@@ -40,7 +40,7 @@ class AircraftEnrichmentServiceRouteTest {
 
     @Test
     void fallbackIsAskedForTheCurrentLegAndCachedPerLeg() {
-        when(callsignRoutes.resolve(any())).thenReturn(Optional.empty());
+        when(callsignRoutes.routeFor(any(), any())).thenReturn(Optional.empty());
         when(airportLookup.lookup(any())).thenReturn(Optional.empty());
         Instant leg1 = NOW.minusSeconds(7200);
         when(flightsClient.fetchRoute("48415e", leg1)).thenReturn(Optional.of(Optional.of(AMS_CDG)));
@@ -59,7 +59,7 @@ class AircraftEnrichmentServiceRouteTest {
 
     @Test
     void noLegStartMeansNoFallbackGuess() {
-        when(callsignRoutes.resolve(any())).thenReturn(Optional.empty());
+        when(callsignRoutes.routeFor(any(), any())).thenReturn(Optional.empty());
 
         assertThat(service.routeFor("48415e", null, null)).isEmpty();
         verify(flightsClient, never()).fetchRoute(any(), any());

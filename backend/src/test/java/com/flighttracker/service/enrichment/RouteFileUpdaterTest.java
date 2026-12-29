@@ -1,0 +1,186 @@
+package com.flighttracker.service.enrichment;
+
+import com.sun.net.httpserver.HttpServer;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+import java.io.IOException;
+import java.net.InetAddress;
+import java.net.InetSocketAddress;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.time.Clock;
+import java.time.Duration;
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.List;
+import java.util.stream.IntStream;
+import java.util.stream.Stream;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
+
+/** Fetching the routes file politely, and never losing working routes to a bad one. */
+class RouteFileUpdaterTest {
+
+    private static final Instant NOW = Instant.parse("2026-10-01T12:00:00Z");
+    private static final String MODIFIED = "Thu, 01 Oct 2026 03:00:00 GMT";
+    private static final byte[] TEN = file(10);
+
+    @TempDir
+    Path dir;
+    private final CallsignRouteService routes = new CallsignRouteService(null, null);
+    private final Clock clock = mock(Clock.class);
+    /** The If-Modified-Since of each request, or "none". */
+    private final List<String> requests = new ArrayList<>();
+    private HttpServer server;
+    private volatile int status = 200;
+    private volatile byte[] body = TEN;
+
+    @BeforeEach
+    void setUp() throws IOException {
+        now(Duration.ZERO);
+        server = HttpServer.create(new InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0);
+        server.createContext("/", exchange -> {
+            String since = exchange.getRequestHeaders().getFirst("If-Modified-Since");
+            requests.add(since == null ? "none" : since);
+            exchange.getResponseHeaders().set("Last-Modified", MODIFIED);
+            if (status == 200) {
+                exchange.sendResponseHeaders(200, body.length);
+                exchange.getResponseBody().write(body);
+            } else {
+                exchange.sendResponseHeaders(status, -1);
+            }
+            exchange.close();
+        });
+        server.start();
+    }
+
+    @AfterEach
+    void tearDown() {
+        server.stop(0);
+    }
+
+    private static byte[] file(int routes) {
+        return RouteFiles.of(IntStream.range(0, routes).mapToObj(i -> "SAS" + i + " ESSA-EGLL").toArray(String[]::new));
+    }
+
+    private void now(Duration sinceStart) {
+        when(clock.instant()).thenReturn(NOW.plus(sinceStart));
+        when(clock.millis()).thenReturn(NOW.plus(sinceStart).toEpochMilli());
+    }
+
+    private RouteFileUpdater updater(boolean download) {
+        return new RouteFileUpdater(routes, clock, dir.resolve("ft.db").toString(),
+                "http://127.0.0.1:" + server.getAddress().getPort() + "/routes.csv.gz", download, 5);
+    }
+
+    private Path saved() {
+        return dir.resolve(RouteFileUpdater.FILE_NAME);
+    }
+
+    private void tickAt(RouteFileUpdater updater, Duration sinceStart) {
+        now(sinceStart);
+        updater.tick();
+    }
+
+    @Test
+    void firstRun_downloadsUsesAndSavesTheFile() throws IOException {
+        updater(true).tick();
+
+        assertThat(routes.size()).isEqualTo(10);
+        assertThat(Files.readAllBytes(saved())).isEqualTo(TEN);
+        try (Stream<Path> files = Files.list(dir)) {
+            assertThat(files).containsExactly(saved());
+        }
+        assertThat(requests).containsExactly("none");
+    }
+
+    @Test
+    void asksOnceADay_andOnlyForANewerFile() {
+        RouteFileUpdater updater = updater(true);
+        updater.tick();
+        status = 304;
+
+        tickAt(updater, Duration.ofHours(23));
+        assertThat(requests).hasSize(1);
+
+        tickAt(updater, Duration.ofHours(24));
+        assertThat(requests).containsExactly("none", MODIFIED);
+        assertThat(routes.size()).isEqualTo(10);
+
+        tickAt(updater, Duration.ofHours(47));
+        assertThat(requests).hasSize(2);
+    }
+
+    @Test
+    void aNewFile_replacesTheOldOne() throws IOException {
+        RouteFileUpdater updater = updater(true);
+        updater.tick();
+        body = file(12);
+
+        tickAt(updater, Duration.ofHours(24));
+
+        assertThat(routes.size()).isEqualTo(12);
+        assertThat(Files.readAllBytes(saved())).isEqualTo(body);
+    }
+
+    @Test
+    void anUnreachableSource_keepsTheRoutesAndIsAskedAgainInAnHour() {
+        RouteFileUpdater updater = updater(true);
+        updater.tick();
+        status = 503;
+
+        tickAt(updater, Duration.ofHours(24));
+        assertThat(routes.size()).isEqualTo(10);
+        tickAt(updater, Duration.ofHours(24).plusMinutes(59));
+        assertThat(requests).hasSize(2);
+        tickAt(updater, Duration.ofHours(25));
+        assertThat(requests).hasSize(3);
+    }
+
+    @Test
+    void aBrokenOrShrunkenFile_isNotTakenIntoUseOrAskedForAgainSoon() throws IOException {
+        RouteFileUpdater updater = updater(true);
+        updater.tick();
+        byte[][] bad = {
+                Arrays.copyOf(TEN, TEN.length - 9),                              // cut short
+                RouteFiles.gzip("something else"),                               // not a routes file
+                file(4),                                                         // under the minimum
+                file(7),                                                         // under 80% of the current ten
+                RouteFiles.gzip(RouteBook.HEADER + "\n" + "SAS1,,,,ESSA-EGLL\n".repeat(10) + "junk\n"),
+        };
+        for (int i = 0; i < bad.length; i++) {
+            body = bad[i];
+            tickAt(updater, Duration.ofDays(i + 1));
+            assertThat(requests).hasSize(i + 2);
+            assertThat(routes.size()).as("bad file %d", i).isEqualTo(10);
+            assertThat(Files.readAllBytes(saved())).isEqualTo(TEN);
+            tickAt(updater, Duration.ofDays(i + 1).plusHours(2));
+            assertThat(requests).hasSize(i + 2);
+        }
+    }
+
+    @Test
+    void aRestart_usesTheSavedCopyWithoutTheNetwork() throws IOException {
+        Files.write(saved(), TEN);
+        updater(false).tick();
+
+        assertThat(routes.size()).isEqualTo(10);
+        assertThat(requests).isEmpty();
+    }
+
+    @Test
+    void aBrokenSavedCopy_isReplacedWhateverItsDate() throws IOException {
+        Files.write(saved(), new byte[]{1, 2, 3});
+        updater(true).tick();
+
+        assertThat(requests).containsExactly("none");
+        assertThat(routes.size()).isEqualTo(10);
+        assertThat(Files.readAllBytes(saved())).isEqualTo(TEN);
+    }
+}

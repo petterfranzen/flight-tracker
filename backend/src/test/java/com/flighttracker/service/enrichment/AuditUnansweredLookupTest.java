@@ -45,7 +45,7 @@ class AuditUnansweredLookupTest {
         try (StubHttpServer stub = new StubHttpServer()) {
             stub.reply(500, "{}");
 
-            service(stub).enrichSynchronously("4ac9e5", "SAS123");
+            service(stub).enrichSynchronously("4ac9e5");
 
             verify(repo, never()).updateEnrichment(anyString(), any(), any());
         }
@@ -56,7 +56,7 @@ class AuditUnansweredLookupTest {
         try (StubHttpServer stub = new StubHttpServer()) {
             stub.reply(429, "{}");
 
-            service(stub).enrichSynchronously("4ac9e5", "SAS123");
+            service(stub).enrichSynchronously("4ac9e5");
 
             verify(repo, never()).updateEnrichment(anyString(), any(), any());
         }
@@ -67,7 +67,7 @@ class AuditUnansweredLookupTest {
         try (StubHttpServer stub = new StubHttpServer()) {
             stub.reply(404, "{\"response\":\"unknown aircraft\"}");
 
-            service(stub).enrichSynchronously("4ac9e5", "SAS123");
+            service(stub).enrichSynchronously("4ac9e5");
 
             verify(repo).updateEnrichment(eq("4ac9e5"), isNull(), eq(NOW));
         }
@@ -90,7 +90,7 @@ class AuditUnansweredLookupTest {
                             null, null, null, null, null, null, null, null, null)));
 
             CallsignRouteService callsignRoutes = mock(CallsignRouteService.class);
-            when(callsignRoutes.resolve(any())).thenReturn(Optional.empty());
+            when(callsignRoutes.routeFor(any(), any())).thenReturn(Optional.empty());
             AirportLookupService airportLookup = mock(AirportLookupService.class);
             when(airportLookup.lookup(any())).thenReturn(Optional.empty());
 

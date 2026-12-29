@@ -8,10 +8,9 @@ import java.util.Optional;
 
 /**
  * Looks up an airport's name/coordinates by ICAO code from the local
- * `airport` reference table (seeded once by AirportSeedService). Exists to
- * backfill the gap left by adsbdb, which only ever returns a name as part
- * of a resolved flight-route — a route resolved via OpenSkyFlightsClient's
- * fallback (bare codes only) previously had no way to get a name at all.
+ * `airport` reference table (seeded once by AirportSeedService). A route
+ * resolved via OpenSkyFlightsClient's fallback has bare codes only, and gets
+ * its names from here.
  * Not a live external call: this is a local, static reference table, so
  * there's no failure mode here worth an Optional-swallowing try/catch the
  * way the real HTTP clients in this package need.

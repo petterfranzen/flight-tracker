@@ -172,8 +172,10 @@ CREATE TABLE IF NOT EXISTS app_state (
 -- leg, so the callsign is what actually identifies "this flight"; the
 -- aircraft table's route columns used to hold whatever route an airframe
 -- was first enriched with, forever, which showed long-finished legs as the
--- current destination. Rows here come from adsbdb's schedule-based
--- callsign database. found = 0 records a confirmed miss (charter/GA/
+-- current destination. No longer read or written: routes now come from a
+-- file (RouteFileUpdater). The table stays for a rollback to the previous
+-- jar, and SavedAdsbdbRouteCleanup can empty it. Its rows came from adsbdb's
+-- schedule-based callsign database. found = 0 records a confirmed miss (charter/GA/
 -- military callsigns adsbdb doesn't know) so it isn't re-asked every pass;
 -- fetched_at drives re-checking both kinds after a TTL.
 -- A new table rather than new aircraft columns: schema.sql only ever runs

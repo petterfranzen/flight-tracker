@@ -21,7 +21,7 @@ import java.time.Instant;
  * actually is right now.
  *
  * A pure function of its inputs and wall-clock time — no scheduling, no
- * state, no extra API calls (it never touches OpenSky/adsbdb or the
+ * state, no extra API calls (it never touches OpenSky or the
  * database itself). EstimatorAgent (service/estimator) is what actually
  * schedules calls to this on a fixed interval and persists the result;
  * this class only knows how to answer "where is this aircraft now," not

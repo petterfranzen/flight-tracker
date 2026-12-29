@@ -63,6 +63,6 @@ final class ArrivalCandidateRules {
     }
 
     private String destination(LiveAircraft a) {
-        return routeService.cached(a.callsign()).map(Route::destinationAirport).orElse(null);
+        return routeService.routeFor(a.icao24(), a.callsign()).map(Route::destinationAirport).orElse(null);
     }
 }

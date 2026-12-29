@@ -1,138 +1,138 @@
 package com.flighttracker.service.enrichment;
 
-import com.flighttracker.repository.CallsignRouteRepository;
-import com.flighttracker.service.ViewportService;
+import com.flighttracker.model.Airport;
+import com.flighttracker.repository.AirportRepository;
 import com.flighttracker.service.live.LiveAircraft;
 import com.flighttracker.service.live.LiveStateStore;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
-import java.time.Clock;
-import java.time.Duration;
 import java.time.Instant;
-import java.time.ZoneId;
-import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.anyString;
-import static org.mockito.ArgumentMatchers.eq;
-import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.mock;
-import static org.mockito.Mockito.never;
-import static org.mockito.Mockito.times;
-import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+/** A route is given only when the aircraft is somewhere that route could take it. */
 class CallsignRouteServiceTest {
 
-    private static final Route ARN_KLR = new Route("ESSA", "Stockholm Arlanda", 59.65, 17.92, "ESMQ", "Kalmar Airport", 56.69, 16.29);
+    private static final double NORTH = 0, EAST = 90, SOUTH_WEST = 225, NORTH_EAST = 45;
 
-    /** A clock the test moves by hand. */
-    private static final class TestClock extends Clock {
-        Instant now = Instant.parse("2026-10-01T12:00:00Z");
-
-        @Override public ZoneId getZone() { return ZoneOffset.UTC; }
-        @Override public Clock withZone(ZoneId zone) { return this; }
-        @Override public Instant instant() { return now; }
-        void advance(Duration d) { now = now.plus(d); }
-    }
-
-    private final AdsbdbClient adsbdb = mock(AdsbdbClient.class);
-    private final CallsignRouteRepository repository = mock(CallsignRouteRepository.class);
-    private final LiveStateStore liveStateStore = mock(LiveStateStore.class);
-    private final TestClock clock = new TestClock();
-    private CallsignRouteService service;
+    private final LiveStateStore live = mock(LiveStateStore.class);
+    private final AirportRepository airports = mock(AirportRepository.class);
+    private final CallsignRouteService service = new CallsignRouteService(live, airports);
 
     @BeforeEach
     void setUp() {
-        when(repository.findAll()).thenReturn(List.of());
-        service = new CallsignRouteService(adsbdb, repository, liveStateStore, new ViewportService(), clock);
-        service.load();
+        when(airports.findAll()).thenReturn(List.of(
+                airport("ESSA", "Stockholm Arlanda", 59.65, 17.92),
+                airport("EGLL", "London Heathrow", 51.47, -0.45),
+                airport("EKCH", "Copenhagen", 55.62, 12.66),
+                airport("KJFK", "New York JFK", 40.64, -73.78),
+                airport("NOWHERE", "No coordinates", null, null)));
+        service.loadAirports();
+        service.use(RouteFiles.book("SAS1 ESSA-EGLL", "SAS2 ESSA-EKCH-EGLL", "SAS3 ESSA-EGLL-ESSA",
+                "SAS4 ESSA-XXXX", "SAS5 ESSA-XXXX-EGLL", "SAS6 ESSA-NOWHERE", "SAS7 ESSA-ESSA"));
     }
 
-    private static AdsbdbClient.RouteLookup found(Route r) {
-        return new AdsbdbClient.RouteLookup(AdsbdbClient.LookupStatus.FOUND, Optional.of(r));
+    private static Airport airport(String icao, String name, Double lat, Double lon) {
+        return new Airport(icao, null, name, null, null, lat, lon);
     }
 
-    private static AdsbdbClient.RouteLookup status(AdsbdbClient.LookupStatus s) {
-        return new AdsbdbClient.RouteLookup(s, Optional.empty());
+    private void at(double lat, double lon, Double heading, boolean onGround) {
+        when(live.get("4ac9e5")).thenReturn(Optional.of(new LiveAircraft(1L, "4ac9e5", "SAS1", Instant.EPOCH, lat, lon,
+                null, null, heading, null, onGround, "opensky", null, null, null, null, null)));
     }
 
-    private static LiveAircraft live(String icao24, String callsign, double lat, double lon) {
-        return new LiveAircraft(1L, icao24, callsign, Instant.now(), lat, lon,
-                null, null, null, null, false, "opensky", null, null, null, null, null);
-    }
-
-    @Test
-    void resolveLooksUpOnceThenServesFromCache_normalisingTheCallsign() {
-        when(adsbdb.lookupRoute("BRX101")).thenReturn(found(ARN_KLR));
-
-        assertThat(service.resolve(" brx101  ")).contains(ARN_KLR);
-        assertThat(service.resolve("BRX101")).contains(ARN_KLR);
-        assertThat(service.cached("Brx101")).contains(ARN_KLR);
-
-        verify(adsbdb, times(1)).lookupRoute("BRX101");
-        verify(repository).upsert(eq("BRX101"), eq(ARN_KLR), any());
+    private Optional<String> route(String callsign) {
+        return service.routeFor("4ac9e5", callsign).map(r -> r.originAirport() + "-" + r.destinationAirport());
     }
 
     @Test
-    void aMissIsCachedButRetriedAfterItsTtl() {
-        when(adsbdb.lookupRoute("N123AB")).thenReturn(status(AdsbdbClient.LookupStatus.NOT_FOUND));
+    void anAircraftBetweenTheTwoAirports_getsTheRouteWithNamesAndCoordinates() {
+        at(55.6, 9.0, SOUTH_WEST, false);
 
-        assertThat(service.resolve("N123AB")).isEmpty();
-        assertThat(service.resolve("N123AB")).isEmpty();
-        verify(adsbdb, times(1)).lookupRoute("N123AB");
-        verify(repository).upsert(eq("N123AB"), isNull(), any());
-
-        clock.advance(CallsignRouteService.MISS_TTL.plusMinutes(1));
-        service.resolve("N123AB");
-        verify(adsbdb, times(2)).lookupRoute("N123AB");
+        assertThat(service.routeFor("4ac9e5", " sas1 ")).contains(new Route(
+                "ESSA", "Stockholm Arlanda", 59.65, 17.92, "EGLL", "London Heathrow", 51.47, -0.45));
     }
 
     @Test
-    void throttlingPausesLookupsAndIsNotRecordedAsAMiss() {
-        when(liveStateStore.liveAircraft(any(), any())).thenReturn(List.of(live("a", "SAS1", 0, 0), live("b", "SAS2", 0, 0)));
-        when(adsbdb.lookupRoute(anyString())).thenReturn(status(AdsbdbClient.LookupStatus.THROTTLED));
+    void anAircraftNowhereNearTheRoute_getsNone() {
+        at(28.6, 77.1, EAST, false);
+        assertThat(route("SAS1")).isEmpty();
 
-        service.resolveNext(); // refills and tries the first callsign: 429
-        service.resolveNext(); // paused — no call
-        verify(adsbdb, times(1)).lookupRoute(anyString());
-        verify(repository, never()).upsert(any(), any(), any());
-
-        // Synchronous lookups respect the pause too.
-        assertThat(service.resolve("SAS9")).isEmpty();
-        verify(adsbdb, times(1)).lookupRoute(anyString());
-
-        clock.advance(CallsignRouteService.MIN_THROTTLE_PAUSE.plusSeconds(1));
-        when(adsbdb.lookupRoute(anyString())).thenReturn(found(ARN_KLR));
-        service.resolveNext();
-        service.resolveNext();
-        assertThat(service.cached("SAS1")).contains(ARN_KLR); // the throttled one was re-queued
-        assertThat(service.cached("SAS2")).contains(ARN_KLR);
+        at(40.64, -73.78, null, true);
+        assertThat(route("SAS1")).isEmpty();
     }
 
     @Test
-    void backgroundWalkDoesOnScreenCallsignsFirstAndSkipsCachedOnes() {
-        // ViewportService's default viewport is the Baltic (54-66N, 10-25E).
-        when(liveStateStore.liveAircraft(any(), any())).thenReturn(List.of(
-                live("a", "UAL1", 40, -74),
-                live("b", "SAS2", 59, 18),
-                live("c", "X", 59, 18))); // too short to be a flight number
-        when(adsbdb.lookupRoute(anyString())).thenReturn(found(ARN_KLR));
+    void atEitherEnd_aDirectRouteFitsWithoutAHeading() {
+        at(59.65, 17.92, null, true);
+        assertThat(route("SAS1")).contains("ESSA-EGLL");
 
-        service.resolveNext();
-        verify(adsbdb).lookupRoute("SAS2");
-        service.resolveNext();
-        verify(adsbdb).lookupRoute("UAL1");
+        at(51.47, -0.45, null, true);
+        assertThat(route("SAS1")).contains("ESSA-EGLL");
+    }
 
-        // Queue drained; a refill within REFILL_INTERVAL does nothing, and a
-        // later one finds everything already cached.
-        service.resolveNext();
-        clock.advance(CallsignRouteService.REFILL_INTERVAL.plusSeconds(1));
-        service.resolveNext();
-        verify(adsbdb, times(2)).lookupRoute(anyString());
+    @Test
+    void withAStop_theLegTheAircraftIsOnIsGiven() {
+        at(57.8, 15.0, SOUTH_WEST, false);
+        assertThat(route("SAS2")).contains("ESSA-EKCH");
+
+        at(53.3, 5.0, SOUTH_WEST, false);
+        assertThat(route("SAS2")).contains("EKCH-EGLL");
+    }
+
+    @Test
+    void outAndBackUnderOneCallsign_isToldApartByHeading() {
+        at(55.6, 9.0, SOUTH_WEST, false);
+        assertThat(route("SAS3")).contains("ESSA-EGLL");
+
+        at(55.6, 9.0, NORTH_EAST, false);
+        assertThat(route("SAS3")).contains("EGLL-ESSA");
+    }
+
+    @Test
+    void severalLegsAndNothingToTellThemApart_isNoRoute() {
+        at(55.6, 9.0, null, false);
+        assertThat(route("SAS3")).isEmpty();
+
+        at(51.47, -0.45, NORTH, true);
+        assertThat(route("SAS3")).isEmpty();
+    }
+
+    @Test
+    void anUnknownAirport_neverFits() {
+        at(59.0, 16.0, SOUTH_WEST, false);
+
+        assertThat(route("SAS4")).isEmpty();
+        assertThat(route("SAS5")).as("the stop between is unknown, so neither leg can be checked").isEmpty();
+        assertThat(route("SAS6")).isEmpty();
+        assertThat(route("SAS7")).isEmpty();
+    }
+
+    @Test
+    void noCallsignNoAircraftOrNotLive_isNoRoute() {
+        assertThat(route("SAS1")).as("not live").isEmpty();
+        at(55.6, 9.0, SOUTH_WEST, false);
+        assertThat(route(null)).isEmpty();
+        assertThat(route("  ")).isEmpty();
+        assertThat(route("SAS999")).isEmpty();
+        assertThat(service.routeFor(null, "SAS1")).isEmpty();
+    }
+
+    @Test
+    void beforeAnyFileOrAirports_isNoRoute() {
+        CallsignRouteService fresh = new CallsignRouteService(live, airports);
+        at(55.6, 9.0, SOUTH_WEST, false);
+        assertThat(fresh.routeFor("4ac9e5", "SAS1")).isEmpty();
+
+        fresh.use(RouteFiles.book("SAS1 ESSA-EGLL"));
+        assertThat(fresh.routeFor("4ac9e5", "SAS1")).as("airports not loaded").isEmpty();
+
+        fresh.loadAirports();
+        assertThat(fresh.routeFor("4ac9e5", "SAS1")).isPresent();
     }
 }

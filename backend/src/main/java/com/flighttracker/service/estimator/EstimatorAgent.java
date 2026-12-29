@@ -224,7 +224,7 @@ public class EstimatorAgent {
                 clearEstimate(a, tick);
                 return;
             }
-            Optional<Route> route = routeService.cached(a.callsign());
+            Optional<Route> route = routeService.routeFor(a.icao24(), a.callsign());
             if (isInGap(a)) {
                 estimateGap(a, route, tick);
             } else {
