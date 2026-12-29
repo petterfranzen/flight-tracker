@@ -109,7 +109,7 @@ export function mount(root: HTMLElement, store: AppStore): () => void {
 
   renderAll();
   const unsubscribeStructural = store.subscribeMany(
-    ["selectedPos", "airportDossier", "dossier", "trackStatus", "gateApproximate", "dossierExpanded", "planeOffScreen", "airportInfo", "favoriteAircraft", "favoriteRoutes"],
+    ["selectedPos", "airportDossier", "dossier", "trackStatus", "gateApproximate", "dossierExpanded", "planeOffScreen", "airportInfo", "favoriteAircraft", "favoriteRoutes", "units"],
     renderAll,
   );
   const unsubscribeNowMs = store.subscribe("nowMs", updateNowMs);
@@ -328,7 +328,7 @@ function renderAircraftPanel(store: AppStore): { panel: HTMLElement; updatedLine
       h("p", { className: "details-panel-meta details-panel-meta--secondary" }, `ICAO24 ${selectedPos.icao24.toUpperCase()} · last leg traced above`),
       updatedLine,
       statusLine(status, store.get("gateApproximate") === true),
-      aircraftFields(fieldContext(selectedPos, dossier, status, stale)),
+      aircraftFields(fieldContext(selectedPos, dossier, status, stale, store.get("units"))),
     ],
   });
   return { panel, updatedLine };

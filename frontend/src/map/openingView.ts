@@ -4,7 +4,7 @@ import { distanceM } from "./gatePlacement";
 import { looksDeserted, pickInitialView } from "./initialView";
 import { DEFAULT_VIEW, type FlightMap, type LatLon } from "./map";
 import { hasAirportNear, loadAirports } from "./nearAirport";
-import { clampInitialZoom, loadSavedView } from "./savedView";
+import { clampInitialZoom, loadSavedView, noteDeviceFix } from "./savedView";
 
 // Opening view (see applyOpeningView): how long boot waits for the world
 // summary, and the grid it asks for (coarse: a few hundred cells at most).
@@ -99,7 +99,11 @@ export function coarseFix(): Promise<LatLon | null> {
           navigator.geolocation.getCurrentPosition(
             (p) => {
               const { latitude: lat, longitude: lon } = p.coords;
-              done(isUnknownLocation(lat, lon) ? null : { lat, lon });
+              if (isUnknownLocation(lat, lon)) return done(null);
+              // Here, not where it is used: a fix too late for the opening view
+              // must still keep the view around it from being saved.
+              noteDeviceFix({ lat, lon });
+              done({ lat, lon });
             },
             () => done(null),
             { enableHighAccuracy: false, maximumAge: FIX_MAX_AGE_MS, timeout: INITIAL_VIEW_TIMEOUT_MS },
