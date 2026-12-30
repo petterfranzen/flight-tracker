@@ -272,6 +272,16 @@ export async function freezeClock(page: Page): Promise<void> {
 }
 
 /**
+ * Starts the page's clock 20 minutes after LIVE_FIXTURE was captured: its
+ * reports are stale, but not from hours ago, when the dossier drops most of its
+ * values (dossierFormat.ts isLongSilent). Time flows as usual. Call it before goto.
+ */
+export async function clockAtFixtures(page: Page): Promise<void> {
+  const captured = Math.max(...LIVE_FIXTURE.map((p) => Date.parse(p.observedAt)));
+  await page.clock.install({ time: captured + 20 * 60_000 });
+}
+
+/**
  * An element's box once it has stopped changing: two reads 100 ms apart that
  * agree. A panel that is re-rendering reads null for a moment, and one that is
  * still animating reads a box that is about to change.

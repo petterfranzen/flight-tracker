@@ -47,6 +47,8 @@ import * as profileMenu from "./ui/profileMenu";
 import * as installPrompt from "./ui/installPrompt";
 import * as offlineBanner from "./ui/offlineBanner";
 import * as dossierPanel from "./ui/dossierPanel";
+import * as linkNotice from "./ui/linkNotice";
+import * as openLink from "./ui/openLink";
 import * as panelHistory from "./ui/panelHistory";
 import * as bootScreen from "./ui/bootScreen";
 import * as resumeDialog from "./ui/resumeDialog";
@@ -158,6 +160,7 @@ interface Shell {
   trackedChipRoot: HTMLElement;
   resumeDialogRoot: HTMLElement;
   watchToastRoot: HTMLElement;
+  linkNoticeRoot: HTMLElement;
   mapRoot: HTMLElement;
   dossierRoot: HTMLElement;
 }
@@ -210,10 +213,11 @@ function buildShell(): Shell {
   const trackedChipRoot = h("div", { "aria-live": "polite", "aria-atomic": "true" });
   const resumeDialogRoot = h("div");
   const watchToastRoot = h("div");
+  const linkNoticeRoot = h("div", { className: "link-notice-anchor" }); // between the map and the phone sheet, so it stays above that
   const mapRoot = h("div");
   const dossierRoot = h("div");
   offlineBanner.mount(appShell); // before the drawers, which cover it when open
-  appShell.append(bootScreenRoot, leftOverlayStack, trackedChipRoot, resumeDialogRoot, watchToastRoot, mapRoot, dossierRoot);
+  appShell.append(bootScreenRoot, leftOverlayStack, trackedChipRoot, resumeDialogRoot, watchToastRoot, mapRoot, linkNoticeRoot, dossierRoot);
   rootEl.appendChild(appShell);
 
   // PWA install control (#85), phones and tablets only: shown when the browser offers an
@@ -229,7 +233,7 @@ function buildShell(): Shell {
   const appHeader = h("header", { className: "app-header" }, h("h1", null, "Netwatch Skygrid"), h("p", { className: "app-header-subtitle" }, "Live aircraft positions"));
   leftOverlayStack.appendChild(appHeader);
 
-  return { appShell, appHeader, bootScreenRoot, leftOverlayStack, trackedChipRoot, resumeDialogRoot, watchToastRoot, mapRoot, dossierRoot };
+  return { appShell, appHeader, bootScreenRoot, leftOverlayStack, trackedChipRoot, resumeDialogRoot, watchToastRoot, linkNoticeRoot, mapRoot, dossierRoot };
 }
 
 /** What the data feeds (createFeeds) need from the map scene, which is built after them. */
@@ -499,8 +503,9 @@ function mountUi(shell: Shell, store: AppStore, map: FlightMap, traffic: Traffic
   bootScreen.mount(shell.bootScreenRoot, store);
   resumeDialog.mount(shell.resumeDialogRoot, store);
   dossierPanel.mount(shell.dossierRoot, store);
-  panelHistory.mount(store); // Back closes the open panel
+  panelHistory.mount(store); // Back closes the open panel; the address names it
   watchToast.mount(shell.watchToastRoot, store);
+  linkNotice.mount(shell.linkNoticeRoot, store);
   flightResume.mount(shell.watchToastRoot, store); // offers the flight open at the last visit
   mountLastFlight(store); // after flightResume has read the stored one
 
@@ -646,7 +651,9 @@ function boot(): void {
   // own mount-time call, fired only now that every layer it can cascade
   // into (markers, clusters, route) exists. The opening view
   // (map/openingView.ts) goes first.
-  applyOpeningView(map, shell.mapRoot).then(() => {
+  const openingView = applyOpeningView(map, shell.mapRoot);
+  openLink.mount(store, openingView); // the flight or airport in the page's address
+  openingView.then(() => {
     feeds.viewportData.handleViewportChange(boundsFromMap(map), map.getZoom(), true);
     // Tests drive the map only after this (tests/helpers.ts waitForMapReady):
     // until here the opening view can still move it, and its first request
