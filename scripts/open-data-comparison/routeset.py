@@ -10,6 +10,7 @@ body = json.dumps({"planes": [{"callsign": c, "lat": line[c]["latitude"], "lng":
 r = subprocess.run(["curl", "-sS", "-m", "60", "--compressed", "-A", "Mozilla/5.0 (compatible; data-comparison)", "-H", "Content-Type: application/json",
                     "--data-binary", "@-", "-o", str(D / "routeset.json"), "-w", "%{http_code}", "https://api.adsb.lol/api/0/routeset"], input=body, capture_output=True, text=True)
 if not r.stdout.startswith("2"): sys.exit(f"stop: HTTP {r.stdout} {r.stderr}")
+if not (D / "routeset.json").read_text().strip(): sys.exit(f"stop: HTTP {r.stdout} with an empty body")
 got = {x["callsign"]: x for x in json.loads((D / "routeset.json").read_text())}
 code = lambda c: (got.get(c) or {}).get("airport_codes") or "unknown"
 known = [c for c in pick if code(c) != "unknown"]
