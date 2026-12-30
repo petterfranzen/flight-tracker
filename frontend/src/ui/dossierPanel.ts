@@ -3,6 +3,8 @@ import type { AircraftDossier, AirportFlight, SelectedPosition } from "../types/
 import { isAircraftFavorited, isRouteFavorited } from "../favorites";
 import { h, clear, type Child } from "./h";
 import { flightStateText } from "./flightStateText";
+import { airportLink, flightLink } from "../selection/link";
+import { shareButton } from "./share";
 import { routeCodes } from "./routeText";
 import { closeOnEscape, modalOpen } from "./a11y";
 import {
@@ -272,6 +274,8 @@ function heading(text: string): HTMLElement {
   return h("h2", { className: "details-panel-title", tabindex: "-1" }, text);
 }
 
+const flightName = (pos: SelectedPosition): string => pos.callsign?.trim() || pos.icao24.toUpperCase();
+
 interface RouteInfo {
   known: boolean;
   favorited: boolean;
@@ -308,6 +312,7 @@ function routeLine(route: RouteInfo): HTMLElement | null {
   return h("p", { className: "details-panel-route" }, h("span", { className: "visually-hidden" }, "Route "), route.label);
 }
 
+/** The panel's row of buttons: both favourites, and Share. */
 function favoriteToggles(store: AppStore, selectedPos: SelectedPosition, route: RouteInfo): HTMLElement {
   const aircraftFavorited = isAircraftFavorited(store.get("favoriteAircraft"), selectedPos.icao24);
   const aircraftToggle = h(
@@ -334,7 +339,8 @@ function favoriteToggles(store: AppStore, selectedPos: SelectedPosition, route: 
     },
     `${route.favorited ? "★" : "☆"} Favorite route`,
   );
-  return h("div", { className: "details-panel-favorite-toggles" }, aircraftToggle, routeToggle);
+  const share = shareButton(store, () => flightLink(selectedPos.callsign, selectedPos.icao24, Date.now()), flightName(selectedPos));
+  return h("div", { className: "details-panel-favorite-toggles" }, aircraftToggle, routeToggle, share);
 }
 
 function renderAircraftPanel(store: AppStore): { panel: HTMLElement; updatedLine: HTMLElement; stateLine: HTMLElement | null } {
@@ -357,7 +363,7 @@ function renderAircraftPanel(store: AppStore): { panel: HTMLElement; updatedLine
     headingId: "details-panel-heading",
     eyebrow: "Aircraft Details",
     body: [
-      heading(selectedPos.callsign?.trim() || selectedPos.icao24.toUpperCase()),
+      heading(flightName(selectedPos)),
       routeLine(route),
       focusButton,
       favoriteToggles(store, selectedPos, route),
@@ -384,6 +390,7 @@ function renderAirportPanel(store: AppStore): HTMLElement {
     field("Longitude", `${airportDossier.lon.toFixed(4)}°`),
   );
 
+  const share = shareButton(store, () => airportLink(airportDossier.code), airportDossier.name || airportDossier.code);
   return panelShell({
     store,
     kind: "airport",
@@ -392,6 +399,7 @@ function renderAirportPanel(store: AppStore): HTMLElement {
     body: [
       heading(airportDossier.name || airportDossier.code),
       h("p", { className: "details-panel-meta" }, `${airportInfo?.iataCode || airportDossier.code}${airportInfo?.icaoCode ? ` / ${airportInfo.icaoCode}` : ""}`),
+      share && h("div", { className: "details-panel-favorite-toggles" }, share),
       ...airportFlightLists(store),
       fields,
     ],
