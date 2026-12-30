@@ -288,7 +288,8 @@ flowchart LR
 - **No route in the file.** Opening such an aircraft may ask OpenSky about that
   one aircraft, at most 60 times per UTC day
   (`flighttracker.agents.opensky.route-lookups-per-day`), so that landing checks
-  always have credits left.
+  always have credits left. The day's count is kept in `app_state`, so a restart
+  does not start it over.
 - **Removing the earlier routes** (`SavedAdsbdbRouteCleanup`). Routes saved
   before this file was used are no longer read, but stay in the database until
   the app is started with `FLIGHTTRACKER_DELETE_SAVED_ROUTES=true`. That empties

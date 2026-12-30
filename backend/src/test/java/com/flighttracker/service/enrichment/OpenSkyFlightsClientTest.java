@@ -1,5 +1,6 @@
 package com.flighttracker.service.enrichment;
 
+import com.flighttracker.repository.AppStateRepository;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -56,7 +57,7 @@ class OpenSkyFlightsClientTest {
     private OpenSkyFlightsClient client(Optional<String> token, Clock clock) {
         OpenSkyOAuthTokenProvider tokenProvider = mock(OpenSkyOAuthTokenProvider.class);
         when(tokenProvider.getAccessToken()).thenReturn(token);
-        return new OpenSkyFlightsClient(opensky.baseUrl(), tokenProvider, clock, 100);
+        return new OpenSkyFlightsClient(opensky.baseUrl(), tokenProvider, mock(AppStateRepository.class), clock, 100);
     }
 
     /** One /flights/aircraft element; each airport is a JSON literal (quoted string or {@code null}). */

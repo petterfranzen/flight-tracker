@@ -1,5 +1,6 @@
 package com.flighttracker.service.enrichment;
 
+import com.flighttracker.repository.AppStateRepository;
 import com.flighttracker.service.agent.OpenSkyRateLimit;
 import com.flighttracker.service.agent.PollBackoff;
 import org.slf4j.Logger;
@@ -7,6 +8,7 @@ import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.core.ParameterizedTypeReference;
+import org.springframework.dao.DataAccessException;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.client.SimpleClientHttpRequestFactory;
 import org.springframework.stereotype.Component;
@@ -62,6 +64,8 @@ import java.util.Optional;
 public class OpenSkyFlightsClient {
 
     private static final Logger log = LoggerFactory.getLogger(OpenSkyFlightsClient.class);
+    /** app_state key of the day's route lookups; the value is {@code <UTC day> <count>}. */
+    static final String ROUTE_CALLS_KEY = "opensky.route_lookups";
     private static final Duration LOOKBACK = Duration.ofHours(24);
     private static final Duration MIN_BACKOFF = Duration.ofSeconds(30);
     private static final Duration MAX_BACKOFF = Duration.ofMinutes(5);
@@ -84,6 +88,7 @@ public class OpenSkyFlightsClient {
     private final RestClient client;
     private final String baseUrl;
     private final OpenSkyOAuthTokenProvider tokenProvider;
+    private final AppStateRepository appState;
     private final Clock clock;
     private final int maxRouteCallsPerDay;
     // This endpoint's own credit budget, deliberately independent of
@@ -98,21 +103,22 @@ public class OpenSkyFlightsClient {
     // state itself — one lock for everything this method needs to check
     // and update atomically before deciding whether to actually call out.
     private Instant lastCallAttemptAt = Instant.EPOCH;
-    private LocalDate routeCallsDay = LocalDate.EPOCH;
-    private int routeCallsToday;
 
     @Autowired
     public OpenSkyFlightsClient(
             @Value("${flighttracker.agents.opensky.base-url}") String baseUrl,
             OpenSkyOAuthTokenProvider tokenProvider,
+            AppStateRepository appState,
             @Value("${flighttracker.agents.opensky.route-lookups-per-day}") int maxRouteCallsPerDay) {
-        this(baseUrl, tokenProvider, Clock.systemUTC(), maxRouteCallsPerDay);
+        this(baseUrl, tokenProvider, appState, Clock.systemUTC(), maxRouteCallsPerDay);
     }
 
     /** Package-private for tests: an injected Clock pins the pacing and the credit gate without sleeping. */
-    OpenSkyFlightsClient(String baseUrl, OpenSkyOAuthTokenProvider tokenProvider, Clock clock, int maxRouteCallsPerDay) {
+    OpenSkyFlightsClient(String baseUrl, OpenSkyOAuthTokenProvider tokenProvider, AppStateRepository appState,
+                         Clock clock, int maxRouteCallsPerDay) {
         this.baseUrl = baseUrl;
         this.tokenProvider = tokenProvider;
+        this.appState = appState;
         this.clock = clock;
         this.maxRouteCallsPerDay = maxRouteCallsPerDay;
 
@@ -256,20 +262,35 @@ public class OpenSkyFlightsClient {
     /**
      * Route lookups and landing checks share OpenSky's /flights credits, and
      * only a landing check can tell that a flight has ended, so route lookups
-     * get a share of the day (UTC) and no more. Called with the lock held.
+     * get a share of the day (UTC) and no more. The count is kept in app_state,
+     * so a restart does not hand out a new share. It is written before the call,
+     * and without a count that can be read and written there is no lookup.
+     * Called with the lock held.
      */
     private boolean takeRouteCall(Instant now) {
-        LocalDate today = LocalDate.ofInstant(now, ZoneOffset.UTC);
-        if (!today.equals(routeCallsDay)) {
-            routeCallsDay = today;
-            routeCallsToday = 0;
+        String today = LocalDate.ofInstant(now, ZoneOffset.UTC).toString();
+        try {
+            int used = appState.get(ROUTE_CALLS_KEY).map(saved -> usedOn(today, saved)).orElse(0);
+            if (used >= maxRouteCallsPerDay) return false;
+            appState.put(ROUTE_CALLS_KEY, today + " " + (used + 1));
+            if (used + 1 == maxRouteCallsPerDay) {
+                log.info("OpenSky route lookups: today's {} are used, no more until midnight UTC", maxRouteCallsPerDay);
+            }
+            return true;
+        } catch (DataAccessException e) {
+            log.warn("OpenSky route lookup skipped: the day's count could not be read or saved: {}", e.toString());
+            return false;
         }
-        if (routeCallsToday >= maxRouteCallsPerDay) return false;
-        routeCallsToday++;
-        if (routeCallsToday == maxRouteCallsPerDay) {
-            log.info("OpenSky route lookups: today's {} are used, no more until midnight UTC", maxRouteCallsPerDay);
+    }
+
+    /** The lookups in a saved count: none if it is another day's, all of them if today's is unreadable. */
+    private static int usedOn(String today, String saved) {
+        if (!saved.startsWith(today)) return 0;
+        try {
+            return Integer.parseInt(saved.substring(today.length()).trim());
+        } catch (NumberFormatException e) {
+            return Integer.MAX_VALUE;
         }
-        return true;
     }
 
     public record LandingCheck(boolean answered, Optional<Instant> landedAt) {}
