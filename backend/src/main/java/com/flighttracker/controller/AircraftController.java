@@ -12,7 +12,9 @@ import com.flighttracker.service.FlightPhaseClassifier;
 import com.flighttracker.service.FlightPhases;
 import com.flighttracker.service.LiveVisibilityWindows;
 import com.flighttracker.service.confirmation.ConfirmationStore;
+import com.flighttracker.service.enrichment.AircraftDirectory;
 import com.flighttracker.service.enrichment.AircraftEnrichmentService;
+import com.flighttracker.service.enrichment.AircraftInfo;
 import com.flighttracker.service.enrichment.AirportLookupService;
 import com.flighttracker.service.coverage.TrackState;
 import com.flighttracker.service.enrichment.Route;
@@ -43,6 +45,7 @@ public class AircraftController {
     private final AirportLookupService airportLookupService;
     private final ConfirmationStore confirmationStore;
     private final FlightPhases flightPhases;
+    private final AircraftDirectory directory;
     private final Clock clock;
 
     public AircraftController(AircraftRepository aircraftRepository,
@@ -52,6 +55,7 @@ public class AircraftController {
                                AirportLookupService airportLookupService,
                                ConfirmationStore confirmationStore,
                                FlightPhases flightPhases,
+                               AircraftDirectory directory,
                                Clock clock) {
         this.aircraftRepository = aircraftRepository;
         this.positionRepository = positionRepository;
@@ -60,6 +64,7 @@ public class AircraftController {
         this.airportLookupService = airportLookupService;
         this.confirmationStore = confirmationStore;
         this.flightPhases = flightPhases;
+        this.directory = directory;
         this.clock = clock;
     }
 
@@ -74,7 +79,9 @@ public class AircraftController {
      * someone actually asks. That means this request can take a bit longer
      * than a typical GET the first time a given aircraft's dossier is
      * opened — acceptable for a single user-initiated lookup, unlike the
-     * bulk case this deliberately avoids.
+     * bulk case this deliberately avoids. Nothing is asked about an aircraft
+     * whose type and registration are in the aircraft file and whose
+     * operator its callsign tells.
      */
     @GetMapping("/{icao24}")
     public ResponseEntity<AircraftDossier> get(@PathVariable String icao24) {
@@ -82,12 +89,17 @@ public class AircraftController {
         Aircraft aircraft = aircraftRepository.findById(icao24).orElse(null);
         if (aircraft == null) return ResponseEntity.notFound().build();
 
-        if (aircraft.metadataFetchedAt() == null) {
+        if (aircraft.metadataFetchedAt() == null && !isKnownWithoutLookup(icao24)) {
             enrichmentService.enrichSynchronously(icao24);
             aircraft = aircraftRepository.findById(icao24).orElse(aircraft);
         }
 
         return ResponseEntity.ok(toDossier(aircraft));
+    }
+
+    private boolean isKnownWithoutLookup(String icao24) {
+        return directory.knows(icao24)
+                && Airlines.operatorOf(liveStateStore.findLatestCallsign(icao24).orElse(null), null) != null;
     }
 
     // icao24 is stored lower case; a mixed-case URL must still find it.
@@ -156,12 +168,14 @@ public class AircraftController {
                 : Optional.empty();
         String staleExplanation = describeStatus(status, a, landingConfirmedAt.isPresent());
 
+        AircraftInfo info = directory.complete(a.icao24(), new AircraftInfo(a.model(), a.registration(), a.operator()));
+
         AirportDisplay origin = resolveAirport(a.originAirport(), a.originAirportName());
         AirportDisplay destination = resolveAirport(a.destinationAirport(), a.destinationAirportName());
 
         return new AircraftDossier(
-                a.icao24(), a.registration(), a.model(),
-                Airlines.operatorOf(current == null ? null : current.callsign(), a.operator()),
+                a.icao24(), info.registration(), info.model(),
+                Airlines.operatorOf(current == null ? null : current.callsign(), info.operator()),
                 a.originAirport(), origin.name(), origin.iataCode(),
                 a.destinationAirport(), destination.name(), destination.iataCode(),
                 flightMinutes, EtaEstimate.minutes(current, a.destinationAirportLat(), a.destinationAirportLon()), cruisingAltitudeM, current == null ? null : flightPhases.of(current).name(),

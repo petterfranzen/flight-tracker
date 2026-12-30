@@ -143,6 +143,16 @@ class LiveFlightSearchTest {
         verify(enrichment, never()).routeFor(any(), any(), any());
     }
 
+    @Test
+    void aTypeIsAlsoFoundByItsIcaoCode() {
+        plane("N1GV", "Gulfstream V", "N1GV", null);
+        plane("DLH1", "Airbus A320-214", "D-AIAA", null);
+        info.replaceAll((icao24, i) -> "N1GV".equals(i.registration()) ? new AircraftInfo(i.model(), i.registration(), null, "GLF5") : i);
+
+        assertThat(found("glf5")).containsExactly("N1GV");
+        assertThat(found("GLF")).isEmpty();
+    }
+
     private List<String> found(String text) {
         return search.byText(text, T, T).stream().map(f -> f.position().callsign()).toList();
     }

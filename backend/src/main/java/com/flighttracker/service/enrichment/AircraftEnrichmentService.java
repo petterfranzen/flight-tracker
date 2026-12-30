@@ -19,6 +19,7 @@ import java.util.Optional;
  *  - enrichNewAircraft(): @Async, fire-and-forget, triggered by
  *    AgentOrchestrator.pollAll() for a newly-seen aircraft — that's the
  *    poll loop's own thread, which must not stall on outbound HTTP calls.
+ *    Skipped for an aircraft the aircraft file knows (AircraftDirectory).
  *  - enrichSynchronously(): blocking, triggered by AircraftController when
  *    someone's dossier request lands on an aircraft that's never been
  *    enriched — a single user-initiated lookup is fine to wait on.
@@ -48,6 +49,7 @@ public class AircraftEnrichmentService {
     private final AdsbdbClient adsbdbClient;
     private final OpenSkyFlightsClient flightsClient;
     private final CallsignRouteService callsignRoutes;
+    private final AircraftDirectory directory;
     private final Clock clock;
 
     // After an OpenSky fallback lookup for a leg comes back empty, don't ask
@@ -61,17 +63,20 @@ public class AircraftEnrichmentService {
                                       OpenSkyFlightsClient flightsClient,
                                       AirportLookupService airportLookupService,
                                       CallsignRouteService callsignRoutes,
+                                      AircraftDirectory directory,
                                       Clock clock) {
         this.aircraftRepository = aircraftRepository;
         this.adsbdbClient = adsbdbClient;
         this.flightsClient = flightsClient;
         this.callsignRoutes = callsignRoutes;
+        this.directory = directory;
         this.clock = clock;
         this.fallbackRoutes = new LegRouteFallback(flightsClient, airportLookupService, clock);
     }
 
     @Async("enrichmentExecutor")
     public void enrichNewAircraft(String icao24) {
+        if (directory.knows(icao24)) return;
         enrichSynchronously(icao24);
     }
 

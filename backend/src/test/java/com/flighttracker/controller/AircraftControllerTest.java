@@ -9,7 +9,9 @@ import com.flighttracker.repository.FlightPositionRepository;
 import com.flighttracker.service.FlightPhaseClassifier.FlightPhase;
 import com.flighttracker.service.FlightPhases;
 import com.flighttracker.service.confirmation.ConfirmationStore;
+import com.flighttracker.service.enrichment.AircraftDirectory;
 import com.flighttracker.service.enrichment.AircraftEnrichmentService;
+import com.flighttracker.service.enrichment.AircraftFiles;
 import com.flighttracker.service.enrichment.AirportLookupService;
 import com.flighttracker.service.live.LiveAircraft;
 import com.flighttracker.service.live.LiveStateStore;
@@ -26,6 +28,7 @@ import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -50,9 +53,11 @@ class AircraftControllerTest {
     private AirportLookupService airportLookupService;
     private final ConfirmationStore confirmationStore = new ConfirmationStore(120, 100);
 
+    private AircraftDirectory directory = new AircraftDirectory();
+
     private AircraftController controller() {
         return new AircraftController(aircraftRepository, positionRepository, liveStateStore,
-                enrichmentService, airportLookupService, confirmationStore, flightPhases, Clock.fixed(NOW, ZoneOffset.UTC));
+                enrichmentService, airportLookupService, confirmationStore, flightPhases, directory, Clock.fixed(NOW, ZoneOffset.UTC));
     }
 
     @Test
@@ -104,5 +109,40 @@ class AircraftControllerTest {
     void anAircraftTheRegisterDoesNotKnowShowsItsCallsignsAirline() {
         assertThat(dossier("SAS532", 11000.0, 11000.0, FlightPhase.CRUISING).operator())
                 .isEqualTo(Airlines.nameOf("SAS").orElseThrow());
+    }
+
+    private Aircraft neverLookedUp(String callsign) {
+        Aircraft stored = new Aircraft("4ca536", null, null, null,
+                null, null, null, null, null, null, null, null, null, null, null, TAKEOFF, NOW);
+        when(aircraftRepository.findById("4ca536")).thenReturn(Optional.of(stored));
+        lenient().when(liveStateStore.findLatestCallsign("4ca536")).thenReturn(Optional.ofNullable(callsign));
+        return stored;
+    }
+
+    @Test
+    void typeAndRegistrationComeFromTheAircraftFileWithoutALookup() {
+        directory = AircraftFiles.directory("4CA536|EI-SCI|A20N");
+        neverLookedUp("RYR1AB");
+
+        AircraftDossier dossier = controller().get("4ca536").getBody();
+
+        assertThat(dossier.model()).isEqualTo("Airbus A320neo");
+        assertThat(dossier.registration()).isEqualTo("EI-SCI");
+        verify(enrichmentService, never()).enrichSynchronously(any());
+    }
+
+    @Test
+    void anAircraftWhoseCallsignNamesNoAirlineIsLookedUpForItsOperator() {
+        directory = AircraftFiles.directory("4CA536|EI-SCI|A20N");
+        neverLookedUp("EISCI");
+        controller().get("4ca536");
+        verify(enrichmentService).enrichSynchronously("4ca536");
+    }
+
+    @Test
+    void anAircraftTheFileDoesNotKnowIsLookedUp() {
+        neverLookedUp("RYR1AB");
+        controller().get("4ca536");
+        verify(enrichmentService).enrichSynchronously("4ca536");
     }
 }

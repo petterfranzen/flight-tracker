@@ -27,7 +27,7 @@ class AircraftEnrichmentServiceRouteTest {
     private final OpenSkyFlightsClient flightsClient = mock(OpenSkyFlightsClient.class);
     private final AirportLookupService airportLookup = mock(AirportLookupService.class);
     private final AircraftEnrichmentService service = new AircraftEnrichmentService(
-            mock(AircraftRepository.class), mock(AdsbdbClient.class), flightsClient, airportLookup, callsignRoutes,
+            mock(AircraftRepository.class), mock(AdsbdbClient.class), flightsClient, airportLookup, callsignRoutes, new AircraftDirectory(),
             Clock.fixed(NOW, ZoneOffset.UTC));
 
     @Test

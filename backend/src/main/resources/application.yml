@@ -48,11 +48,11 @@ spring:
         # migration A2's PRAGMA optimize pass), EstimatorAgent.refresh(),
         # AirportSeedService.sync(), RunwaySeedService.sync(),
         # LiveFeedBroadcaster.sendKeepalive() (the WebSocket ping),
-        # RouteFileUpdater.tick() (the daily check for a new routes
-        # file), CallsignRouteService.forgetGoneAircraft(),
+        # RouteFileUpdater.tick() and AircraftFileUpdater.tick() (the checks
+        # for a new routes or aircraft file), CallsignRouteService.forgetGoneAircraft(),
         # ArrivalConfirmationService.tick() and the two per-IP
         # rate-limit map sweeps (RestartRateLimiter, HotPollUserBudget) —
-        # thirteen — plus one spare so a single slow/stuck task never leaves
+        # fourteen — plus one spare so a single slow/stuck task never leaves
         # the pool fully saturated. (With sign-in on, the hourly, one-statement
         # ProfileSessions.prune() uses that spare.) Bump this again if another @Scheduled method is
         # ever added (grep -rn "@Scheduled(" backend/src/main). Retention and
@@ -66,7 +66,7 @@ spring:
         # would otherwise silently die under Cloudflare's ~100s idle
         # timeout during exactly the kind of long sweep that used to
         # starve everything else.
-        size: 14
+        size: 15
 
 server:
   port: 8080
@@ -141,6 +141,17 @@ flighttracker:
     # Removes the routes saved in the database before this file was used
     # (SavedAdsbdbRouteCleanup). They are unused either way; this can't be undone.
     delete-saved-adsbdb-routes: ${FLIGHTTRACKER_DELETE_SAVED_ROUTES:false}
+  # Type and registration per aircraft (service/enrichment/AircraftFileUpdater):
+  # the Mictronics aircraft database, ODC-By 1.0. A weekly file, checked every
+  # three days, downloaded (about 4 MB) only when it changed, and kept as
+  # mictronics-aircraft.zip next to the database.
+  aircraft-file:
+    # false: neither the source nor the saved copy is read; types and
+    # registrations come from adsbdb alone.
+    enabled: ${FLIGHTTRACKER_AIRCRAFT_FILE:true}
+    url: https://raw.githubusercontent.com/Mictronics/aircraft-database/main/indexedDB_old.zip
+    # A file with fewer aircraft than this is taken for a broken one (it has ~458,000).
+    min-aircraft: 300000
   # Optional social login and server-side profiles (design: section9-hq #84).
   # Default OFF: with the flag off no profile endpoint is wired and the app is
   # byte-identical to today — an anonymous visitor sees no sign-in control.

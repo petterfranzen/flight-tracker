@@ -14,7 +14,7 @@ import java.util.regex.Pattern;
  * Aircraft types the way people write them ("A380", "747", "Dreamliner", "737 MAX", "B77W"),
  * matched against the model names we hold ("Boeing 787-9 Dreamliner", "Airbus A320 251N").
  */
-final class AircraftTypes {
+public final class AircraftTypes {
 
     private static final Map<String, String> NICKNAMES = Map.of(
             "DREAMLINER", "787",
@@ -91,7 +91,7 @@ final class AircraftTypes {
     }
 
     /** Tells the model names the text means; empty when the text cannot name a type. */
-    static Optional<Predicate<String>> matching(String text) {
+    public static Optional<Predicate<String>> matching(String text) {
         String all = compact(text);
         String name = MAKER_IN_FRONT.matcher(all).replaceFirst("");
         // "Embraer 190" is E190; "Boeing 737" and "Airbus A320" say it all without the maker.
