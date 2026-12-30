@@ -16,6 +16,8 @@ import org.springframework.web.client.RestClient;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
+import java.time.LocalDate;
+import java.time.ZoneOffset;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Optional;
@@ -83,6 +85,7 @@ public class OpenSkyFlightsClient {
     private final String baseUrl;
     private final OpenSkyOAuthTokenProvider tokenProvider;
     private final Clock clock;
+    private final int maxRouteCallsPerDay;
     // This endpoint's own credit budget, deliberately independent of
     // OpenSkyAgent's: /flights draws on a separate OpenSky bucket, and unlike
     // the agent's 4-credit /states/all sweep a now-24h lookback always spans
@@ -95,19 +98,23 @@ public class OpenSkyFlightsClient {
     // state itself — one lock for everything this method needs to check
     // and update atomically before deciding whether to actually call out.
     private Instant lastCallAttemptAt = Instant.EPOCH;
+    private LocalDate routeCallsDay = LocalDate.EPOCH;
+    private int routeCallsToday;
 
     @Autowired
     public OpenSkyFlightsClient(
             @Value("${flighttracker.agents.opensky.base-url}") String baseUrl,
-            OpenSkyOAuthTokenProvider tokenProvider) {
-        this(baseUrl, tokenProvider, Clock.systemUTC());
+            OpenSkyOAuthTokenProvider tokenProvider,
+            @Value("${flighttracker.agents.opensky.route-lookups-per-day}") int maxRouteCallsPerDay) {
+        this(baseUrl, tokenProvider, Clock.systemUTC(), maxRouteCallsPerDay);
     }
 
     /** Package-private for tests: an injected Clock pins the pacing and the credit gate without sleeping. */
-    OpenSkyFlightsClient(String baseUrl, OpenSkyOAuthTokenProvider tokenProvider, Clock clock) {
+    OpenSkyFlightsClient(String baseUrl, OpenSkyOAuthTokenProvider tokenProvider, Clock clock, int maxRouteCallsPerDay) {
         this.baseUrl = baseUrl;
         this.tokenProvider = tokenProvider;
         this.clock = clock;
+        this.maxRouteCallsPerDay = maxRouteCallsPerDay;
 
         SimpleClientHttpRequestFactory requestFactory = new SimpleClientHttpRequestFactory();
         requestFactory.setConnectTimeout(5_000);
@@ -124,7 +131,7 @@ public class OpenSkyFlightsClient {
      * Origin/destination of the flight record that belongs to the current
      * leg (started at {@code legStart}). The outer Optional is empty when
      * OpenSky was never asked (no token, cooling down, pacing, credit spent,
-     * error — callers must not cache a miss that was never checked); the
+     * the day's route lookups used up, error — callers must not cache a miss that was never checked); the
      * inner Optional is empty when OpenSky answered but found no matching
      * record. /flights/aircraft only lists flights OpenSky has finished
      * processing, so for an aircraft still in the air its newest record is
@@ -136,7 +143,7 @@ public class OpenSkyFlightsClient {
     public Optional<Optional<Route>> fetchRoute(String icao24, Instant legStart) {
         if (legStart == null) return Optional.of(Optional.empty());
         Instant earliest = legStart.minus(LEG_MATCH_TOLERANCE);
-        Optional<List<OpenSkyFlight>> flights = fetchFlights(icao24, earliest);
+        Optional<List<OpenSkyFlight>> flights = fetchFlights(icao24, earliest, true);
         if (flights.isEmpty()) return Optional.empty();
         Optional<Route> route = flights.get().stream()
                 .filter(f -> f.firstSeen() != null && !Instant.ofEpochSecond(f.firstSeen()).isBefore(earliest))
@@ -164,7 +171,7 @@ public class OpenSkyFlightsClient {
      *         OpenSky answered but found no such record.
      */
     public LandingCheck confirmLanded(String icao24, Instant sinceObservedAt) {
-        Optional<List<OpenSkyFlight>> flights = fetchFlights(icao24, sinceObservedAt.minus(LEG_MATCH_TOLERANCE));
+        Optional<List<OpenSkyFlight>> flights = fetchFlights(icao24, sinceObservedAt.minus(LEG_MATCH_TOLERANCE), false);
         if (flights.isEmpty()) return new LandingCheck(false, Optional.empty());
         Optional<Instant> landed = flights.get().stream()
                 .filter(f -> f.lastSeen() != null && f.estArrivalAirport() != null)
@@ -174,7 +181,7 @@ public class OpenSkyFlightsClient {
         return new LandingCheck(true, landed);
     }
 
-    private Optional<List<OpenSkyFlight>> fetchFlights(String icao24, Instant from) {
+    private Optional<List<OpenSkyFlight>> fetchFlights(String icao24, Instant from, boolean forRoute) {
         Optional<String> token = tokenProvider.getAccessToken();
         if (token.isEmpty()) return Optional.empty();
 
@@ -192,6 +199,7 @@ public class OpenSkyFlightsClient {
             if (Duration.between(lastCallAttemptAt, now).compareTo(MIN_CALL_INTERVAL) < 0) {
                 return Optional.empty();
             }
+            if (forRoute && !takeRouteCall(now)) return Optional.empty();
             lastCallAttemptAt = now;
         }
 
@@ -243,6 +251,25 @@ public class OpenSkyFlightsClient {
             log.warn("OpenSky flights lookup failed for {}: {}", icao24, e.toString());
             return Optional.empty();
         }
+    }
+
+    /**
+     * Route lookups and landing checks share OpenSky's /flights credits, and
+     * only a landing check can tell that a flight has ended, so route lookups
+     * get a share of the day (UTC) and no more. Called with the lock held.
+     */
+    private boolean takeRouteCall(Instant now) {
+        LocalDate today = LocalDate.ofInstant(now, ZoneOffset.UTC);
+        if (!today.equals(routeCallsDay)) {
+            routeCallsDay = today;
+            routeCallsToday = 0;
+        }
+        if (routeCallsToday >= maxRouteCallsPerDay) return false;
+        routeCallsToday++;
+        if (routeCallsToday == maxRouteCallsPerDay) {
+            log.info("OpenSky route lookups: today's {} are used, no more until midnight UTC", maxRouteCallsPerDay);
+        }
+        return true;
     }
 
     public record LandingCheck(boolean answered, Optional<Instant> landedAt) {}

@@ -35,6 +35,10 @@ public class AirportRepository {
                 (Double) rs.getObject("longitude"));
     }
 
+    public List<Airport> findAll() {
+        return jdbcClient.sql("SELECT * FROM airport").query(AirportRepository::mapRow).list();
+    }
+
     public Optional<Airport> findById(String icaoCode) {
         return jdbcClient.sql("SELECT * FROM airport WHERE icao_code = :icaoCode")
                 .param("icaoCode", icaoCode)

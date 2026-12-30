@@ -48,10 +48,11 @@ spring:
         # migration A2's PRAGMA optimize pass), EstimatorAgent.refresh(),
         # AirportSeedService.sync(), RunwaySeedService.sync(),
         # LiveFeedBroadcaster.sendKeepalive() (the WebSocket ping),
-        # CallsignRouteService.resolveNext() (the paced callsign->route
-        # lookups), ArrivalConfirmationService.tick() and the two per-IP
+        # RouteFileUpdater.tick() (the daily check for a new routes
+        # file), CallsignRouteService.forgetGoneAircraft(),
+        # ArrivalConfirmationService.tick() and the two per-IP
         # rate-limit map sweeps (RestartRateLimiter, HotPollUserBudget) —
-        # twelve — plus one spare so a single slow/stuck task never leaves
+        # thirteen — plus one spare so a single slow/stuck task never leaves
         # the pool fully saturated. (With sign-in on, the hourly, one-statement
         # ProfileSessions.prune() uses that spare.) Bump this again if another @Scheduled method is
         # ever added (grep -rn "@Scheduled(" backend/src/main). Retention and
@@ -65,7 +66,7 @@ spring:
         # would otherwise silently die under Cloudflare's ~100s idle
         # timeout during exactly the kind of long sweep that used to
         # starve everything else.
-        size: 13
+        size: 14
 
 server:
   port: 8080
@@ -128,6 +129,18 @@ flighttracker:
   # default — deploy.sh/the systemd unit set FLIGHTTRACKER_DB_PATH to a
   # path under the service's real StateDirectory in production.
   db-path: ${FLIGHTTRACKER_DB_PATH:./data/flighttracker.db}
+  # Origin/destination per callsign (service/enrichment/RouteFileUpdater): the
+  # VRS standing-data routes file, CC0 1.0. Checked once a day, downloaded (about
+  # 5 MB) only when it changed, and kept as vrs-routes.csv.gz next to the database.
+  routes:
+    url: https://vrs-standing-data.adsb.lol/routes.csv.gz
+    # false: never ask for the file; a saved copy is still used.
+    download-enabled: ${FLIGHTTRACKER_ROUTES_DOWNLOAD:true}
+    # A file with fewer callsigns than this is taken for a broken one (it has ~630,000).
+    min-routes: 300000
+    # Removes the routes saved in the database before this file was used
+    # (SavedAdsbdbRouteCleanup). They are unused either way; this can't be undone.
+    delete-saved-adsbdb-routes: ${FLIGHTTRACKER_DELETE_SAVED_ROUTES:false}
   # Optional social login and server-side profiles (design: section9-hq #84).
   # Default OFF: with the flag off no profile endpoint is wired and the app is
   # byte-identical to today — an anonymous visitor sees no sign-in control.
@@ -382,6 +395,12 @@ flighttracker:
     opensky:
       enabled: true
       base-url: https://opensky-network.org/api
+      # Route lookups for single aircraft (a callsign with no known route)
+      # per UTC day. They share the /flights credits with landing checks: a
+      # standard account has 4,000 a day and a call that reaches back over
+      # midnight costs 30, so 60 lookups take at most 1,800 and leave the
+      # larger half to the landing checks.
+      route-lookups-per-day: 60
       # Origin/destination enrichment needs an authenticated call
       # (anonymous /flights/aircraft returns 403) — register a free
       # OAuth2 client-credentials app at https://opensky-network.org/login

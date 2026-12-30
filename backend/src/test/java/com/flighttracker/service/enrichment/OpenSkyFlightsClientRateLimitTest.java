@@ -32,6 +32,8 @@ class OpenSkyFlightsClientRateLimitTest {
     private static final String REMAINING = "X-Rate-Limit-Remaining";
     private static final String RETRY_AFTER = "X-Rate-Limit-Retry-After-Seconds";
 
+    private static final int ROUTE_CALLS_PER_DAY = 3;
+
     private StubHttpServer opensky;
     private MutableClock clock;
 
@@ -49,7 +51,7 @@ class OpenSkyFlightsClientRateLimitTest {
     private OpenSkyFlightsClient client() {
         OpenSkyOAuthTokenProvider tokenProvider = mock(OpenSkyOAuthTokenProvider.class);
         when(tokenProvider.getAccessToken()).thenReturn(Optional.of("test-token"));
-        return new OpenSkyFlightsClient(opensky.baseUrl(), tokenProvider, clock);
+        return new OpenSkyFlightsClient(opensky.baseUrl(), tokenProvider, clock, ROUTE_CALLS_PER_DAY);
     }
 
     @Test
@@ -95,6 +97,39 @@ class OpenSkyFlightsClientRateLimitTest {
         assertThat(opensky.requests()).hasSize(2);       // with no headers, nothing is assumed and the call goes out
     }
 
+    @Test
+    void routeLookupsStopAtTheirDailyShare_landingChecksDoNot() {
+        clock.set(Instant.parse("2026-10-01T10:00:00Z"));
+        opensky.reply(200, "[]");
+        OpenSkyFlightsClient client = client();
+        for (int i = 0; i < ROUTE_CALLS_PER_DAY; i++) {
+            assertThat(client.fetchRoute("abc123", clock.instant())).isPresent();
+            clock.advance(Duration.ofMinutes(1));
+        }
+
+        assertThat(client.fetchRoute("abc123", clock.instant())).as("unanswered, so not remembered as a miss").isEmpty();
+        assertThat(opensky.requests()).hasSize(ROUTE_CALLS_PER_DAY);
+        for (int i = 0; i < 5; i++) {
+            assertThat(client.confirmLanded("abc123", clock.instant()).answered()).isTrue();
+            clock.advance(Duration.ofMinutes(1));
+        }
+
+        clock.set(Instant.parse("2026-10-02T00:00:00Z"));
+        assertThat(client.fetchRoute("abc123", clock.instant())).as("a new day").isPresent();
+    }
+
+    @Test
+    void aRouteLookupThatIsNotSent_doesNotCount() {
+        clock.set(Instant.parse("2026-10-01T10:00:00Z"));
+        opensky.reply(200, "[]");
+        OpenSkyFlightsClient client = client();
+        for (int i = 0; i < 10; i++) client.fetchRoute("abc123", clock.instant());   // one call, nine paced away
+        clock.advance(Duration.ofMinutes(1));
+
+        assertThat(client.fetchRoute("abc123", clock.instant())).isPresent();
+        assertThat(opensky.requests()).hasSize(2);
+    }
+
     /** A Clock the test advances by hand, so pacing and the credit gate are deterministic without sleeping. */
     private static final class MutableClock extends Clock {
 
@@ -106,6 +141,10 @@ class OpenSkyFlightsClientRateLimitTest {
 
         void advance(Duration duration) {
             instant = instant.plus(duration);
+        }
+
+        void set(Instant to) {
+            instant = to;
         }
 
         void setNow() {

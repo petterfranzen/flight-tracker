@@ -24,6 +24,7 @@ import java.util.Optional;
 import java.util.function.Function;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.mock;
@@ -73,7 +74,7 @@ class ArrivalConfirmationServiceTest {
         clock.set(now);
         when(live.liveAircraft(any(), any())).thenAnswer(i -> List.copyOf(aircraft.values()));
         when(live.get(anyString())).thenAnswer(i -> Optional.ofNullable(aircraft.get(i.<String>getArgument(0))));
-        when(routes.cached(anyString())).thenReturn(Optional.empty());
+        when(routes.routeFor(any(), any())).thenReturn(Optional.empty());
         runways.replace(List.of(new Runway("ESSA", "19R", 59.65, 17.93, 190, 40.0, 3300)));
     }
 
@@ -163,7 +164,7 @@ class ArrivalConfirmationServiceTest {
 
     @Test
     void theArrivalAirportFallsBackToTheCallsignsDestination() {
-        when(routes.cached("SAS1")).thenReturn(Optional.of(
+        when(routes.routeFor(any(), eq("SAS1"))).thenReturn(Optional.of(
                 new Route("ESSA", null, null, null, "ESGG", null, null, null)));
         addGap("a1", "SAS1", gap(TrackState.LANDED_INFERRED, 0.92, null, now.minusSeconds(300)), now.minusSeconds(900));
         addGround("g1", "SAS1", now.minus(Duration.ofMinutes(10)), new Spot(10.0, 10.0)); // far from any runway

@@ -28,8 +28,12 @@ into the same jar. `README.md` covers the architecture.
   WebSocket pushes go through the in-process `PositionsPersistedEvent`
   (published by `PositionPersistenceService`, consumed by
   `LiveFeedBroadcaster`).
-- **Routes are keyed by callsign:** the `callsign_route` table,
-  `CallsignRouteService` and `CallsignRouteRepository`. The `aircraft`
+- **Routes are keyed by callsign and checked against the position:** always
+  ask `CallsignRouteService.routeFor(icao24, callsign)`, which gives a route
+  only when the live aircraft is, or earlier on this flight has been, somewhere
+  that route could take it (`RouteFit`, and `FlightLegs` for the memory). They come from the VRS standing-data file that
+  `RouteFileUpdater` keeps next to the database, in memory as a `RouteBook`.
+  The `callsign_route` table is no longer read or written. The `aircraft`
   table's `origin_*`/`destination_*` columns are legacy.
   `AircraftEnrichmentService` writes them as null, and `AircraftController`
   overrides them with the callsign route (`withRoute`). Don't read them.
@@ -83,6 +87,7 @@ cd backend && mvn -B verify -Pwith-frontend
 
 # Blackbox: run the jar, reopen the poll window, run the suite
 FLIGHTTRACKER_DB_PATH=/tmp/ft.db SERVER_ADDRESS=127.0.0.1 TRUST_LOCAL=true \
+  FLIGHTTRACKER_ROUTES_DOWNLOAD=false \
   java -Xmx512m -jar backend/target/flight-tracker.jar &
 # wait for: curl -fsS http://127.0.0.1:8080/api/health
 curl -sf -X POST http://127.0.0.1:8080/api/agents/restart

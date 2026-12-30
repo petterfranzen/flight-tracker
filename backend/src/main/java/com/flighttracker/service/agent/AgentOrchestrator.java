@@ -174,7 +174,7 @@ public class AgentOrchestrator {
                 // runs on a separate @Async thread, so kicking it off mid-transaction
                 // risks that thread querying for the aircraft row before this
                 // transaction has actually committed it.
-                newAircraft.forEach(r -> enrichmentService.enrichNewAircraft(r.icao24(), r.callsign()));
+                newAircraft.forEach(r -> enrichmentService.enrichNewAircraft(r.icao24()));
             }
         } catch (Exception e) {
             log.warn("Agent {} failed this cycle", agent.sourceName(), e);

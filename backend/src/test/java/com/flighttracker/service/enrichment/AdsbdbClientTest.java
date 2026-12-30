@@ -6,7 +6,6 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
-import org.junit.jupiter.params.provider.ValueSource;
 
 import java.io.IOException;
 import java.util.Optional;
@@ -14,20 +13,11 @@ import java.util.Optional;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**
- * Pins AdsbdbClient against a loopback adsbdb: how each JSON shape maps to a
- * Route / AircraftInfo, and how each HTTP outcome maps to a LookupStatus.
- * THROTTLED vs NOT_FOUND vs FAILED is what CallsignRouteService's backoff
- * and miss cache key on (see CallsignRouteServiceTest), so it is pinned here.
+ * Pins AdsbdbClient against a loopback adsbdb: how each JSON shape maps to an
+ * AircraftInfo, and how each HTTP outcome maps to a LookupStatus. A miss is
+ * stamped and not asked again; THROTTLED and FAILED are, so it matters which.
  */
 class AdsbdbClientTest {
-
-    private static final String ARLANDA =
-            "{\"icao_code\":\"ESSA\",\"iata_code\":\"ARN\",\"name\":\"Stockholm-Arlanda Airport\","
-                    + "\"latitude\":59.651901,\"longitude\":17.918600}";
-    private static final String SCHIPHOL =
-            "{\"icao_code\":\"EHAM\",\"iata_code\":\"AMS\",\"name\":\"Amsterdam Airport Schiphol\","
-                    + "\"latitude\":52.308601,\"longitude\":4.763890}";
-    private static final String NOT_FOUND_BODY = "{\"response\":\"unknown callsign\"}";
 
     private StubHttpServer adsbdb;
     private AdsbdbClient client;
@@ -43,14 +33,6 @@ class AdsbdbClientTest {
         adsbdb.close();
     }
 
-    /** An adsbdb /callsign answer; each airport is a JSON object or {@code null}. */
-    private record RouteJson(String origin, String destination) {
-        String body() {
-            return "{\"response\":{\"flightroute\":{\"callsign\":\"SAS1234\",\"origin\":" + origin
-                    + ",\"destination\":" + destination + "}}}";
-        }
-    }
-
     /** An adsbdb /aircraft answer; each field is a JSON literal (quoted string or {@code null}). */
     private record AircraftJson(String type, String manufacturer, String registration, String owner) {
         String body() {
@@ -58,104 +40,6 @@ class AdsbdbClientTest {
                     + manufacturer + ",\"mode_s\":\"4AC9E5\",\"registration\":" + registration
                     + ",\"registered_owner\":" + owner + "}}}";
         }
-    }
-
-    @Test
-    void foundRoute_mapsEveryAirportField() {
-        adsbdb.reply(200, new RouteJson(ARLANDA, SCHIPHOL).body());
-
-        AdsbdbClient.RouteLookup lookup = client.lookupRoute("SAS1234");
-
-        assertThat(lookup.status()).isEqualTo(LookupStatus.FOUND);
-        assertThat(lookup.route()).contains(new Route(
-                "ESSA", "Stockholm-Arlanda Airport", 59.651901, 17.918600,
-                "EHAM", "Amsterdam Airport Schiphol", 52.308601, 4.763890));
-    }
-
-    @Test
-    void lookup_requestsTheCallsignPathAsGiven() {
-        adsbdb.reply(200, new RouteJson(ARLANDA, SCHIPHOL).body());
-
-        client.lookupRoute("SAS1234");
-
-        assertThat(adsbdb.requests()).singleElement()
-                .satisfies(r -> assertThat(r.method() + " " + r.path()).isEqualTo("GET /callsign/SAS1234"));
-    }
-
-    @Test
-    void fetchRoute_returnsTheSameRouteAsLookupRoute() {
-        adsbdb.reply(200, new RouteJson(ARLANDA, SCHIPHOL).body());
-
-        assertThat(client.fetchRoute("SAS1234")).isEqualTo(client.lookupRoute("SAS1234").route());
-    }
-
-    @Test
-    void routeWithOnlyAnOrigin_isFoundWithNullDestinationFields() {
-        adsbdb.reply(200, new RouteJson(ARLANDA, "null").body());
-
-        AdsbdbClient.RouteLookup lookup = client.lookupRoute("SAS1234");
-
-        assertThat(lookup.status()).isEqualTo(LookupStatus.FOUND);
-        assertThat(lookup.route()).contains(new Route(
-                "ESSA", "Stockholm-Arlanda Airport", 59.651901, 17.918600, null, null, null, null));
-    }
-
-    @Test
-    void airportWithNullAndBlankFields_passesThemThroughUnchanged() {
-        adsbdb.reply(200, new RouteJson("{\"icao_code\":\"\",\"name\":null}", SCHIPHOL).body());
-
-        Route route = client.lookupRoute("SAS1234").route().orElseThrow();
-
-        assertThat(route.originAirport()).isEmpty();
-        assertThat(route.originAirportName()).isNull();
-        assertThat(route.originAirportLat()).isNull();
-        assertThat(route.originAirportLon()).isNull();
-        assertThat(route.destinationAirport()).isEqualTo("EHAM");
-    }
-
-    @ParameterizedTest(name = "{0}")
-    @ValueSource(strings = {
-            "{\"response\":{\"flightroute\":{\"callsign\":\"SAS1234\",\"origin\":null,\"destination\":null}}}",
-            "{\"response\":{\"flightroute\":null}}",
-            "{\"response\":null}",
-            "{}"
-    })
-    void answerWithoutARoute_isNotFound(String json) {
-        adsbdb.reply(200, json);
-
-        assertThat(client.lookupRoute("SAS1234")).isEqualTo(AdsbdbClient.RouteLookup.of(LookupStatus.NOT_FOUND));
-    }
-
-    @ParameterizedTest(name = "HTTP {0} -> {1}")
-    @CsvSource({
-            "404, NOT_FOUND",
-            "400, NOT_FOUND",
-            "429, THROTTLED",
-            "500, FAILED",
-            "503, FAILED"
-    })
-    void httpErrorStatus_mapsToLookupStatus(int status, LookupStatus expected) {
-        adsbdb.reply(status, NOT_FOUND_BODY);
-
-        AdsbdbClient.RouteLookup lookup = client.lookupRoute("SAS1234");
-
-        assertThat(lookup.status()).isEqualTo(expected);
-        assertThat(lookup.route()).isEmpty();
-    }
-
-    @Test
-    void malformedJson_isFailedNotNotFound() {
-        adsbdb.reply(200, "{\"response\":");
-
-        assertThat(client.lookupRoute("SAS1234").status()).isEqualTo(LookupStatus.FAILED);
-    }
-
-    @Test
-    void connectionFailure_isFailedAndFetchRouteIsEmpty() throws IOException {
-        AdsbdbClient unreachable = new AdsbdbClient(StubHttpServer.unusedBaseUrl());
-
-        assertThat(unreachable.lookupRoute("SAS1234").status()).isEqualTo(LookupStatus.FAILED);
-        assertThat(unreachable.fetchRoute("SAS1234")).isEmpty();
     }
 
     @Test
@@ -212,7 +96,9 @@ class AdsbdbClientTest {
             "200 | {} | NOT_FOUND",
             "404 | {\"response\":\"unknown aircraft\"} | NOT_FOUND",
             "429 | {} | THROTTLED",
+            "400 | {} | FAILED",
             "500 | {} | FAILED",
+            "503 | {} | FAILED",
             "200 | {\"response\": | FAILED"
     })
     void aircraftLookupThatYieldsNothing_isEmpty(int status, String json, LookupStatus expected) {

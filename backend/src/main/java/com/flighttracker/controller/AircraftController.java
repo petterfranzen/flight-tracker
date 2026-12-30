@@ -78,8 +78,7 @@ public class AircraftController {
         if (aircraft == null) return ResponseEntity.notFound().build();
 
         if (aircraft.metadataFetchedAt() == null) {
-            String callsign = liveStateStore.findLatestCallsign(icao24).orElse(null);
-            enrichmentService.enrichSynchronously(icao24, callsign);
+            enrichmentService.enrichSynchronously(icao24);
             aircraft = aircraftRepository.findById(icao24).orElse(aircraft);
         }
 
@@ -215,12 +214,12 @@ public class AircraftController {
     /**
      * Resolves a display name and IATA code for one ICAO route code —
      * always from the `airport` reference table for the IATA code (Aircraft
-     * has nowhere to cache one: neither adsbdb nor OpenSky's fallback route
+     * has nowhere to cache one: neither the callsign routes nor OpenSky's fallback
      * lookup ever returns one), and from that same table for the name too
      * whenever cachedName is null. cachedName itself came from
      * AircraftEnrichmentService.backfillNames, which only ever runs for
-     * routes resolved via OpenSky's fallback (bare codes) — a route adsbdb
-     * resolved directly already has a name and is used as-is here, but an
+     * routes resolved via OpenSky's fallback (bare codes) — a callsign
+     * route already has a name and is used as-is here, but an
      * aircraft enriched before that backfill existed, or via a path that
      * never populates it, would otherwise show a bare ICAO code forever
      * despite the name being sitting right there in the reference table for

@@ -56,7 +56,7 @@ class SwedaviaConfirmationTest {
         clock.set(now);
         when(live.liveAircraft(any(), any())).thenAnswer(i -> List.copyOf(aircraft.values()));
         when(live.get(anyString())).thenAnswer(i -> Optional.ofNullable(aircraft.get(i.<String>getArgument(0))));
-        when(routes.cached(anyString())).thenReturn(Optional.empty());
+        when(routes.routeFor(any(), any())).thenReturn(Optional.empty());
         when(aircraftRepository.findById(anyString())).thenReturn(Optional.empty());
         runways.replace(List.of(new Runway("ESSA", "19R", 59.65, 17.93, 190, 40.0, 3300)));
 

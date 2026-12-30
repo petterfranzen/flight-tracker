@@ -71,15 +71,13 @@ public class AircraftEnrichmentService {
     }
 
     @Async("enrichmentExecutor")
-    public void enrichNewAircraft(String icao24, String callsign) {
-        enrichSynchronously(icao24, callsign);
+    public void enrichNewAircraft(String icao24) {
+        enrichSynchronously(icao24);
     }
 
     /** Blocking — only call this from a single user-triggered request, never in bulk. */
-    public void enrichSynchronously(String icao24, String callsign) {
+    public void enrichSynchronously(String icao24) {
         AdsbdbClient.AircraftLookup lookup = adsbdbClient.lookupAircraft(icao24);
-        // Warms the callsign cache so the dossier/search have a route ready.
-        callsignRoutes.resolve(callsign);
         // Aircraft is immutable (cloud migration A2) — no more
         // load/mutate-fields/save; updateEnrichment issues a single
         // targeted UPDATE, only touching the columns a lookup actually
@@ -139,15 +137,15 @@ public class AircraftEnrichmentService {
 
     /**
      * The route of the flight this aircraft is on now: by callsign first
-     * (schedule-based, resolves airborne flights, changes with each leg's
-     * flight number), else OpenSky's record for the leg that started at
+     * (schedule-based and checked against the aircraft's position, changes
+     * with each leg's flight number), else OpenSky's record for the leg that started at
      * {@code legStart} — never an earlier leg's. Empty is the honest answer
      * when neither knows; the dossier shows "—" rather than a stale airport.
-     * Blocking: may make one adsbdb and one OpenSky call, so only for a
-     * single user-triggered dossier request.
+     * Blocking: may make one OpenSky call, so only for a single
+     * user-triggered dossier request.
      */
     public Optional<Route> routeFor(String icao24, String callsign, Instant legStart) {
-        Optional<Route> byCallsign = callsignRoutes.resolve(callsign);
+        Optional<Route> byCallsign = callsignRoutes.routeFor(icao24, callsign);
         if (byCallsign.isPresent()) return byCallsign;
         if (legStart == null) return Optional.empty();
 
@@ -160,7 +158,7 @@ public class AircraftEnrichmentService {
      * airport search.
      */
     public Optional<Route> knownRoute(String icao24, String callsign) {
-        Optional<Route> byCallsign = callsignRoutes.cached(callsign);
+        Optional<Route> byCallsign = callsignRoutes.routeFor(icao24, callsign);
         if (byCallsign.isPresent()) return byCallsign;
         return fallbackRoutes.known(icao24);
     }
