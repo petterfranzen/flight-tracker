@@ -231,7 +231,7 @@ the texts in every place.
 known), which the search results show.
 
 `/api/flights/search?q=` finds live planes by callsign (`BAW784`), flight
-number (`BA784`), registration (`SE-ROA`), type as people say it (`A380`,
+number (`BA784`; `IB265`, `IBE265` and `IBE0265` are the same flight), registration (`SE-ROA`), type as people say it (`A380`,
 `747`, `Dreamliner`) and airline (`Emirates`), and returns `registration`,
 `model` and `operator` too, each null when it isn't known. It answers from
 memory and our own tables and never calls out. Type and registration are known
@@ -272,6 +272,12 @@ flowchart LR
   with what it has and asks again in an hour; with no routes at all yet it asks
   again after 2 minutes, then 4, 8, 16 and 32. A restart reads the saved copy and needs no network.
   `FLIGHTTRACKER_ROUTES_DOWNLOAD=false` stops the requests.
+- **Looking up** (`RouteBook`). By the callsign as sent. Iberia, Korean Air and
+  others pad the number with zeros (`IBE0265`) where the file has none
+  (`IBE265`), so a callsign that isn't found is looked up without them, also with
+  letters after the number (`IBE05SA`, `IBE5SA`).
+  The search follows the same rule. The file lacks many of Jet2's and Transavia
+  France's routes, so many of their flights show none.
 - **Checking** (`RouteFit`). A leg fits when flying via the aircraft's position
   is at most 1.2 times the direct distance plus 100 km, or 1.5 times on a leg
   of 5,000 km or more, as flights between Europe and East Asia go far round. On
@@ -288,7 +294,8 @@ flowchart LR
 - **No route in the file.** Opening such an aircraft may ask OpenSky about that
   one aircraft, at most 60 times per UTC day
   (`flighttracker.agents.opensky.route-lookups-per-day`), so that landing checks
-  always have credits left.
+  always have credits left. The day's count is kept in `app_state`, so a restart
+  does not start it over.
 - **Removing the earlier routes** (`SavedAdsbdbRouteCleanup`). Routes saved
   before this file was used are no longer read, but stay in the database until
   the app is started with `FLIGHTTRACKER_DELETE_SAVED_ROUTES=true`. That empties

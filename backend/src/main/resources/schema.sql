@@ -153,7 +153,8 @@ CREATE TABLE IF NOT EXISTS airport (
 -- hot-poll-daily-call-budget counter (keys 'hotpoll.window_start' /
 -- 'hotpoll.call_count') and, one row per client IP, the per-IP
 -- hot-poll-seconds-per-ip-per-day budget (keys 'hotpoll.ip.<ip>') — see
--- PollWindowService and HotPollUserBudget respectively.
+-- PollWindowService and HotPollUserBudget respectively. Also the day's
+-- OpenSky route lookups ('opensky.route_lookups'), see OpenSkyFlightsClient.
 CREATE TABLE IF NOT EXISTS app_state (
     key        TEXT PRIMARY KEY,
     value      TEXT NOT NULL,

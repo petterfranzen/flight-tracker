@@ -399,7 +399,7 @@ flighttracker:
       # per UTC day. They share the /flights credits with landing checks: a
       # standard account has 4,000 a day and a call that reaches back over
       # midnight costs 30, so 60 lookups take at most 1,800 and leave the
-      # larger half to the landing checks.
+      # larger half to the landing checks. The count survives a restart.
       route-lookups-per-day: 60
       # Origin/destination enrichment needs an authenticated call
       # (anonymous /flights/aircraft returns 403) — register a free

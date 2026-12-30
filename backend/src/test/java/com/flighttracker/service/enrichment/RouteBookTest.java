@@ -37,6 +37,45 @@ class RouteBookTest {
     }
 
     @Test
+    void aNumberPaddedWithZeros_isFoundWithoutThem() {
+        RouteBook book = RouteFiles.book("IBE265 LEMD-MMMX", "KAL82 KJFK-RKSI", "EVA7 KSFO-RCTP", "CAL61 RCTP-EDDF");
+
+        assertThat(book.airports("IBE0265")).containsExactly("LEMD", "MMMX");
+        assertThat(book.airports("KAL0082")).containsExactly("KJFK", "RKSI");
+        assertThat(book.airports("EVA0007")).containsExactly("KSFO", "RCTP");
+        assertThat(book.airports("CAL0061")).containsExactly("RCTP", "EDDF");
+        assertThat(book.airports("CAL0610")).as("a zero at the end counts").isEmpty();
+    }
+
+    @Test
+    void lettersAfterAPaddedNumber_areKept() {
+        RouteBook book = RouteFiles.book("IBE5SA LEMD-LEBL", "IBE5 LEMD-EGLL", "IBE07LL LEMD-LFPO", "IBE7LL LEMD-EDDF");
+
+        assertThat(book.airports("IBE05SA")).containsExactly("LEMD", "LEBL");
+        assertThat(book.airports("IBE005SA")).containsExactly("LEMD", "LEBL");
+        assertThat(book.airports("IBE05SB")).as("another callsign than IBE5").isEmpty();
+        assertThat(book.airports("IBE07LL")).as("its own row comes first").containsExactly("LEMD", "LFPO");
+    }
+
+    @Test
+    void thePaddedAndTheShortNumber_whenBothAreInTheFile_eachHaveTheirOwnRoute() {
+        RouteBook book = RouteFiles.book("IBE0312 LEMD-EGLL", "IBE312 LEMD-SBGL");
+
+        assertThat(book.airports("IBE0312")).containsExactly("LEMD", "EGLL");
+        assertThat(book.airports("IBE312")).containsExactly("LEMD", "SBGL");
+        assertThat(book.airports("IBE00312")).containsExactly("LEMD", "SBGL");
+    }
+
+    @Test
+    void zerosThatMayMeanSomething_areKept() {
+        RouteBook book = RouteFiles.book("IBESA LEMD-LEBL", "IBE0 LEMD-LEBL", "AB12 ESSA-ESMS", "ABCD12 ESSA-ESMS", "IBE LEMD-LEBL");
+
+        for (String callsign : new String[]{"IBE0SA", "IBE000", "IBE00", "AB012", "ABCD012"}) {
+            assertThat(book.airports(callsign)).as("%s", callsign).isEmpty();
+        }
+    }
+
+    @Test
     void growsPastItsFirstSize() {
         String[] routes = new String[70_000];
         for (int i = 0; i < routes.length; i++) routes[i] = "X" + i + " ESSA-A" + i % 3000 + "-EGLL";

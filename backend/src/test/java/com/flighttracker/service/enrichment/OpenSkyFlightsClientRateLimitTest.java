@@ -1,8 +1,10 @@
 package com.flighttracker.service.enrichment;
 
+import com.flighttracker.repository.AppStateRepository;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.springframework.dao.DataAccessResourceFailureException;
 
 import java.io.IOException;
 import java.time.Clock;
@@ -10,6 +12,7 @@ import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneId;
 import java.time.ZoneOffset;
+import java.util.HashMap;
 import java.util.Map;
 import java.util.Optional;
 
@@ -36,6 +39,7 @@ class OpenSkyFlightsClientRateLimitTest {
 
     private StubHttpServer opensky;
     private MutableClock clock;
+    private final SavedState appState = new SavedState();
 
     @BeforeEach
     void startStub() throws IOException {
@@ -51,7 +55,7 @@ class OpenSkyFlightsClientRateLimitTest {
     private OpenSkyFlightsClient client() {
         OpenSkyOAuthTokenProvider tokenProvider = mock(OpenSkyOAuthTokenProvider.class);
         when(tokenProvider.getAccessToken()).thenReturn(Optional.of("test-token"));
-        return new OpenSkyFlightsClient(opensky.baseUrl(), tokenProvider, clock, ROUTE_CALLS_PER_DAY);
+        return new OpenSkyFlightsClient(opensky.baseUrl(), tokenProvider, appState, clock, ROUTE_CALLS_PER_DAY);
     }
 
     @Test
@@ -128,6 +132,60 @@ class OpenSkyFlightsClientRateLimitTest {
 
         assertThat(client.fetchRoute("abc123", clock.instant())).isPresent();
         assertThat(opensky.requests()).hasSize(2);
+    }
+
+    @Test
+    void aRestartKeepsTheDaysCount_untilMidnight() {
+        clock.set(Instant.parse("2026-10-01T10:00:00Z"));
+        opensky.reply(200, "[]");
+        for (int i = 0; i < ROUTE_CALLS_PER_DAY; i++) {
+            assertThat(client().fetchRoute("abc123", clock.instant())).as("a new client each time").isPresent();
+        }
+
+        OpenSkyFlightsClient restarted = client();
+        assertThat(restarted.fetchRoute("abc123", clock.instant())).isEmpty();
+        assertThat(opensky.requests()).hasSize(ROUTE_CALLS_PER_DAY);
+        assertThat(restarted.confirmLanded("abc123", clock.instant()).answered()).isTrue();
+
+        clock.set(Instant.parse("2026-10-02T00:00:00Z"));
+        assertThat(client().fetchRoute("abc123", clock.instant())).as("a new day").isPresent();
+    }
+
+    @Test
+    void withoutACountThatCanBeReadAndSaved_thereIsNoRouteLookup() {
+        clock.set(Instant.parse("2026-10-01T10:00:00Z"));
+        opensky.reply(200, "[]");
+
+        appState.failing = true;
+        assertThat(client().fetchRoute("abc123", clock.instant())).isEmpty();
+        assertThat(client().confirmLanded("abc123", clock.instant()).answered()).isTrue();
+
+        appState.failing = false;
+        appState.put(OpenSkyFlightsClient.ROUTE_CALLS_KEY, "2026-10-01 x");
+        assertThat(client().fetchRoute("abc123", clock.instant())).as("unreadable counts as used up").isEmpty();
+        clock.set(Instant.parse("2026-10-02T00:00:00Z"));
+        assertThat(client().fetchRoute("abc123", clock.instant())).as("for that day only").isPresent();
+    }
+
+    /** app_state without a database; what is in it outlives a client. */
+    private static final class SavedState extends AppStateRepository {
+
+        private final Map<String, String> rows = new HashMap<>();
+        private boolean failing;
+
+        SavedState() {
+            super(null, null);
+        }
+
+        @Override public Optional<String> get(String key) {
+            if (failing) throw new DataAccessResourceFailureException("database is locked");
+            return Optional.ofNullable(rows.get(key));
+        }
+
+        @Override public void put(String key, String value) {
+            if (failing) throw new DataAccessResourceFailureException("database is locked");
+            rows.put(key, value);
+        }
     }
 
     /** A Clock the test advances by hand, so pacing and the credit gate are deterministic without sleeping. */
