@@ -4,6 +4,7 @@ import tools.jackson.core.JacksonException;
 import tools.jackson.core.JsonParser;
 import tools.jackson.core.JsonToken;
 import tools.jackson.core.ObjectReadContext;
+import tools.jackson.core.StreamReadConstraints;
 import tools.jackson.core.TokenStreamFactory;
 import tools.jackson.core.json.JsonFactory;
 
@@ -25,7 +26,7 @@ import java.util.zip.ZipInputStream;
  * file, by its 24-bit address. Immutable: a new file makes a new book.
  *
  * <p>Held as flat arrays, like {@link RouteBook}: about 12 MB for the ~458,000
- * aircraft. Each {@code rows} element is an address above its 21-bit row
+ * aircraft. Each {@code rows} element is an address above its 20-bit row
  * number, sorted, so a lookup is a binary search.
  */
 final class AircraftBook {
@@ -35,11 +36,13 @@ final class AircraftBook {
     static final String ENTRY = "aircrafts.json";
 
     private static final int ADDRESS_LENGTH = 6;
-    private static final int ROW_BITS = 21;
-    private static final int MAX_ROWS = 1 << ROW_BITS;
+    private static final int ROW_BITS = 20;
+    static final int MAX_ROWS = 1 << ROW_BITS;
     private static final int MAX_REGISTRATION_LENGTH = 20;
-    /** Unpacked size limit for the whole file; the real one is about 28 MB. */
-    static final long MAX_UNPACKED_BYTES = 100_000_000L;
+    /** Unpacked size limit for the whole file; the real one is about 27 MB. */
+    static final long MAX_UNPACKED_BYTES = 50_000_000L;
+    /** The real file's longest text has 255 characters. */
+    static final int MAX_TEXT_LENGTH = 1000;
 
     /** Both may be null. */
     private record Type(String code, String name) {
@@ -103,6 +106,8 @@ final class AircraftBook {
     private static final JsonFactory JSON = JsonFactory.builder()
             .disable(TokenStreamFactory.Feature.CANONICALIZE_PROPERTY_NAMES)
             .disable(TokenStreamFactory.Feature.INTERN_PROPERTY_NAMES)
+            .streamReadConstraints(StreamReadConstraints.builder()
+                    .maxStringLength(MAX_TEXT_LENGTH).maxNameLength(MAX_TEXT_LENGTH).build())
             .build();
 
     private static AircraftBook parse(InputStream json) throws IOException {

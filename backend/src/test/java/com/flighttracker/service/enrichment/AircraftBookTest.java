@@ -81,4 +81,26 @@ class AircraftBookTest {
         assertThat(bomb.length).isLessThan(1_000_000);
         assertThatThrownBy(() -> read(bomb)).isInstanceOf(IOException.class).hasMessageContaining("too large");
     }
+
+    @Test
+    void aTextOrANameThatIsTooLong_makesTheFileUnusable() throws IOException {
+        String longest = "x".repeat(AircraftBook.MAX_TEXT_LENGTH);
+        assertThat(read(AircraftFiles.of("4CA536|EI-SCI|A20N|" + longest)).size()).isEqualTo(1);
+
+        String far = longest.repeat(100);
+        assertThatThrownBy(() -> read(AircraftFiles.of("4CA536|EI-SCI|A20N|" + far))).isInstanceOf(IOException.class);
+        assertThatThrownBy(() -> read(AircraftFiles.of(far + "|EI-SCI|A20N"))).isInstanceOf(IOException.class);
+    }
+
+    @Test
+    void theNumberOfAircraftHasALimit() throws IOException {
+        StringBuilder json = new StringBuilder("{");
+        for (int i = 0; i < AircraftBook.MAX_ROWS; i++) json.append("\"%06X\":{\"r\":\"N1\"},".formatted(i));
+        String full = json.toString();
+
+        assertThat(read(AircraftFiles.zip(AircraftBook.ENTRY, full.substring(0, full.length() - 1) + "}")).size())
+                .isEqualTo(AircraftBook.MAX_ROWS);
+        assertThatThrownBy(() -> read(AircraftFiles.zip(AircraftBook.ENTRY, full + "\"FFFFFF\":{\"r\":\"N1\"}}")))
+                .isInstanceOf(IOException.class).hasMessageContaining("too many rows");
+    }
 }

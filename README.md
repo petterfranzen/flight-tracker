@@ -331,10 +331,13 @@ flowchart LR
 
 - **Fetching** (`AircraftFileUpdater`, which shares its rules with the routes
   file in `DataFileUpdater`). A conditional request, about 4 MB when the file has
-  changed. A new file must unpack completely to at most 100 MB, hold at least
-  300,000 aircraft and at least 80% as many as the current one, with at most 1%
-  unreadable entries; otherwise the current one stays. The files are read one at
-  a time, to keep the memory peak down.
+  changed. A new file must unpack completely to at most 50 MB, hold at least
+  300,000 aircraft (and at most 1,048,576) and at least 80% as many as the
+  current one, with at most 1% unreadable entries and no text over 1,000
+  characters; otherwise the current one stays. The files are read one at a time,
+  to keep the memory peak down. If the app stopped while reading a new file
+  (`mictronics-aircraft.zip.reading` is there), it asks again three days after
+  that, or an hour when it has no file.
 - **Names** (`AircraftTypeNames`). Our name for the ICAO code, from
   `backend/src/main/resources/aircraft-type-names.tsv` ("A20N" is "Airbus
   A320neo"), so a type always reads the same. For a code without one: the file's
