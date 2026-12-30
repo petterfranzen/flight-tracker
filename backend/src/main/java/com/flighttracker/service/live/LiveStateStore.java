@@ -461,29 +461,6 @@ public class LiveStateStore {
     }
 
     /**
-     * Callsign search, mirroring FlightPositionRepository.searchLive:
-     * live aircraft whose callsign contains query (case-insensitive),
-     * prefix matches ranked first, then alphabetical, limited. query is
-     * matched as a plain substring — no LIKE-style escaping needed any
-     * more now this isn't a SQL pattern (see FlightController.search).
-     */
-    public List<FlightPosition> searchByCallsign(String query, Instant staleAirborneCutoff, Instant landedCutoff, int limit) {
-        String needle = query.toLowerCase();
-        return byIcao24.values().stream()
-                .filter(a -> isLive(a, staleAirborneCutoff, landedCutoff))
-                .filter(a -> a.callsign() != null && a.callsign().toLowerCase().contains(needle))
-                .sorted((a, b) -> {
-                    boolean aPrefix = a.callsign().toLowerCase().startsWith(needle);
-                    boolean bPrefix = b.callsign().toLowerCase().startsWith(needle);
-                    if (aPrefix != bPrefix) return aPrefix ? -1 : 1;
-                    return a.callsign().compareTo(b.callsign());
-                })
-                .limit(limit)
-                .map(LiveStateStore::toFlightPosition)
-                .toList();
-    }
-
-    /**
      * Every currently-live aircraft's raw in-memory state (not converted to
      * FlightPosition) — for FlightController's airport search, which needs
      * each candidate's icao24 to join against the `aircraft`/`airport`

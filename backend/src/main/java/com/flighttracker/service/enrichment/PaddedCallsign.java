@@ -21,4 +21,9 @@ public final class PaddedCallsign {
     public static String unpadded(String callsign) {
         return PADDED.matcher(callsign).replaceFirst("$1$2");
     }
+
+    /** Whether two callsigns, trimmed and in upper case, name one flight: equal, or equal without such zeros. */
+    public static boolean sameFlight(String a, String b) {
+        return a.equals(b) || a.regionMatches(0, b, 0, 3) && unpadded(a).equals(unpadded(b));
+    }
 }
