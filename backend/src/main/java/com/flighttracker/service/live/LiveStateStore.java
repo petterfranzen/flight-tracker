@@ -30,6 +30,7 @@ import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Predicate;
 
 /**
  * In-memory replacement for the aircraft_latest_position table (cloud
@@ -343,12 +344,14 @@ public class LiveStateStore {
         return out;
     }
 
-    /** Trimmed marker view for the map's bulk /live fetch, mirroring findLiveMarkers/findLiveMarkersInBounds. bounds null = worldwide. */
-    public List<LiveMarker> liveMarkers(Instant staleAirborneCutoff, Instant landedCutoff, Bounds bounds) {
+    /** Trimmed marker view for the map's bulk /live fetch, mirroring findLiveMarkers/findLiveMarkersInBounds. bounds null = worldwide; onMap is FlightStates.onMap. */
+    public List<LiveMarker> liveMarkers(Instant staleAirborneCutoff, Instant landedCutoff, Bounds bounds,
+                                        Predicate<LiveAircraft> onMap) {
         List<LiveMarker> out = new ArrayList<>();
         for (LiveAircraft a : byIcao24.values()) {
             if (!isLive(a, staleAirborneCutoff, landedCutoff)) continue;
             if (bounds != null && !bounds.contains(a.displayLatitude(), a.displayLongitude())) continue;
+            if (!onMap.test(a)) continue;
             out.add(marker(a));
         }
         return out;
@@ -384,11 +387,11 @@ public class LiveStateStore {
         return count;
     }
 
-    /** Mirrors FlightPositionRepository.countLive. */
-    public long countLive(Instant staleAirborneCutoff, Instant landedCutoff) {
+    /** How many liveMarkers returns worldwide. */
+    public long countLive(Instant staleAirborneCutoff, Instant landedCutoff, Predicate<LiveAircraft> onMap) {
         long count = 0;
         for (LiveAircraft a : byIcao24.values()) {
-            if (isLive(a, staleAirborneCutoff, landedCutoff)) count++;
+            if (isLive(a, staleAirborneCutoff, landedCutoff) && onMap.test(a)) count++;
         }
         return count;
     }

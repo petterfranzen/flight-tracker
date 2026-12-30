@@ -179,8 +179,8 @@ public class AirportFlightsService {
     }
 
     private AirportFlights find(Airport airport, Instant now) {
-        // Only what has reported lately, and arrivals still on their way over an ocean: the map keeps
-        // other silent aircraft for hours more, but those flights are no longer arriving anywhere.
+        // What the map shows (FlightStates.onMap), but of those silent for hours only the arrivals:
+        // one over an ocean is still on its way here, but it left the other airport long ago.
         Instant lately = now.minus(LiveVisibilityWindows.ACTIVE_TRAFFIC_WINDOW);
         List<Candidate> departures = new ArrayList<>();
         List<Candidate> arrivals = new ArrayList<>();
@@ -192,7 +192,8 @@ public class AirportFlightsService {
             // Not one of this airport's flights, or one back to where it started ("ARN → ARN").
             if (arriving == departing) continue;
             Candidate c = candidate(airport, a, route, arriving, now);
-            if (!a.observedAt().isAfter(lately) && !(arriving && c.state() == State.QUIET || a.onGround())) continue;
+            if (!FlightStates.onMap(a, c.state(), now)) continue;
+            if (!arriving && !a.onGround() && FlightStates.longSilent(a, now)) continue;
             // On the ground somewhere else, a departure has already landed.
             boolean landedElsewhere = c.down() && !c.atAirport();
             if (arriving) arrivals.add(c);

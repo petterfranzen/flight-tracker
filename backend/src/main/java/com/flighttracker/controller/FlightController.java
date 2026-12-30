@@ -73,6 +73,9 @@ public class FlightController {
      * no per-endpoint overlay step to remember, unlike the old
      * EstimatedPositionCache.overlay() this replaced.
      *
+     * Leaves out the aircraft that FlightStates.onMap says have most likely
+     * landed unseen; /search and liveOne still find them.
+     *
      * Returns LiveMarker, not the full FlightPosition — this is the map's
      * bulk, every-pan-and-zoom fetch, and at a continent or world-sized
      * viewport that's tens of thousands of rows; a client only ever draws a
@@ -85,7 +88,7 @@ public class FlightController {
         Cutoffs c = Cutoffs.at(Instant.now());
         Bounds bounds = viewport.bounds().orElse(null);
         if (bounds != null) viewportService.report(bounds);
-        return liveStateStore.liveMarkers(c.staleAirborne(), c.landed(), bounds);
+        return liveStateStore.liveMarkers(c.staleAirborne(), c.landed(), bounds, flightStates::onMap);
     }
 
     /**
@@ -100,9 +103,9 @@ public class FlightController {
         Cutoffs c = Cutoffs.at(Instant.now());
         // active=true: only aircraft in the air that reported within
         // ACTIVE_TRAFFIC_WINDOW (what the map's "ACTIVE" chip shows), not
-        // everything still remembered.
+        // everything /live returns.
         if (active) return liveStateStore.countActive(c.active());
-        return liveStateStore.countLive(c.staleAirborne(), c.landed());
+        return liveStateStore.countLive(c.staleAirborne(), c.landed(), flightStates::onMap);
     }
 
     /**
@@ -125,12 +128,14 @@ public class FlightController {
      * known position (with the frontend's own staleness warning) rather
      * than silently disappearing from this endpoint once it ages past a
      * cutoff meant for deciding what's worth putting on the map in the
-     * first place.
+     * first place. One that /live no longer returns (FlightStates.onMap) is
+     * placed where it was last heard from, not at the estimate.
      */
     @GetMapping("/{icao24}/live")
     public ResponseEntity<FlightPosition> liveOne(@PathVariable String icao24) {
         icao24 = normalizeIcao24(icao24);
-        return liveStateStore.findLatestPosition(icao24)
+        return liveStateStore.get(icao24)
+                .map(flightStates::positionOf)
                 .map(ResponseEntity::ok)
                 .orElseGet(() -> ResponseEntity.notFound().build());
     }
@@ -139,14 +144,16 @@ public class FlightController {
      * Coverage-gap state of one aircraft: observed (live or on the ground)
      * or, while it has gone silent, the estimator's inferred position and
      * landing call, or a provider's confirmation (landed, at the gate). Same lookup as liveOne, so 404 means the same thing:
-     * the live set has no such aircraft.
+     * the live set has no such aircraft. No estimate for one that has left the map (FlightStates.onMap).
      */
     @GetMapping("/{icao24}/status")
     public ResponseEntity<TrackStatus> status(@PathVariable String icao24) {
         icao24 = normalizeIcao24(icao24);
         return liveStateStore.get(icao24)
-                .map(a -> ResponseEntity.ok(TrackStatus.from(a, confirmationStore.forAircraft(a))
-                        .withFlightStatus(flightStates.of(a))))
+                .map(a -> {
+                    TrackStatus status = TrackStatus.from(a, confirmationStore.forAircraft(a)).withFlightStatus(flightStates.of(a));
+                    return ResponseEntity.ok(flightStates.onMap(a) ? status : status.withoutEstimate());
+                })
                 .orElseGet(() -> ResponseEntity.notFound().build());
     }
 

@@ -2,6 +2,7 @@ package com.flighttracker.service.live;
 
 import com.flighttracker.dto.FlightStatus;
 import com.flighttracker.dto.FlightStatus.State;
+import com.flighttracker.model.FlightPosition;
 import com.flighttracker.service.LiveVisibilityWindows;
 import com.flighttracker.service.coverage.LastSeenAirport;
 import com.flighttracker.service.coverage.RunwayIndex;
@@ -48,6 +49,33 @@ public class FlightStates {
         return statusOf(a, stateOf(a, route, clock.instant()));
     }
 
+    /**
+     * The one rule for which live aircraft are still shown as flying: the map and the airport lists
+     * both use it. In the air and silent for longer than ACTIVE_TRAFFIC_WINDOW, one stays only while
+     * its route is known and says that it is not there yet; most of the others have landed. One that
+     * last reported from the ground is not affected. It only decides among the live aircraft, so
+     * STALE_AIRBORNE_BOUND stays the outer limit. Search, the watched flights and a link still find the others.
+     */
+    public boolean onMap(LiveAircraft a) {
+        Instant now = clock.instant();
+        // The route is only looked up for the few that it decides.
+        if (a.onGround() || !longSilent(a, now)) return true;
+        return onMap(a, stateOf(a, enrichmentService.knownRoute(a.icao24(), a.callsign()).orElse(null), now), now);
+    }
+
+    /** @param state its {@link #stateOf} at {@code now} */
+    static boolean onMap(LiveAircraft a, State state, Instant now) {
+        return a.onGround() || !longSilent(a, now) || state == State.QUIET;
+    }
+
+    /**
+     * Where to show an aircraft that was asked for by name: like the map while it is on it, and
+     * otherwise where it was last heard from, since the estimate has run on for hours by then.
+     */
+    public FlightPosition positionOf(LiveAircraft a) {
+        return LiveStateStore.toFlightPosition(onMap(a) ? a : a.withoutEstimatedPosition());
+    }
+
     FlightStatus statusOf(LiveAircraft a, State state) {
         return new FlightStatus(state, lastSeenAirport.codeFor(a), a.observedAt());
     }
@@ -57,12 +85,16 @@ public class FlightStates {
         if (LANDED.contains(liveStateStore.stateOf(a))) return State.LANDED;
         if (a.onGround()) return State.ON_GROUND;
         Duration silence = Duration.between(a.observedAt(), now);
-        boolean longSilent = silence.compareTo(LiveVisibilityWindows.ACTIVE_TRAFFIC_WINDOW) > 0;
+        boolean longSilent = longSilent(a, now);
         Long minutes = minutesLeft(a, route, now);
         if (minutes != null && isDue(a, route, minutes, silence)) return longSilent ? State.UNKNOWN : State.SHOULD_BE_LANDING;
         if (!quiet(silence)) return State.IN_AIR;
         // Hours on and with no way to tell when it is due, it may be anywhere.
         return longSilent && minutes == null ? State.UNKNOWN : State.QUIET;
+    }
+
+    static boolean longSilent(LiveAircraft a, Instant now) {
+        return !a.observedAt().isAfter(now.minus(LiveVisibilityWindows.ACTIVE_TRAFFIC_WINDOW));
     }
 
     static boolean quiet(Duration silence) {
