@@ -1,5 +1,6 @@
 package com.flighttracker.service.schedule;
 
+import com.flighttracker.repository.Airlines;
 import com.flighttracker.service.confirmation.ConfirmationBudgets;
 import com.flighttracker.service.confirmation.SwedaviaArrivalsProvider;
 import org.slf4j.Logger;
@@ -19,6 +20,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.regex.Pattern;
 import java.util.stream.Stream;
 
 /**
@@ -44,15 +46,8 @@ public class FlightScheduleService {
     /** Where a bare flight number is looked for when the caller names no airport. */
     static final List<String> DEFAULT_AIRPORTS = List.of("ARN", "BMA", "GOT");
 
-    /** IATA airline code to the ICAO telephony prefix used in callsigns. */
-    static final Map<String, String> ICAO_PREFIX = Map.ofEntries(
-            Map.entry("BA", "BAW"), Map.entry("SK", "SAS"), Map.entry("DY", "NOZ"), Map.entry("D8", "NSZ"),
-            Map.entry("AY", "FIN"), Map.entry("LH", "DLH"), Map.entry("KL", "KLM"), Map.entry("AF", "AFR"),
-            Map.entry("FR", "RYR"), Map.entry("U2", "EZY"), Map.entry("W6", "WZZ"), Map.entry("LX", "SWR"),
-            Map.entry("OS", "AUA"), Map.entry("LO", "LOT"), Map.entry("TP", "TAP"), Map.entry("IB", "IBE"),
-            Map.entry("SN", "BEL"), Map.entry("EI", "EIN"), Map.entry("VY", "VLG"), Map.entry("TK", "THY"),
-            Map.entry("EK", "UAE"), Map.entry("QR", "QTR"), Map.entry("FI", "ICE"), Map.entry("EW", "EWG"),
-            Map.entry("WF", "WIF"), Map.entry("DL", "DAL"), Map.entry("UA", "UAL"), Map.entry("AA", "AAL"));
+    /** What a board's flight number can look like ("SK528", "D84321", "TVS1234"); other search text needs no board. */
+    private static final Pattern FLIGHT_NUMBER = Pattern.compile("^(?=.*[A-Z])[A-Z0-9]{2,3}\\d{1,4}[A-Z]?$");
 
     private static final Map<String, String> STATUS = Map.of(
             "SCH", "Scheduled", "FPL", "Flight plan filed", "FLS", "Suspended", "SEQ", "Sequenced",
@@ -119,6 +114,7 @@ public class FlightScheduleService {
 
     public List<ScheduledFlight> byFlightNumber(String flight, LocalDate date, List<String> airports, Outcome outcome) {
         String wanted = normalizeFlight(flight);
+        if (!FLIGHT_NUMBER.matcher(wanted).matches()) return List.of(); // an aircraft type, a registration, an airline
         List<String> where = airports == null || airports.isEmpty() ? DEFAULT_AIRPORTS : airports;
         List<ScheduledFlight> out = new ArrayList<>();
         for (String airport : where) {
@@ -293,15 +289,15 @@ public class FlightScheduleService {
         return STATUS.getOrDefault(code.toUpperCase(Locale.ROOT), code);
     }
 
-    /** Swedavia's own callsign if it gives one, else the airline's ICAO code (or our prefix table) plus the number. */
+    /** Swedavia's own callsign if it gives one, else the airline's ICAO code (or our own airline table) plus the number. */
     static String callsign(JsonNode flight, String flightNumber) {
         String given = text(flight.path("flightLegIdentifier").path("callsign"));
         if (given != null) return given.toUpperCase(Locale.ROOT);
         String n = normalizeFlight(flightNumber);
-        java.util.regex.Matcher m = java.util.regex.Pattern.compile("^([A-Z0-9]{2})(\\d+[A-Z]?)$").matcher(n);
+        java.util.regex.Matcher m = Pattern.compile("^([A-Z0-9]{2})(\\d+[A-Z]?)$").matcher(n);
         if (!m.matches()) return null;
         String prefix = text(flight.path("airlineOperator").path("icao"));
-        if (prefix == null) prefix = ICAO_PREFIX.get(m.group(1));
+        if (prefix == null) prefix = Airlines.icaoOf(m.group(1)).orElse(null);
         return prefix == null ? null : prefix.toUpperCase(Locale.ROOT) + m.group(2);
     }
 

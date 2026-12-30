@@ -1,0 +1,203 @@
+icao_code	iata_code	names
+BAW	BA	British Airways
+SHT	BA	British Airways Shuttle
+CFE	BA	BA CityFlyer|British Airways CityFlyer
+EFW	BA	BA Euroflyer|British Airways Euroflyer
+SAS	SK	SAS|Scandinavian Airlines
+SZS	SK	SAS Connect|Scandinavian Airlines Connect
+VKG	DK	Sunclass Airlines
+NOZ	DY	Norwegian Air Shuttle
+NSZ	D8	Norwegian Air Sweden
+FIN	AY	Finnair
+DLH	LH	Lufthansa
+CLH	LH	Lufthansa CityLine
+GEC	LH	Lufthansa Cargo
+KLM	KL	KLM|Royal Dutch Airlines
+KLC	KL	KLM Cityhopper
+AFR	AF	Air France
+HOP	AF	Air France Hop
+RYR	FR	Ryanair
+RUK	RK	Ryanair UK
+EZY	U2	easyJet
+EJU	U2	easyJet Europe
+EZS	DS	easyJet Switzerland
+WZZ	W6	Wizz Air
+WMT	W4	Wizz Air Malta
+WUK	W9	Wizz Air UK
+SWR	LX	Swiss|Swiss International Air Lines
+EDW	WK	Edelweiss Air
+AUA	OS	Austrian Airlines
+LOT	LO	LOT Polish Airlines|Polish Airlines
+TAP	TP	TAP Air Portugal
+IBE	IB	Iberia
+IBS	I2	Iberia Express
+ANE	YW	Air Nostrum
+AEA	UX	Air Europa
+BEL	SN	Brussels Airlines
+EIN	EI	Aer Lingus
+VLG	VY	Vueling
+VOE	V7	Volotea
+THY	TK	Turkish Airlines
+TKJ	VF	AJet
+PGT	PC	Pegasus Airlines
+SXS	XQ	SunExpress
+UAE	EK	Emirates
+ETD	EY	Etihad Airways
+FDB	FZ	flydubai
+ABY	G9	Air Arabia
+QTR	QR	Qatar Airways
+GFA	GF	Gulf Air
+KAC	KU	Kuwait Airways
+OMA	WY	Oman Air
+SVA	SV	Saudia
+KNE	XY	flynas
+RJA	RJ	Royal Jordanian
+MEA	ME	Middle East Airlines
+ELY	LY	El Al
+MSR	MS	EgyptAir
+RAM	AT	Royal Air Maroc
+DAH	AH	Air Algerie
+ETH	ET	Ethiopian Airlines
+KQA	KQ	Kenya Airways
+SAA	SA	South African Airways
+RWD	WB	RwandAir
+ICE	FI	Icelandair
+EWG	EW	Eurowings
+CFG	DE	Condor
+TUI	X3	TUI fly Germany|TUIfly
+TOM	BY	TUI Airways
+JAF	TB	TUI fly Belgium
+BLX	6B	TUI fly Nordic
+TFL	OR	TUI fly Netherlands
+TRA	HV	Transavia
+TVF	TO	Transavia France
+EXS	LS	Jet2
+LOG	LM	Loganair
+VIR	VS	Virgin Atlantic
+WIF	WF	Wideroe
+BTI	BT	airBaltic
+AEE	A3	Aegean Airlines
+OAL	OA	Olympic Air
+CTN	OU	Croatia Airlines
+ASL	JU	Air Serbia
+ITY	AZ	ITA Airways
+NOS	NO	Neos
+LGL	LG	Luxair
+FHY	FH	Freebird Airlines
+DTR	DX	DAT|Danish Air Transport
+BRX	TF	BRA|Braathens
+AFL	SU	Aeroflot
+SBI	S7	S7 Airlines|Siberia Airlines
+SDM	FV	Rossiya
+SVR	U6	Ural Airlines
+UTA	UT	UTair
+KZR	KC	Air Astana
+UZB	HY	Uzbekistan Airways
+AHY	J2	Azerbaijan Airlines
+AIC	AI	Air India
+AXB	IX	Air India Express
+IGO	6E	IndiGo
+AKJ	QP	Akasa Air
+SEJ	SG	SpiceJet
+ALK	UL	SriLankan Airlines
+PIA	PK	Pakistan International Airlines
+SIA	SQ	Singapore Airlines
+TGW	TR	Scoot
+MAS	MH	Malaysia Airlines
+AXM	AK	AirAsia
+XAX	D7	AirAsia X
+MXD	OD	Batik Air Malaysia
+THA	TG	Thai Airways
+AIQ	FD	Thai AirAsia
+HVN	VN	Vietnam Airlines
+VJC	VJ	VietJet Air
+GIA	GA	Garuda Indonesia
+LNI	JT	Lion Air
+CTV	QG	Citilink
+PAL	PR	Philippine Airlines
+CEB	5J	Cebu Pacific
+CPA	CX	Cathay Pacific
+HKE	UO	HK Express
+CAL	CI	China Airlines
+EVA	BR	EVA Air
+SJX	JX	Starlux Airlines
+CCA	CA	Air China
+CES	MU	China Eastern Airlines
+CSN	CZ	China Southern Airlines
+CHH	HU	Hainan Airlines
+CXA	MF	Xiamen Airlines
+CSZ	ZH	Shenzhen Airlines
+CQH	9C	Spring Airlines
+CSC	3U	Sichuan Airlines
+CDG	SC	Shandong Airlines
+DKH	HO	Juneyao Air
+KAL	KE	Korean Air
+AAR	OZ	Asiana Airlines
+JJA	7C	Jeju Air
+JNA	LJ	Jin Air
+TWB	TW	T'way Air
+JAL	JL	Japan Airlines
+ANA	NH	All Nippon Airways|ANA
+SKY	BC	Skymark Airlines
+APJ	MM	Peach
+QFA	QF	Qantas
+JST	JQ	Jetstar
+VOZ	VA	Virgin Australia
+ANZ	NZ	Air New Zealand
+FJI	FJ	Fiji Airways
+DAL	DL	Delta Air Lines
+UAL	UA	United Airlines
+AAL	AA	American Airlines
+SWA	WN	Southwest Airlines
+JBU	B6	JetBlue
+ASA	AS	Alaska Airlines
+HAL	HA	Hawaiian Airlines
+FFT	F9	Frontier Airlines
+AAY	G4	Allegiant Air
+SCX	SY	Sun Country Airlines
+MXY	MX	Breeze Airways
+VXP	XP	Avelo Airlines
+SKW	OO	SkyWest Airlines
+RPA	YX	Republic Airways
+ENY	MQ	Envoy Air
+EDV	9E	Endeavor Air
+JIA	OH	PSA Airlines
+PDT	PT	Piedmont Airlines
+ASH	YV	Mesa Airlines
+GJS	G7	GoJet Airlines
+QXE	QX	Horizon Air
+KAP	9K	Cape Air
+ACA	AC	Air Canada
+ROU	RV	Air Canada Rouge
+JZA	QK	Jazz Aviation
+WJA	WS	WestJet
+POE	PD	Porter Airlines
+TSC	TS	Air Transat
+AMX	AM	Aeromexico
+VOI	Y4	Volaris
+VIV	VB	Viva|VivaAerobus
+CMP	CM	Copa Airlines
+AVA	AV	Avianca
+LAN	LA	LATAM Airlines|LATAM Chile
+TAM	LA	LATAM Brasil|LATAM Airlines Brasil
+LPE	LP	LATAM Peru
+GLO	G3	GOL|Gol Linhas Aereas
+AZU	AD	Azul
+ARG	AR	Aerolineas Argentinas
+SKU	H2	Sky Airline
+JAT	JA	JetSmart
+FDX	FX	FedEx
+UPS	5X	UPS Airlines
+GTI	5Y	Atlas Air
+ABX	GB	ABX Air
+ATN	8C	Air Transport International
+CKS	K4	Kalitta Air
+CLX	CV	Cargolux
+BOX	3S	AeroLogic
+BCS	QY	DHL|European Air Transport
+DHK	D0	DHL Air UK
+CJT	W8	Cargojet
+NJE		NetJets Europe
+EJA	1I	NetJets
+LXJ		Flexjet
+VJT		VistaJet

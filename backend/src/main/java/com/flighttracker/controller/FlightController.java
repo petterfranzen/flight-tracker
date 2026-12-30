@@ -215,16 +215,17 @@ public class FlightController {
     }
 
     /**
-     * Search-box autocomplete: live aircraft whose callsign matches `q`,
-     * for "type a flight number, zoom to the plane" (see FlightSearch.tsx).
+     * Search-box autocomplete: live aircraft that `q` names by callsign,
+     * flight number, registration, type or airline (see LiveTextQuery).
      * `airport` backs the separate "advanced search" panel's single
      * airport field instead — matches an aircraft whose origin OR
      * destination airport matches (name, IATA code, ICAO code, or city);
      * when given, it takes over from `q` entirely rather than combining
      * with it (the two are presented as distinct search modes in the UI,
-     * not one merged query). See LiveFlightSearch.byCallsign and
+     * not one merged query). See LiveFlightSearch.byText and
      * byAirport for ranking/matching details. Either way each result carries
-     * the route already known for its callsign, if any; nothing calls out.
+     * the route already known for its callsign and what is known of the
+     * aircraft, if anything; nothing calls out.
      *
      * No LIKE-pattern escaping needed any more (a literal `%`/`_`/`\`
      * typed by the user used to need escaping before this reached SQL) —
@@ -248,7 +249,7 @@ public class FlightController {
         // EstimatorAgent's current estimate for that, same as every other
         // reader, so it lands on the same best-current-estimate spot the
         // live view will show it at, not a possibly stale fix.
-        return flightSearch.byCallsign(trimmed, c.staleAirborne(), c.landed());
+        return flightSearch.byText(trimmed, c.staleAirborne(), c.landed());
     }
 
     /**

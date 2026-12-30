@@ -201,6 +201,18 @@ An open sheet asks again once a minute while the page is visible.
 `/api/flights/search` returns the same route fields (null when the route isn't
 known), which the search results show.
 
+`/api/flights/search?q=` finds live planes by callsign (`BAW784`), flight
+number (`BA784`), registration (`SE-ROA`), type as people say it (`A380`,
+`747`, `Dreamliner`) and airline (`Emirates`), and returns `registration`,
+`model` and `operator` too, each null when it isn't known. It answers from
+memory and our own tables and never calls out. Type and registration are known
+only for planes whose details have been looked up before, so a type finds those
+and not every one in the air. A variant (`737-800`) also finds the names with a
+customer's code in them (`737 8JP`); those rules are in `AircraftTypes`. The very
+flight or callsign typed comes first. Airline names and codes are in
+`backend/src/main/resources/airlines.tsv`: add a missing one there. Text that
+can't be a flight number doesn't read the schedule boards.
+
 ## Optional sign-in
 
 Off by default. With `FLIGHTTRACKER_PROFILE_ENABLED` unset or `false` no
