@@ -130,7 +130,8 @@ flighttracker:
   # path under the service's real StateDirectory in production.
   db-path: ${FLIGHTTRACKER_DB_PATH:./data/flighttracker.db}
   # Written by the server's backup job, not by this app (ops/BackupStatusReader).
-  # The times in it are in /api/health; without the file they are left out.
+  # The times in it are in /api/health; without the file they are left out. An
+  # empty value turns it off.
   backup-status-file: ${FLIGHTTRACKER_BACKUP_STATUS_FILE:/var/lib/offsite-backup/status.json}
   # Origin/destination per callsign (service/enrichment/RouteFileUpdater): the
   # VRS standing-data routes file, CC0 1.0. Checked once a day, downloaded (about

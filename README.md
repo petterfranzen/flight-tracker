@@ -401,7 +401,7 @@ CI passes `-Dgit.sha=$GITHUB_SHA`; a build with no such property (a local
 | `lastSweepAt` | string (ISO-8601) or `null` | when the last *productive* global sweep ran — a sweep that wrote rows. A skipped or empty cycle does **not** advance it: it is `null` until the first productive sweep, then freezes while sweeps are quiet |
 | `lastSweepRows` | integer | rows the last productive sweep wrote; `0` until one has happened |
 | `skippedSweeps` | integer | consecutive completed sweeps since then that wrote nothing; reset to `0` by a productive one |
-| `backups` | object, or absent | `flight-tracker` and `dinner-planner`, the two apps on this server: when each was last backed up (ISO-8601), from the status file of the server's backup job, read at most every 5 minutes. An app without a known good backup is left out; with no usable file the whole field is |
+| `backups` | object, or absent | `flight-tracker` and `dinner-planner`, the two apps on this server: when each was last backed up (ISO-8601), from the status file of the server's backup job, read every 5 minutes in the background. An app without a known good backup is left out; with no usable file the whole field is |
 
 ```json
 {
