@@ -109,7 +109,7 @@
           your IP address and which parts of the map you load.
         </li>
         <li>
-          <strong>Hostinger</strong> stores the encrypted backup copies, in the Netherlands. They can&rsquo;t read them.
+          <strong>Hostinger</strong> stores the encrypted backup copies of the accounts, in the Netherlands. They can&rsquo;t read them.
         </li>
         <li><strong>Google</strong> or <strong>GitHub</strong>, only if you sign in with them: they know that you signed in here.</li>
       </ul>
@@ -126,22 +126,28 @@
         <li>A sign-in: until you sign out, after 14 days without use, or 30 days after you signed in.</li>
         <li>Watched flights in your account: about a week after the day of the flight.</li>
         <li>Your account and favourites: until you delete them. They are not removed for being unused.</li>
-        <li>Encrypted backup copies: the newest 14, normally about two weeks.</li>
+        <li>Encrypted backup copies of the accounts, favourites and watched flights: the newest 14, normally about two weeks.</li>
+        <li>After a restore from such a copy, the file with what it replaced: two weeks at most.</li>
       </ul>
 
       <h2>Deleting everything</h2>
       <p>
         <strong>In your account:</strong> open the account button and press <strong>Delete account</strong>. That removes
-        your account, favourites, watched flights and sign-ins from the server at once, signs you out in every browser
-        and cannot be undone. Traces can stay in unused parts of the database file until they are written over.
+        your account, favourites, watched flights and sign-ins from the server at once, and signs you out in every
+        browser. You cannot undo it. Traces can stay in unused parts of the database file until they are written over.
         <strong>Export my data</strong>, in the same place, gives you a copy first.
       </p>
       <p>
-        <strong>In the backup copies:</strong> at most once a day the database is copied, encrypted, to a server at
-        Hostinger in the Netherlands. The newest 14 copies are kept, so what is deleted or cleared here normally stays
-        in them for about two weeks, or longer if copying stops for a while. The copies are only used to restore the app
-        after a fault. If that happens, everybody is signed out, and an account deleted after the copy was made comes
-        back. You can then sign in and delete it again, or write to the address below.
+        <strong>In the backup copies:</strong> at most once a day the accounts, with their favourites and watched
+        flights, are copied, encrypted, to a server at Hostinger in the Netherlands. Sign-ins, IP addresses and their
+        hashes are not in the copies. The newest 14 copies are kept. What you delete here therefore normally stays in
+        them for about two weeks, or longer if copying stops for a while.
+      </p>
+      <p>
+        The copies are only used to restore the app after a fault. If that happens, everybody is signed out. Accounts,
+        favourites and watched flights deleted after the copy was made come back. If yours do, sign in and delete them
+        again. What the copy replaces is first saved in a file on the app&rsquo;s own server, and that file is deleted
+        within two weeks.
       </p>
       <p>
         <strong>In your browser:</strong> clear the cookies and site data for this site in the browser&rsquo;s settings.
