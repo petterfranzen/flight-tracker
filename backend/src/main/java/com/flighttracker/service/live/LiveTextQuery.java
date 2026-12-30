@@ -2,6 +2,7 @@ package com.flighttracker.service.live;
 
 import com.flighttracker.repository.Airlines;
 import com.flighttracker.service.enrichment.AircraftInfo;
+import com.flighttracker.service.enrichment.PaddedCallsign;
 
 import java.util.HashMap;
 import java.util.Locale;
@@ -18,18 +19,20 @@ import java.util.stream.Collectors;
  * One search text, and how well an aircraft answers it. Text with a digit is read as a type before
  * the start of a flight number ("A380" is also Aegean's flights 800 to 809, but its flight 80 is
  * exactly what was typed and comes first); text without one as an
- * airline before a type ("Air" is Air France, then an Airbus). One use, one thread: it remembers
+ * airline before a type ("Air" is Air France, then an Airbus). IB265, IBE265 and IBE0265 are one
+ * flight, however the plane sends it; the callsign as typed comes first. One use, one thread: it remembers
  * its answers per type and operator, which thousands of aircraft share.
  */
 final class LiveTextQuery {
 
-    private static final int EXACT_FLIGHT = 0;
-    private static final int CALLSIGN_START = 1;
-    private static final int REGISTRATION = 2;
-    private static final int LIKELY_NAME = 3;
-    private static final int FLIGHT_NUMBER = 4;
-    private static final int OTHER_NAME = 5;
-    private static final int CALLSIGN_PART = 6;
+    private static final int EXACT_CALLSIGN = 0;
+    private static final int EXACT_FLIGHT = 1;
+    private static final int CALLSIGN_START = 2;
+    private static final int REGISTRATION = 3;
+    private static final int LIKELY_NAME = 4;
+    private static final int FLIGHT_NUMBER = 5;
+    private static final int OTHER_NAME = 6;
+    private static final int CALLSIGN_PART = 7;
 
     /** Shorter text than this is only read as part of a callsign. */
     private static final int MIN_NAME_LENGTH = 3;
@@ -39,6 +42,7 @@ final class LiveTextQuery {
 
     private final String text;
     private final String compact;
+    private final String unpadded;
     private final boolean hasDigit;
     /** Starts of the callsigns of the flight number, if the text is one: "BAW784" for "BA784". */
     private final Set<String> flightCallsigns;
@@ -50,6 +54,7 @@ final class LiveTextQuery {
     LiveTextQuery(String text) {
         this.text = text.toUpperCase(Locale.ROOT);
         this.compact = AircraftTypes.compact(text);
+        this.unpadded = PaddedCallsign.unpadded(compact);
         this.hasDigit = compact.chars().anyMatch(Character::isDigit);
         this.flightCallsigns = flightCallsigns(compact);
         boolean canName = compact.length() >= MIN_NAME_LENGTH;
@@ -60,12 +65,14 @@ final class LiveTextQuery {
     /** The aircraft's rank, 0 the best; empty when it does not answer the text. */
     OptionalInt rank(String callsign, AircraftInfo info) {
         String cs = callsign == null ? "" : callsign.trim().toUpperCase(Locale.ROOT);
-        if (!cs.isEmpty() && (cs.equals(compact) || flightCallsigns.contains(cs))) return OptionalInt.of(EXACT_FLIGHT);
-        if (cs.startsWith(text) || !compact.isEmpty() && cs.startsWith(compact)) return OptionalInt.of(CALLSIGN_START);
+        String flight = PaddedCallsign.unpadded(cs);
+        if (!cs.isEmpty() && cs.equals(compact)) return OptionalInt.of(EXACT_CALLSIGN);
+        if (!cs.isEmpty() && (flight.equals(unpadded) || flightCallsigns.contains(flight))) return OptionalInt.of(EXACT_FLIGHT);
+        if (cs.startsWith(text) || !compact.isEmpty() && (cs.startsWith(compact) || flight.startsWith(compact))) return OptionalInt.of(CALLSIGN_START);
         if (info != null && isRegistration(info.registration())) return OptionalInt.of(REGISTRATION);
         boolean type = info != null && isType(info.model());
         if (type && hasDigit) return OptionalInt.of(LIKELY_NAME);
-        if (flightCallsigns.stream().anyMatch(cs::startsWith)) return OptionalInt.of(FLIGHT_NUMBER);
+        if (flightCallsigns.stream().anyMatch(flight::startsWith)) return OptionalInt.of(FLIGHT_NUMBER);
         if (isAirline(cs, info)) return OptionalInt.of(hasDigit ? OTHER_NAME : LIKELY_NAME);
         if (type) return OptionalInt.of(OTHER_NAME);
         return cs.contains(text) ? OptionalInt.of(CALLSIGN_PART) : OptionalInt.empty();

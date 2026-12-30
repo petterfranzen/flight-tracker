@@ -79,6 +79,26 @@ for (const { name, viewport } of [
   });
 }
 
+test("a flight whose callsign is padded with zeros stays listed while the rest of its number is typed", async ({ page }) => {
+  await boot(page);
+  const asked: string[] = [];
+  // Answers IB26 and IBE26; the longer texts get no answer, so what is listed is what still matches them.
+  await page.route("**/api/flights/search*", (route) => {
+    const q = new URL(route.request().url()).searchParams.get("q") ?? "";
+    asked.push(q);
+    if (q.endsWith("26")) return route.fulfill({ json: [plane("3484d3", "IBE0265", { operator: "Iberia" })] });
+  });
+  for (const [start, whole] of [["IB26", "IB265"], ["IBE26", "IBE265"]]) {
+    await field(page).fill(start);
+    await expect(suggestions(page)).toHaveCount(1);
+    await field(page).fill(whole);
+    await expect.poll(() => asked).toContain(whole);
+    await expect(suggestions(page), whole).toHaveCount(1);
+    await field(page).fill("");
+    await expect(suggestions(page)).toHaveCount(0);
+  }
+});
+
 test("Search lists the planes with their type and registration, and asks the schedule only about flight numbers", async ({ page }) => {
   const scheduleSearches = await boot(page);
   const hit = page.locator(".flight-search-hit");

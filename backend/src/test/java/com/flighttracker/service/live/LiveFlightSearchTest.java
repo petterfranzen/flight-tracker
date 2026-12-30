@@ -104,6 +104,20 @@ class LiveFlightSearchTest {
     }
 
     @Test
+    void aFlightWhoseCallsignIsPaddedWithZeros_isFoundHoweverItIsWritten() {
+        plane("IBE0265", null, null, null);
+        for (String text : List.of("IB265", "IBE265", "IBE0265", "ib 0265", "IB26", "IBE26", "IBE02")) {
+            assertThat(found(text)).as(text).containsExactly("IBE0265");
+        }
+        plane("IBE265", null, null, null);
+        plane("IBE2650", null, null, null);
+        assertThat(found("IBE265")).containsExactly("IBE265", "IBE0265", "IBE2650");
+        assertThat(found("IBE0265")).containsExactly("IBE0265", "IBE265");
+        plane("IBE05SA", null, null, null);
+        assertThat(found("IBE5SA")).isEmpty();
+    }
+
+    @Test
     void aCallsign_fromItsStart_thenFromAnywhere_atMostEight() {
         plane("SAS22", null, null, null);
         assertThat(found("sas")).containsExactly("SAS1", "SAS22");

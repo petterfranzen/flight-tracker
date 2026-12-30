@@ -60,17 +60,27 @@ final class RouteBook {
         return skipped;
     }
 
-    /** The airports this callsign calls at, in order; empty when it is not in the book. */
+    /**
+     * The airports this callsign calls at, in order; empty when it is not in
+     * the book. Some airlines pad the flight number with zeros (KAL0082) where
+     * the file has none (KAL82), so a number not found is looked up without.
+     */
     List<String> airports(String callsign) {
-        long key = pack(callsign);
-        if (key < 0) return List.of();
-        int at = Arrays.binarySearch(rows, key << ROW_BITS);
-        if (at < 0) at = -at - 1;
-        if (at == rows.length || rows[at] >> ROW_BITS != key) return List.of();
-        int row = (int) (rows[at] & (MAX_ROWS - 1));
+        int row = row(callsign);
+        if (row < 0 && callsign != null) row = row(PaddedCallsign.unpadded(callsign));
+        if (row < 0) return List.of();
         List<String> airports = new ArrayList<>(starts[row + 1] - starts[row]);
         for (int i = starts[row]; i < starts[row + 1]; i++) airports.add(codes[calls[i]]);
         return airports;
+    }
+
+    /** The callsign's row in the file, or -1. */
+    private int row(String callsign) {
+        long key = pack(callsign);
+        if (key < 0) return -1;
+        int at = Arrays.binarySearch(rows, key << ROW_BITS);
+        if (at < 0) at = -at - 1;
+        return at == rows.length || rows[at] >> ROW_BITS != key ? -1 : (int) (rows[at] & (MAX_ROWS - 1));
     }
 
     /** Reads a gzipped routes.csv; throws when it is not one. */

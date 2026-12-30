@@ -166,8 +166,9 @@ const MAX_SUGGESTIONS = 5;
 function stillMatches(p: LiveFlight, query: string): boolean {
   const compact = (s: string | null | undefined): string => (s ?? "").toUpperCase().replace(/[^A-Z0-9]/g, "");
   const q = compact(query);
-  if ([p.callsign, p.registration, p.model, p.operator].some((s) => compact(s).includes(q))) return true;
-  return /^[A-Z0-9]{2}\d/.test(q) && compact(p.callsign).slice(3).startsWith(q.slice(2)); // "BA784" is BAW784
+  const flight = compact(p.callsign).replace(/^([A-Z]{3})0+([1-9]\d*)$/, "$1$2"); // Iberia sends IBE0265 for its flight 265
+  if ([p.callsign, flight, p.registration, p.model, p.operator].some((s) => compact(s).includes(q))) return true;
+  return /^[A-Z0-9]{2}\d/.test(q) && flight.slice(3).startsWith(q.slice(2)); // "BA784" is BAW784
 }
 
 /**
