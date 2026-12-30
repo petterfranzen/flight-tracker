@@ -1,12 +1,13 @@
 import { expect, test, type Page, type WebSocketRoute } from "@playwright/test";
 import { newerOf, type AsOfMarker } from "../src/map/asOf";
 import type { FlightPosition } from "../src/types/flight";
-import { flightStatusOf, getUncertaintyRings, LIVE_FIXTURE, mockFlightApi, planeTarget, renderedPlanes, renderedRoute, setMapView, waitForMapReady, waitForPlanes } from "./helpers";
+import { flightStatusOf, getUncertaintyRings, LIVE_FIXTURE, mockFlightApi, planeTarget, renderedPlanes, renderedRoute, seedWatched, setMapView, waitForMapReady, waitForPlanes } from "./helpers";
 
 // A plane silent for 2 hours leaves the map, and the server's guess at where it
 // is goes with it (FlightStates.onMap): from then on /live leaves it out, and
 // /live for that plane, /status and the search answer with where it was last
-// heard from. Here: an open panel, a plane found by searching, and one heard again.
+// heard from. Here: an open panel, a plane found by searching, one heard again, and a
+// shared link, a favourite and a watched flight.
 
 test.setTimeout(120_000);
 
@@ -27,7 +28,7 @@ interface Server {
   heard?: FlightPosition;
 }
 
-async function boot(page: Page, server: Server, silentFor: number): Promise<WebSocketRoute[]> {
+async function boot(page: Page, server: Server, silentFor: number, path = "/", prepare?: () => Promise<unknown>): Promise<WebSocketRoute[]> {
   const sockets: WebSocketRoute[] = [];
   await page.clock.install({ time: heardAt + silentFor });
   await mockFlightApi(page);
@@ -51,7 +52,8 @@ async function boot(page: Page, server: Server, silentFor: number): Promise<WebS
   });
   await page.route("**/api/flights/4d00d9/history*", (route) => route.fulfill({ json: server.heard ? [...HISTORY, server.heard] : HISTORY }));
   await page.route("**/api/flights/search*", (route) => route.fulfill({ json: [{ ...now(), flightStatus: { state: "UNKNOWN", airport: null, lastHeardAt: plane.observedAt } }] }));
-  await page.goto("/");
+  await prepare?.();
+  await page.goto(path);
   await waitForMapReady(page, 30_000);
   await setMapView(page, plane.latitude, plane.longitude, 10);
   await waitForPlanes(page, 1, 30_000);
@@ -115,6 +117,41 @@ test("a plane that has left the map is found by searching, opens where it was la
     .toEqual([[plane.latitude, plane.longitude], [HEARD_AGAIN.latitude, HEARD_AGAIN.longitude]]);
   expect((await renderedRoute(page)).trail.slice(0, flown.length)).toEqual(flown);
   await expect(updated(page)).not.toContainText("Last seen");
+});
+
+// With the time of the flight, as the share button writes it. One without gets "isn't being tracked now" for an overdue plane (links.spec.ts).
+test("a shared link to a plane that has left the map opens it where it was last heard from", async ({ page }) => {
+  await boot(page, { says: "silent for hours" }, 3 * HOUR, `/?flight=${plane.callsign}&plane=${plane.icao24}&at=${plane.observedAt.slice(0, 13)}`);
+  await expect(page.getByText("ICAO24 4D00D9")).toBeVisible();
+  await expect.poll(() => drawnAt(page), { timeout: 15_000 }).toEqual(place(plane));
+  await expect(updated(page)).toHaveText(/^⚠ Last seen 3h.* ago$/);
+});
+
+test("a favourite that has left the map is still in the list and opens where it was last heard from", async ({ page }) => {
+  await boot(page, { says: "silent for hours" }, 3 * HOUR, "/", () =>
+    page.addInitScript((f) => localStorage.setItem("flighttracker:favoriteAircraft", JSON.stringify([f])), { icao24: plane.icao24, registration: null, callsign: plane.callsign }),
+  );
+  await expect.poll(() => drawnAt(page)).toBeNull();
+  await page.locator(".favorites-panel-toggle, .favorites-panel-fab").filter({ visible: true }).first().click();
+  await page.locator(".favorites-panel-item-select", { hasText: plane.callsign! }).click();
+  await expect.poll(() => drawnAt(page), { timeout: 15_000 }).toEqual(place(plane));
+  await expect(updated(page)).toHaveText(/^⚠ Last seen 3h.* ago$/);
+});
+
+test("a watched flight whose plane has left the map keeps its row, and its plane is drawn where it was last heard from", async ({ page }) => {
+  const date = new Date(heardAt + 3 * HOUR).toLocaleDateString("sv-SE", { timeZone: "Europe/Stockholm" });
+  const scheduled = new Date(heardAt).toISOString();
+  const row = {
+    flightNumber: "SK2112", callsign: plane.callsign, direction: "arrivals", airport: "ARN", departureIata: "LHR", arrivalIata: "ARN",
+    scheduled, estimated: scheduled, actual: null, gate: null, terminal: null, statusCode: "SCH", status: "Scheduled", icao24: plane.icao24, airborne: true,
+  };
+  await boot(page, { says: "silent for hours" }, 3 * HOUR, "/", async () => {
+    await page.route("**/api/schedule/search*", (route) => route.fulfill({ json: [row] }));
+    await seedWatched(page, [{ flightNumber: "SK2112", date, airport: "ARN", label: "LHR → ARN" }]);
+  });
+  await expect(page.locator(".flight-search-item")).toContainText("SK2112");
+  await expect.poll(() => drawnAt(page), { timeout: 15_000 }).toEqual(place(plane));
+  expect((await renderedPlanes(page)).find((p) => p.icao24 === plane.icao24)?.watched).toBe(true);
 });
 
 test("the same report's further position wins while the plane is recently heard, the latest answer once it has been silent for hours", () => {
