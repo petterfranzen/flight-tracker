@@ -209,7 +209,7 @@ watched flights, the airport sheet and the plane's panel always agree:
 
 | `state` | Text | When |
 |---|---|---|
-| `NOT_LEFT` | the timetable's own status | no plane is known for the flight |
+| `NOT_LEFT` | the timetable's own status ("not airborne yet" in the watched list) | no plane is known for the flight |
 | `ON_GROUND` | On the ground at ARN | reporting from the ground, before or after the flight |
 | `IN_AIR` | In the air now | heard from in the last 10 minutes |
 | `QUIET` | In the air, last heard 3h ago | silent, and not yet due at its destination |
