@@ -4,6 +4,7 @@ import java.io.BufferedReader;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.InputStreamReader;
+import java.io.Reader;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -35,7 +36,11 @@ final class RouteBook {
     private static final int ROW_BITS = 21;
     private static final int MAX_ROWS = 1 << ROW_BITS;
     /** Unpacked size limit; the real file is about 19 MB. */
-    private static final long MAX_CHARS = 100_000_000L;
+    private static final long MAX_CHARS = 50_000_000L;
+    /** The real file's longest line has 80 characters. */
+    static final int MAX_LINE_LENGTH = 400;
+    /** Airports on all lines together; the real file has 1.3 million. */
+    static final int MAX_CALLS = 5_000_000;
 
     private final long[] rows;
     private final int[] starts;       // row i's airports are calls[starts[i] .. starts[i + 1])
@@ -88,18 +93,33 @@ final class RouteBook {
         Builder book = new Builder();
         try (BufferedReader in = new BufferedReader(
                 new InputStreamReader(new GZIPInputStream(gzipped, 1 << 16), StandardCharsets.UTF_8))) {
-            String header = in.readLine();
+            StringBuilder buffer = new StringBuilder(MAX_LINE_LENGTH);
+            String header = readLine(in, buffer);
             if (header == null || !HEADER.equals(header.replace("\uFEFF", "").trim())) {
                 throw new IOException("not a VRS routes file: unexpected header");
             }
             long chars = 0;
-            for (String line = in.readLine(); line != null; line = in.readLine()) {
+            for (String line = readLine(in, buffer); line != null; line = readLine(in, buffer)) {
                 chars += line.length() + 1;
                 if (chars > MAX_CHARS) throw new IOException("routes file is too large");
                 if (!line.isBlank()) book.add(line);
             }
         }
         return book.build();
+    }
+
+    /** The next line without its line break, or null at the end. BufferedReader's own has no limit on the length. */
+    private static String readLine(Reader in, StringBuilder buffer) throws IOException {
+        buffer.setLength(0);
+        int c = in.read();
+        if (c < 0) return null;
+        for (; c >= 0 && c != '\n'; c = in.read()) {
+            if (buffer.length() == MAX_LINE_LENGTH) throw new IOException("routes file has too long a line");
+            buffer.append((char) c);
+        }
+        int length = buffer.length();
+        if (length > 0 && buffer.charAt(length - 1) == '\r') buffer.setLength(length - 1);
+        return buffer.toString();
     }
 
     /** A callsign as a base-37 number, or -1 when it is not 1 to 8 letters and digits. */
@@ -139,6 +159,7 @@ final class RouteBook {
                 starts = Arrays.copyOf(starts, size * 2 + 1);
             }
             int end = starts[size];
+            if (end + airports.length > MAX_CALLS) throw new IOException("routes file has too many calls");
             if (end + airports.length > calls.length) {
                 calls = Arrays.copyOf(calls, Math.max(calls.length * 2, end + airports.length));
             }

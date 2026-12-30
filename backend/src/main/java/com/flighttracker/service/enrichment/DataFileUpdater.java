@@ -24,7 +24,8 @@ import java.time.Instant;
  * <p>The source is asked rarely and sends only a changed file. A new file
  * replaces the old one only after it has been read whole and looks right;
  * whatever goes wrong before that, the one already in use stays. A restart
- * reads the saved copy, so it needs no network.
+ * reads the saved copy, so it needs no network. If the app stopped while it was
+ * reading a new file, the next start waits before it asks again.
  */
 abstract class DataFileUpdater<B> {
 
@@ -56,6 +57,8 @@ abstract class DataFileUpdater<B> {
     private final Path file;
     /** The source's tag for the saved copy, when it dates its files with tags instead of times. */
     private final Path tagFile;
+    /** There while a new file is being read, so a start can tell that the last one didn't get through it. */
+    private final Path reading;
     private final URI url;
     private final Duration checkEvery;
     private final boolean downloadEnabled;
@@ -71,6 +74,7 @@ abstract class DataFileUpdater<B> {
         this.clock = clock;
         this.file = Path.of(dbPath).toAbsolutePath().resolveSibling(fileName);
         this.tagFile = file.resolveSibling(fileName + ".etag");
+        this.reading = file.resolveSibling(fileName + ".reading");
         this.url = URI.create(url);
         this.checkEvery = checkEvery;
         this.downloadEnabled = downloadEnabled;
@@ -95,9 +99,32 @@ abstract class DataFileUpdater<B> {
         if (!savedCopyTried) {
             savedCopyTried = true;
             readSavedCopy();
+            nextCheck = firstCheck();
         }
         Instant now = clock.instant();
-        if (downloadEnabled && !now.isBefore(nextCheck)) nextCheck = now.plus(check());
+        if (!downloadEnabled || now.isBefore(nextCheck)) return;
+        nextCheck = now.plus(checkEvery);   // holds if check() ends in an Error
+        nextCheck = now.plus(check());
+    }
+
+    /** At once, unless the app stopped in the middle of a new file: that one would be sent again. */
+    private Instant firstCheck() {
+        try {
+            if (!Files.exists(reading)) return Instant.EPOCH;
+            Instant now = clock.instant();
+            Instant stopped = Files.getLastModifiedTime(reading).toInstant();
+            Instant next = (stopped.isBefore(now) ? stopped : now).plus(waitAfterUnusableFile());
+            if (next.isAfter(now)) {
+                log.warn("The app stopped while reading a new {} file; not asking again before {}", contents, next);
+            }
+            return next;
+        } catch (IOException e) {
+            return Instant.EPOCH;
+        }
+    }
+
+    private Duration waitAfterUnusableFile() {
+        return currentSize() == 0 ? RETRY_AFTER_FAILURE : checkEvery;
     }
 
     private void readSavedCopy() {
@@ -118,7 +145,7 @@ abstract class DataFileUpdater<B> {
                 if (status == HttpURLConnection.HTTP_NOT_MODIFIED) return checkEvery;
                 if (status != HttpURLConnection.HTTP_OK) throw new IOException("HTTP " + status);
                 byte[] data = download(connection);
-                B book = readChecked(new ByteArrayInputStream(data));
+                B book = readNew(data);
                 if (size(book) < currentSize() * MIN_SHARE_OF_CURRENT) {
                     throw new UnusableFileException(size(book) + " " + contents + ", where the current file has " + currentSize());
                 }
@@ -130,7 +157,7 @@ abstract class DataFileUpdater<B> {
             }
         } catch (UnusableFileException e) {
             log.warn("New {} file rejected, keeping the current {}: {}", contents, currentSize(), e.getMessage());
-            return currentSize() == 0 ? RETRY_AFTER_FAILURE : checkEvery;
+            return waitAfterUnusableFile();
         } catch (IOException | RuntimeException e) {
             log.warn("Could not update the {} file, keeping the current {}: {}", contents, currentSize(), e.toString());
             return retryAfterFailure();
@@ -191,6 +218,22 @@ abstract class DataFileUpdater<B> {
         Files.deleteIfExists(tagFile);
         Files.move(part, file, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
         if (modified <= 0 && tag != null) Files.writeString(tagFile, tag);
+    }
+
+    private B readNew(byte[] data) throws IOException {
+        synchronized (READING) {    // the mark is for this file alone, not for one it had to wait for
+            Files.createDirectories(file.getParent());
+            Files.writeString(reading, "");
+            Files.setLastModifiedTime(reading, FileTime.fromMillis(clock.millis()));
+            try {
+                B book = readChecked(new ByteArrayInputStream(data));
+                Files.delete(reading);
+                return book;
+            } catch (IOException | RuntimeException e) {    // not an Error: then the mark stays for the next start
+                Files.deleteIfExists(reading);
+                throw e;
+            }
+        }
     }
 
     private B readChecked(InputStream in) throws IOException {
