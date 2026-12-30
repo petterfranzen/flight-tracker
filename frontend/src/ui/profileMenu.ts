@@ -10,9 +10,12 @@ import {
   hasLeftovers,
   initProfile,
   isSignedIn,
+  isStorageFull,
   isUnavailable,
   leftoverCounts,
   markSignInStarted,
+  MAX_FAVORITES,
+  MAX_WATCHED,
   onProfileChange,
   profileState,
   resumeSession,
@@ -57,6 +60,9 @@ const PROVIDERS = [
 const PRIVACY_NOTE =
   "We store a hashed provider id, your favourites and watched flights, and when you signed in: no name or email. ";
 
+const STORAGE_FULL =
+  "This browser's storage is full, so your account could not be opened here. Nothing was changed: what was saved in this browser is still there.";
+
 function providerName(id: string | null): string {
   return PROVIDERS.find((p) => p.id === id)?.name ?? "your account";
 }
@@ -100,6 +106,8 @@ export function mount(stack: HTMLElement, header: HTMLElement, onState: (state: 
   let signInFailed = false;
   // Whether this visit has asked about the lists no account has (the question stays in the menu).
   let askedLeftovers = false;
+  // Whether this visit has said that the account could not be opened for want of storage.
+  let saidStorageFull = false;
   // The provider of a sign-in that brought nobody back signed in, while the menu says so.
   let tryAgain: string | null = null;
   // One live region, kept across renders so a change of its text is announced.
@@ -169,6 +177,10 @@ export function mount(stack: HTMLElement, header: HTMLElement, onState: (state: 
     }
     if (offered && !askedLeftovers && asking()) {
       askedLeftovers = true;
+      if (!open) openMenu();
+    }
+    if (offered && !saidStorageFull && isStorageFull()) {
+      saidStorageFull = true;
       if (!open) openMenu();
     }
   }
@@ -315,14 +327,20 @@ export function mount(stack: HTMLElement, header: HTMLElement, onState: (state: 
     menu.scrollTop = 0;
   }
 
-  /** Closes the menu at once, and opens it again only to say that the account did not take them. */
+  /** Closes the menu at once, and opens it again only to say that the account did not take them all. */
   async function answerLeftovers(add: boolean): Promise<void> {
     const answered = takeLeftovers(add);
     close();
-    if (await answered) return;
+    const taken = await answered;
+    if (taken === "done") return;
     openMenu();
+    const full = `Your account is full: it holds ${MAX_FAVORITES} favorites and ${MAX_WATCHED} watched flights.`;
     say(
-      isSignedIn()
+      taken === "part"
+        ? `${full} The newest were added. The rest stays in this browser until you remove it.`
+      : taken === "full"
+        ? `${full} Nothing was added, and all of it stays in this browser until you remove it.`
+      : isSignedIn()
         ? "They could not be added to your account: it may be full, or the server did not answer. They stay in this browser, and you can try again."
         : "Your session had ended. Sign in to add what is kept here.",
     );
@@ -360,7 +378,7 @@ export function mount(stack: HTMLElement, header: HTMLElement, onState: (state: 
     return [
       ...(asking() ? leftoverItems() : []),
       ...(isUnavailable()
-        ? unavailableItems("Your account could not be loaded. Changes are kept in this browser until it can be.")
+        ? unavailableItems(isStorageFull() ? STORAGE_FULL : "Your account could not be loaded. Changes are kept in this browser until it can be.")
         : [h("p", { className: "profile-menu-sub" }, `Synced to your ${providerName(provider)} account.`)]),
       h("a", { className: "profile-menu-item", href: "/api/profile/export", download: "flight-tracker-profile.json" }, "Export my data"),
       h("button", { type: "button", className: "profile-menu-item profile-menu-item--left", onClick: () => void leave("signOut") }, "Sign out"),
@@ -376,6 +394,16 @@ export function mount(stack: HTMLElement, header: HTMLElement, onState: (state: 
     return [
       h("p", { className: "profile-menu-sub" }, text),
       h("button", { type: "button", className: "profile-menu-item", onClick: () => void retry() }, "Try again"),
+    ];
+  }
+
+  /** Somebody may be signed in, but no account is shown. */
+  function notLoadedItems(): HTMLElement[] {
+    if (!isStorageFull()) return unavailableItems("Your account could not be loaded.");
+    // The server has a session all the same, so it can be ended.
+    return [
+      ...unavailableItems(STORAGE_FULL),
+      h("button", { type: "button", className: "profile-menu-item profile-menu-item--left", onClick: () => void leave("signOut") }, "Sign out"),
     ];
   }
 
@@ -462,7 +490,7 @@ export function mount(stack: HTMLElement, header: HTMLElement, onState: (state: 
       ...(confirming
         ? confirmItems(confirming)
         : [
-            ...(signedIn ? signedInItems(provider) : unknown ? unavailableItems("Your account could not be loaded.") : signedOutItems()),
+            ...(signedIn ? signedInItems(provider) : unknown ? notLoadedItems() : signedOutItems()),
             h("p", { className: "profile-menu-note" }, PRIVACY_NOTE, signedIn ? "Signing out here does not sign you out of the provider. " : "", h("a", { href: "/privacy" }, "Privacy")),
           ]),
     );

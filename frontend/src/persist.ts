@@ -42,11 +42,13 @@ function readLocal<T>(key: string): T[] | null {
   }
 }
 
-function writeLocal<T>(key: string, list: T[]): void {
+function writeLocal<T>(key: string, list: T[]): boolean {
   try {
     localStorage.setItem(key, JSON.stringify(list));
+    return true;
   } catch {
     // best-effort — see module comment
+    return false;
   }
 }
 
@@ -112,12 +114,13 @@ export function setSaveListener(listener: SaveListener | null): void {
   saveListener = listener;
 }
 
-/** Writes a list to localStorage. */
-export function saveList<T>(key: string, list: T[]): void {
+/** Writes a list to localStorage. False when the browser refused it; the old list is then still there. */
+export function saveList<T>(key: string, list: T[]): boolean {
   const listener = saveListener;
   const prev = listener ? (readLocal<T>(key) ?? []) : [];
-  writeLocal(key, list);
+  const stored = writeLocal(key, list);
   listener?.(key, prev, list);
+  return stored;
 }
 
 /**

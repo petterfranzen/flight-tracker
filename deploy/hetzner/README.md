@@ -31,8 +31,9 @@ sudo SSH_ORIGINAL_COMMAND=rollback /opt/flight-tracker/bin/deploy.sh
 
 ## Turning on social login (one time)
 
-Optional sign-in, and with it favorites and watched flights, is off until you do this. Design: section9-hq #84; the user
-side is "Optional sign-in" in the main README. Do it after the domain move,
+Optional sign-in is off until you do this. Favorites and watched flights work
+without it: they are then kept in each visitor's browser only. Design:
+section9-hq #84; the user side is "Optional sign-in" in the main README. Do it after the domain move,
 so the callback URLs are final. `<host>` is the production domain.
 
 1. Google: Cloud Console -> Google Auth Platform. Audience: External, then
@@ -60,8 +61,11 @@ so the callback URLs are final. `<host>` is the production domain.
    started again.
 7. Test sign-in in the browser and in the iOS home-screen app (section9-hq #485).
 8. Rollback: set the flag to `false` (or remove it) and restart. Stored
-   profiles stay in the database, but favorites and watched flights are hidden
-   for everyone until it is on again.
+   profiles stay in the database, unread until it is on again. Favorites and
+   watched flights go on working in the browser: someone signed in keeps the
+   lists they had there and their changes wait, someone signed out has what
+   that browser holds but no account does ("Favorites and watched flights" in
+   the main README).
 
 ## Logs
 
