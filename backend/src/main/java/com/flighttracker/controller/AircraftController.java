@@ -178,7 +178,7 @@ public class AircraftController {
                 Airlines.operatorOf(current == null ? null : current.callsign(), info.operator()),
                 a.originAirport(), origin.name(), origin.iataCode(),
                 a.destinationAirport(), destination.name(), destination.iataCode(),
-                flightMinutes, EtaEstimate.minutes(current, a.destinationAirportLat(), a.destinationAirportLon()), cruisingAltitudeM, current == null ? null : flightPhases.of(current).name(),
+                flightMinutes, EtaEstimate.minutes(current, a.destinationAirportLat(), a.destinationAirportLon()), cruisingAltitudeM, current == null ? null : flightPhases.of(current).map(Enum::name).orElse(null),
                 staleExplanation, legStart.orElse(null));
     }
 

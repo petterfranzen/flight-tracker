@@ -1,5 +1,6 @@
 import type { Bounds, FlightPosition, LiveMarker, LiveOverview } from "../types/flight";
-import { newerReport, sameReport } from "./reportOrder";
+import { newerReport, observedAtMs, sameReport } from "./reportOrder";
+import { DIM_AFTER_MS } from "./staleness";
 
 export function padBounds(b: Bounds, fraction: number): Bounds {
   const dLat = (b.latMax - b.latMin) * fraction;
@@ -60,10 +61,15 @@ export function aheadOf(existing: LiveMarker, incoming: LiveMarker): boolean {
  * report dead-reckoned forward, a raw report is the report itself. For the same
  * report the further-along position is the later information, so it wins and
  * the marker never moves backwards (#150).
+ *
+ * Unless the plane has been silent for hours: then the server may have given the
+ * estimate up and answer with where the plane was last heard from, which is
+ * behind the marker. The latest answer wins.
  */
 export function newerOf(existing: AsOfMarker | undefined, incoming: AsOfMarker): AsOfMarker {
   if (!existing) return incoming;
-  if (sameReport(existing.observedAt, incoming.observedAt)) return aheadOf(existing, incoming) ? incoming : existing;
+  const longSilent = Math.max(existing.asOf, incoming.asOf) - observedAtMs(incoming.observedAt) >= DIM_AFTER_MS;
+  if (!longSilent && sameReport(existing.observedAt, incoming.observedAt)) return aheadOf(existing, incoming) ? incoming : existing;
   return existing.asOf >= incoming.asOf ? existing : incoming;
 }
 

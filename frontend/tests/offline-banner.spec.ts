@@ -9,7 +9,10 @@ import { mockFlightApi, settledBox, waitForMapReady, withMap } from "./helpers";
 
 const banner = (page: Page) => page.locator(".offline-banner");
 
-/** Fails every request to the API, until undone. */
+/**
+ * Fails every request to the API, until undone. Needed with setOffline too:
+ * mocked routes answer offline, and an answer from /api/health takes the banner away.
+ */
 async function cutServer(page: Page): Promise<() => Promise<void>> {
   await page.route("**/api/**", (route) => route.abort("connectionrefused"));
   return () => page.unroute("**/api/**");
@@ -31,8 +34,10 @@ test("losing the network shows the banner at once, and its return takes it away"
   await waitForMapReady(page);
   await expect(banner(page)).toBeHidden();
 
+  const restore = await cutServer(page);
   await context.setOffline(true);
   await expect(banner(page)).toContainText("You're offline");
+  await restore();
   await context.setOffline(false);
   await expect(banner(page)).toBeHidden();
 });
@@ -89,7 +94,7 @@ test("map tiles that failed while offline are fetched again afterwards", async (
   await expect.poll(tilesSettled).toBe(true);
 
   failing = true;
-  const restore = await cutServer(page); // the mocked API would answer offline too
+  const restore = await cutServer(page);
   await context.setOffline(true);
   await expect(banner(page)).toBeVisible();
   const level = await withMap(page, (map) => {
@@ -114,6 +119,7 @@ test("on a phone the banner covers no control", async ({ page, context }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto("/");
   await waitForMapReady(page);
+  await cutServer(page);
   await context.setOffline(true);
   const box = await settledBox(banner(page));
   expect(box.x + box.width).toBeLessThanOrEqual(390);

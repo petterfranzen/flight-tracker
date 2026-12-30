@@ -192,7 +192,8 @@ known per callsign, so it never calls a provider:
 - Each flight has its position, `onGround`, `atAirport` (within 10 km of the
   airport), `landed` (down according to a provider or our estimate, though last
   heard from in the air) and the ICAO code, IATA code and name of both ends.
-- Only aircraft heard from in the last 2 hours count, and a departure that is on
+- Only aircraft heard from in the last 2 hours count, or for longer while they are
+  still on their way (see `QUIET` below), and a departure that is on
   the ground somewhere else has landed and is left out. So is a flight
   back to the airport it left.
 - One airport's answer is reused for 15 s, and a client gets 300 requests an
@@ -218,6 +219,20 @@ flight uses it too, to tell whether the flight is still in the air:
 | `LANDED` | Landed | a provider or our estimate says it is down |
 | `UNKNOWN` | Last seen at ARN 4h ago | silent for over 2 hours, and due or with no ETA |
 
+**When a silent plane leaves the map** follows from the same states
+(`FlightStates.onMap`), for the map, the count of planes and the airport lists
+alike. For 2 hours after its last report every plane stays. After that one last
+heard in the air stays only as `QUIET`: its route is known and it should not have
+landed yet. 12 hours without a report is the limit for all of them (24 hours on
+the ground). When a plane leaves the map, the estimate of where it is goes too:
+the search still finds it ("Last seen 3h ago"), and it opens, like a favourite, a
+shared link with the flight's time in it or a panel left open, where it was last
+heard from. (A link without a time says that an overdue flight isn't being tracked
+now.) A watched
+flight's plane is drawn there too. The next report puts it back, and the time
+without reports is a dashed line in its trail. Zoomed out, where planes are
+grouped, every plane silent for 2 hours is left out.
+
 The timetable's status is shown alone only for `NOT_LEFT`; for the others it adds
 what the plane can't tell, such as "Boarding", "Cancelled" or the landing time.
 A landing time that comes while we still count the plane as in the air is given as
@@ -240,6 +255,15 @@ customer's code in them (`737 8JP`); those rules are in `AircraftTypes`. The ver
 flight or callsign typed comes first. Airline names and codes are in
 `backend/src/main/resources/airlines.tsv`: add a missing one there. Text that
 can't be a flight number doesn't read the schedule boards.
+
+## Where positions come from
+
+Aircraft positions come from [The OpenSky Network](https://opensky-network.org),
+whose terms ask to be named. Visitors see that, as a link, on the loading screen
+("Aircraft positions: The OpenSky Network") and under the counts at the top right
+("Data: OpenSky"). Both are part of the page itself (`ui/openSkyCredit.ts`), so
+they are there in the installed app and without a connection too. Keep them when
+changing either.
 
 ## Where routes come from
 
@@ -703,7 +727,7 @@ these are ordinary, fairly useful log lines.
 ## Where things live
 - `backend/.../service/agent/` — the agent interface + orchestrator + the OpenSky implementation. Add a new source by adding one `@Component`.
 - `backend/.../service/live/LiveStateStore.java` — in-memory live aircraft state (upserts, landed-streak logic, estimate clearing).
-- `backend/.../service/FlightPhases.java` — the phase the panel shows (climbing, level, cruising, …), from the same report as the vertical rate beside it: a clear rate decides, near zero is level, and the altitude of the last three minutes settles the rest. Served with the position by `/api/flights/{icao24}/live`. Presuming a landing uses the altitude trend alone (`LandingAssessment`).
+- `backend/.../service/FlightPhases.java` — the phase the panel shows (climbing, level, cruising, …), from the same report as the vertical rate beside it: a clear rate decides, near zero is level, and the altitude of the last three minutes settles the rest. "On ground" only when the report says so; no phase when it has neither altitude nor rate. Served with the position by `/api/flights/{icao24}/live`. Presuming a landing uses the altitude trend alone (`LandingAssessment`).
 - `backend/.../service/UsageService.java` — turns historic positions into distance/airtime figures.
 - `backend/.../service/enrichment/CallsignRouteService.java` — origin/destination per *callsign* (what a flight is), given only when it fits the aircraft's flight (`RouteFit`, `FlightLegs`); backs the dossier's route and the airport search. `RouteFileUpdater` keeps its data current. See [Where routes come from](#where-routes-come-from).
 - `frontend/src/main.ts` — boot/wiring; `frontend/src/map/` — the MapLibre map and its adapter (`map.ts`, app zoom units, click hit-testing), planes as symbol layers (`planes.ts`), overlap hiding (`declutter.ts`: where planes overlap, only the first discovered is drawn; there are no clusters), route; `frontend/src/ui/` — one module per UI component (`panelHistory.ts` makes the browser's Back close the topmost dialog, drawer or panel; and keeps the address naming the open flight or airport; `openLink.ts` opens such an address, `share.ts` hands it on, `selection/link.ts` is its format, `selection/sharedFlight.ts` decides which flight a link means, from the hour it was shared in, and `selection/linkedFlight.ts` what became of that flight; `offlineBanner.ts` says when the server can't be reached; `bootScreen.ts` lifts the loading screen as soon as the first data and the basemap are in; `flightResume.ts` offers the flight that was open at the last visit, remembered by `selection/lastFlight.ts`); `frontend/src/units.ts` — metric or aviation units, chosen in the legend; design tokens are at the top of each component's adjacent `.css`.

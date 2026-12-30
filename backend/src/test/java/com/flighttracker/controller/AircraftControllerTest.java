@@ -83,7 +83,7 @@ class AircraftControllerTest {
                 SILENT_SINCE, 59.6, 17.9, altitudeM, 90.0, 10.0, 0.0, false, "opensky", null, null, null, null, null)));
         when(positionRepository.findAltitudeAtOrBefore("4ca536", TAKEOFF, SILENT_SINCE.minus(Duration.ofMinutes(3))))
                 .thenReturn(Optional.of(earlierAltitudeM));
-        when(flightPhases.of(last)).thenReturn(shown);
+        when(flightPhases.of(last)).thenReturn(Optional.of(shown));
         return controller().get("4ca536").getBody();
     }
 

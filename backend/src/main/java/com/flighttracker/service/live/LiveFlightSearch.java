@@ -59,8 +59,8 @@ public class LiveFlightSearch {
     /**
      * Live aircraft the text (already trimmed, non-empty) names, best reading first: a callsign that
      * starts with it, a registration, an aircraft type, a flight number, an airline, and last a
-     * callsign that has it anywhere (see {@link LiveTextQuery}). Positions are EstimatorAgent's
-     * current estimate, like every other LiveStateStore read; nothing here calls out.
+     * callsign that has it anywhere (see {@link LiveTextQuery}). Also finds the aircraft that have
+     * left the map (FlightStates.onMap), where they were last heard from; nothing here calls out.
      */
     public List<LiveFlight> byText(String text, Instant staleAirborneCutoff, Instant landedCutoff) {
         List<LiveAircraft> live = liveStateStore.liveAircraft(staleAirborneCutoff, landedCutoff);
@@ -127,7 +127,7 @@ public class LiveFlightSearch {
     private List<LiveFlight> withRoutes(List<LiveAircraft> aircraft, Map<String, AircraftInfo> info) {
         AirportNames names = new AirportNames(airportRepository);
         return aircraft.stream().map(live -> {
-            FlightPosition p = toFlightPosition(live);
+            FlightPosition p = flightStates.positionOf(live);
             Route r = enrichmentService.knownRoute(p.icao24(), p.callsign()).orElse(NO_ROUTE);
             AircraftInfo a = info.getOrDefault(p.icao24(), NO_INFO);
             return new LiveFlight(p,
@@ -164,9 +164,4 @@ public class LiveFlightSearch {
         return value != null && value.toLowerCase(Locale.ROOT).contains(needle);
     }
 
-    private static FlightPosition toFlightPosition(LiveAircraft a) {
-        return new FlightPosition(a.id(), a.icao24(), a.callsign(), a.observedAt(),
-                a.displayLatitude(), a.displayLongitude(), a.altitudeM(), a.velocityMs(),
-                a.headingDeg(), a.verticalRateMs(), a.onGround(), a.agentSource());
-    }
 }

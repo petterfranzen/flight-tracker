@@ -119,7 +119,7 @@ class FlightControllerBindingTest {
         mvc.perform(world("/api/flights/live")).andExpect(status().isOk());
 
         verify(viewportService).report(WORLD);
-        verify(liveStateStore).liveMarkers(any(), any(), eq(WORLD));
+        verify(liveStateStore).liveMarkers(any(), any(), eq(WORLD), any());
     }
 
     @Test
@@ -129,7 +129,7 @@ class FlightControllerBindingTest {
                 .andExpect(status().isOk());
 
         verifyNoInteractions(viewportService);
-        verify(liveStateStore).liveMarkers(any(), any(), isNull());
+        verify(liveStateStore).liveMarkers(any(), any(), isNull(), any());
     }
 
     @Test

@@ -251,10 +251,10 @@ class LiveStateStoreTest {
         Instant staleAirborneCutoff = T0.minusSeconds(1); // airborne report (T0) still after this
         Instant landedCutoff = T0.minusSeconds(1); // landed_since (T0) still after this
 
-        assertThat(store.countLive(staleAirborneCutoff, landedCutoff)).isEqualTo(2);
+        assertThat(store.countLive(staleAirborneCutoff, landedCutoff, a -> true)).isEqualTo(2);
 
         // Push the airborne cutoff past T0 — the airborne aircraft drops out, the grounded one doesn't.
-        assertThat(store.countLive(T0.plusSeconds(1), landedCutoff)).isEqualTo(1);
+        assertThat(store.countLive(T0.plusSeconds(1), landedCutoff, a -> true)).isEqualTo(1);
     }
 
     @Test
@@ -324,7 +324,7 @@ class LiveStateStoreTest {
             assertThat(new double[] {c.getLat(), c.getLon()}).containsExactly(new double[] {10.2, 20.2}, within(1e-9));
         });
         // The parked and silent aircraft are still live — only the bubbles ignore them.
-        assertThat(store.countLive(T0.minusSeconds(100_000), T0.minusSeconds(100_000))).isEqualTo(4);
+        assertThat(store.countLive(T0.minusSeconds(100_000), T0.minusSeconds(100_000), a -> true)).isEqualTo(4);
     }
 
     @Test
@@ -456,11 +456,11 @@ class LiveStateStoreTest {
         store.upsert(new RawPositionReport("gnd001", "G1", now.minus(Duration.ofHours(5)), 59.0, 18.0, 0.0, 0.0, 90.0, 0.0, true), "opensky");
         store.upsert(new RawPositionReport("gnd002", "G2", now.minus(Duration.ofHours(30)), 59.0, 18.0, 0.0, 0.0, 90.0, 0.0, true), "opensky");
 
-        long before = store.countLive(airborneCutoff, landedCutoff);
+        long before = store.countLive(airborneCutoff, landedCutoff, a -> true);
         store.evictSilentBefore(now.minus(com.flighttracker.service.LiveVisibilityWindows.LONGEST_VISIBILITY));
 
         assertThat(before).isEqualTo(2); // air001 and gnd001: the 13 h airborne and 30 h landed ones are past their windows
-        assertThat(store.countLive(airborneCutoff, landedCutoff)).isEqualTo(before);
+        assertThat(store.countLive(airborneCutoff, landedCutoff, a -> true)).isEqualTo(before);
         // gnd002, 30 h silent: forgotten. air002, 13 h silent but inside the 24 h longest window: kept, just not live.
         assertThat(Stream.of("gnd002", "air002").map(id -> store.findLatestPosition(id).isPresent()))
                 .containsExactly(false, true);
@@ -554,7 +554,7 @@ class LiveStateStoreTest {
         store.writeGapEstimate("gap003", T0, gapAt(59.1, 18.1, T0.plusSeconds(120)));
 
         Instant cutoff = T0.minusSeconds(1); // every report above is inside both windows
-        List<LiveMarker> markers = store.liveMarkers(cutoff, cutoff, null);
+        List<LiveMarker> markers = store.liveMarkers(cutoff, cutoff, null, a -> true);
 
         assertThat(markers).extracting(LiveMarker::getIcao24, LiveMarker::getState)
                 .containsExactlyInAnyOrder(
@@ -572,7 +572,7 @@ class LiveStateStoreTest {
 
         Instant cutoff = T0.minusSeconds(1);
         // No confirmation: the live row alone (this is what the landed-display rule hides).
-        assertThat(store.liveMarkers(cutoff, cutoff, null)).extracting(LiveMarker::getIcao24, LiveMarker::getState)
+        assertThat(store.liveMarkers(cutoff, cutoff, null, a -> true)).extracting(LiveMarker::getIcao24, LiveMarker::getState)
                 .containsExactlyInAnyOrder(
                         tuple("gnd101", TrackState.ON_GROUND),
                         tuple("gnd102", TrackState.ON_GROUND));
@@ -581,7 +581,7 @@ class LiveStateStoreTest {
         confirmations.put("gnd101", confirmation(T0.plusSeconds(60), T0.plusSeconds(600)));
         confirmations.put("gnd102", confirmation(T0.plusSeconds(60), null));
 
-        assertThat(store.liveMarkers(cutoff, cutoff, null)).extracting(LiveMarker::getIcao24, LiveMarker::getState)
+        assertThat(store.liveMarkers(cutoff, cutoff, null, a -> true)).extracting(LiveMarker::getIcao24, LiveMarker::getState)
                 .containsExactlyInAnyOrder(
                         tuple("gnd101", TrackState.AT_GATE),
                         tuple("gnd102", TrackState.LANDED_CONFIRMED));
@@ -596,7 +596,7 @@ class LiveStateStoreTest {
         store.writeGapEstimate("inf001", T0, landed);
 
         Instant cutoff = T0.minusSeconds(1);
-        List<LiveMarker> markers = store.liveMarkers(cutoff, cutoff, null);
+        List<LiveMarker> markers = store.liveMarkers(cutoff, cutoff, null, a -> true);
 
         assertThat(markers).singleElement()
                 .extracting(LiveMarker::getState).isEqualTo(TrackState.LANDED_INFERRED);

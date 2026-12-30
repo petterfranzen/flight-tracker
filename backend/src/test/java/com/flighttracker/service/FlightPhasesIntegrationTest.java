@@ -3,6 +3,7 @@ package com.flighttracker.service;
 import com.flighttracker.config.SqliteDataSourceConfig;
 import com.flighttracker.model.FlightPosition;
 import com.flighttracker.repository.FlightPositionRepository;
+import com.flighttracker.service.FlightPhaseClassifier.FlightPhase;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -59,7 +60,7 @@ class FlightPhasesIntegrationTest {
             FlightPosition p = new FlightPosition(ICAO, "SAS532", T0.plusSeconds((long) r[0]), 59.6, 17.9, r[1], 230.0,
                     90.0, r[2], false, "opensky");
             repository.insertIgnoringDuplicate(p);
-            shown.add(phases.of(p).name());
+            shown.add(phases.of(p).orElseThrow().name());
         }
         return shown;
     }
@@ -123,7 +124,26 @@ class FlightPhasesIntegrationTest {
 
     @Test
     void onTheGround_isOnGround() {
-        assertThat(phases.of(new FlightPosition(ICAO, "SAS532", T0, 59.6, 17.9, null, 5.0, 90.0, null, true, "opensky")).name())
-                .isEqualTo("ON_GROUND");
+        assertThat(phases.of(new FlightPosition(ICAO, "SAS532", T0, 59.6, 17.9, null, 5.0, 90.0, null, true, "opensky")))
+                .contains(FlightPhase.ON_GROUND);
+    }
+
+    @Test
+    void aReportFromTheAirWithoutAltitude_isNotOnGround() {
+        assertThat(shown(new double[][]{{0, 11000, 0.0}})).isEqualTo(expect("CRUISING x1"));
+        assertThat(phases.of(withoutAltitude(0.0))).contains(FlightPhase.LEVEL);
+        assertThat(phases.of(withoutAltitude(1.5))).contains(FlightPhase.LEVEL);
+        assertThat(phases.of(withoutAltitude(6.2))).contains(FlightPhase.CLIMBING);
+        assertThat(phases.of(withoutAltitude(null))).isEmpty();
+    }
+
+    private static FlightPosition withoutAltitude(Double verticalRateMs) {
+        return new FlightPosition(ICAO, "SAS532", T0.plusSeconds(20), 59.6, 17.9, null, 230.0, 90.0, verticalRateMs, false,
+                "opensky");
+    }
+
+    @Test
+    void takeoffBelowSeaLevel_isTakingOffFromTheFirstReport() {
+        assertThat(shown(new double[][]{{0, -15, 8.0}, {20, 130, 9.1}})).isEqualTo(expect("TAKING_OFF x2"));
     }
 }

@@ -227,11 +227,11 @@ function motion(ctx: FieldContext, text: string | null): string {
 }
 
 // The phase comes with the vertical rate it is shown beside, so the two agree
-// (the dossier is read only once). A landed status outranks it, so the panel
+// (the dossier is read only once, and is used until the first poll; null in a poll means no phase). A landed status outranks it, so the panel
 // never says "Landing" beside "Landed" or "At gate".
 function phase(ctx: FieldContext): string {
   if (ctx.onGround) return FLIGHT_PHASE_LABELS.ON_GROUND;
-  return ctx.longSilent ? "—" : formatFlightPhase(ctx.pos.flightPhase ?? ctx.dossier?.flightPhase);
+  return ctx.longSilent ? "—" : formatFlightPhase(ctx.pos.flightPhase === undefined ? ctx.dossier?.flightPhase : ctx.pos.flightPhase);
 }
 
 const orDash = <T>(value: T | null | undefined, format: (v: T) => string): string => (value != null ? format(value) : "—");
