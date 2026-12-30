@@ -114,7 +114,7 @@ class LiveFlightSearchTest {
         assertThat(found("IBE265")).containsExactly("IBE265", "IBE0265", "IBE2650");
         assertThat(found("IBE0265")).containsExactly("IBE0265", "IBE265");
         plane("IBE05SA", null, null, null);
-        assertThat(found("IBE5SA")).isEmpty();
+        assertThat(found("IBE5SA")).containsExactly("IBE05SA");
     }
 
     @Test

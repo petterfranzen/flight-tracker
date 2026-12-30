@@ -48,6 +48,16 @@ class RouteBookTest {
     }
 
     @Test
+    void lettersAfterAPaddedNumber_areKept() {
+        RouteBook book = RouteFiles.book("IBE5SA LEMD-LEBL", "IBE5 LEMD-EGLL", "IBE07LL LEMD-LFPO", "IBE7LL LEMD-EDDF");
+
+        assertThat(book.airports("IBE05SA")).containsExactly("LEMD", "LEBL");
+        assertThat(book.airports("IBE005SA")).containsExactly("LEMD", "LEBL");
+        assertThat(book.airports("IBE05SB")).as("another callsign than IBE5").isEmpty();
+        assertThat(book.airports("IBE07LL")).as("its own row comes first").containsExactly("LEMD", "LFPO");
+    }
+
+    @Test
     void thePaddedAndTheShortNumber_whenBothAreInTheFile_eachHaveTheirOwnRoute() {
         RouteBook book = RouteFiles.book("IBE0312 LEMD-EGLL", "IBE312 LEMD-SBGL");
 
@@ -58,9 +68,9 @@ class RouteBookTest {
 
     @Test
     void zerosThatMayMeanSomething_areKept() {
-        RouteBook book = RouteFiles.book("IBE5SA LEMD-LEBL", "IBE0 LEMD-LEBL", "AB12 ESSA-ESMS", "ABCD12 ESSA-ESMS", "IBE LEMD-LEBL");
+        RouteBook book = RouteFiles.book("IBESA LEMD-LEBL", "IBE0 LEMD-LEBL", "AB12 ESSA-ESMS", "ABCD12 ESSA-ESMS", "IBE LEMD-LEBL");
 
-        for (String callsign : new String[]{"IBE05SA", "IBE000", "IBE00", "AB012", "ABCD012"}) {
+        for (String callsign : new String[]{"IBE0SA", "IBE000", "IBE00", "AB012", "ABCD012"}) {
             assertThat(book.airports(callsign)).as("%s", callsign).isEmpty();
         }
     }

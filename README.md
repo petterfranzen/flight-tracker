@@ -274,8 +274,8 @@ flowchart LR
   `FLIGHTTRACKER_ROUTES_DOWNLOAD=false` stops the requests.
 - **Looking up** (`RouteBook`). By the callsign as sent. Iberia, Korean Air and
   others pad the number with zeros (`IBE0265`) where the file has none
-  (`IBE265`), so a number that isn't found is looked up without them. A callsign
-  with letters after the number is left as it is: `IBE05SA` isn't `IBE5SA`.
+  (`IBE265`), so a callsign that isn't found is looked up without them, also with
+  letters after the number (`IBE05SA`, `IBE5SA`).
   The search follows the same rule. The file lacks many of Jet2's and Transavia
   France's routes, so many of their flights show none.
 - **Checking** (`RouteFit`). A leg fits when flying via the aircraft's position

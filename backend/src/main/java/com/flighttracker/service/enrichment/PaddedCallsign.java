@@ -4,16 +4,16 @@ import java.util.regex.Pattern;
 
 /**
  * Some airlines pad the flight number in their callsign with zeros: Iberia
- * sends IBE0265 for its flight 265, where the routes file and most people say
- * IBE265.
+ * sends IBE0265 for its flight 265 and IBE05SA for IBE5SA, where the routes
+ * file and most people leave the zeros out.
  */
 public final class PaddedCallsign {
 
     /**
-     * A three-letter airline code, zeros, then digits only. Not with letters
-     * at the end, as AAA05B and AAA5B are two callsigns, and not zeros alone.
+     * A three-letter airline code, zeros, then a number that may end in
+     * letters. Not zeros alone, or zeros with only letters after them.
      */
-    private static final Pattern PADDED = Pattern.compile("^([A-Z]{3})0+([1-9][0-9]*)$");
+    private static final Pattern PADDED = Pattern.compile("^([A-Z]{3})0+([1-9][0-9]*[A-Z]*)$");
 
     private PaddedCallsign() { }
 
