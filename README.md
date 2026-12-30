@@ -332,10 +332,10 @@ flowchart LR
   300,000 aircraft and at least 80% as many as the current one, with at most 1%
   unreadable entries; otherwise the current one stays. The files are read one at
   a time, to keep the memory peak down.
-- **Names** (`AircraftTypeNames`). The file's own description when it has a good
-  one, else our name for the ICAO code from
+- **Names** (`AircraftTypeNames`). Our name for the ICAO code, from
   `backend/src/main/resources/aircraft-type-names.tsv` ("A20N" is "Airbus
-  A320neo"), else the code. Add a missing name there.
+  A320neo"), so a type always reads the same. For a code without one: the file's
+  own description if it names the maker, else the code. Add a missing name there.
 - **Not used:** the file's flags for military and "interesting" aircraft are not
   read.
 - **adsbdb** is asked about a plane the file doesn't have, and for the operator

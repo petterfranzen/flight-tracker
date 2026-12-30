@@ -29,7 +29,7 @@ class AircraftBookTest {
         assertThat(book.find("4ca536")).isEqualTo(new AircraftInfo("Airbus A320neo", "EI-SCI", null, "A20N"));
         assertThat(book.find("4CA536")).isEqualTo(book.find("4ca536"));
         assertThat(book.find("000001")).isEqualTo(new AircraftInfo("Cessna 172 Skyhawk", "N1", null, "C172"));
-        assertThat(book.find("ffffff")).isEqualTo(new AircraftInfo("Airbus A380-861", "SE-ROC", null, "A388"));
+        assertThat(book.find("ffffff")).isEqualTo(new AircraftInfo("Airbus A380-800", "SE-ROC", null, "A388"));
         for (String unknown : new String[]{"4ca537", "4ca535", "000000", "~4ca53", "4ca5", "", null}) {
             assertThat(book.find(unknown)).as("%s", unknown).isNull();
         }

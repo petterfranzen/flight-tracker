@@ -11,20 +11,17 @@ class AircraftTypeNamesTest {
 
     @ParameterizedTest
     @CsvSource(nullValues = "-", delimiter = '|', value = {
-            // The file's own name, when it names the maker and agrees with the code.
-            "B738 | Boeing 737-8AS            | Boeing 737-8AS",
-            "A20N | Airbus A320-251N          | Airbus A320-251N",
-            "A388 | Airbus A380-861           | Airbus A380-861",
-            // No maker, broken, too long, or another type: our name for the code.
+            // Our name for the code, whatever the file calls it.
+            "B738 | Boeing 737-8AS            | Boeing 737-800",
             "B738 | 737-823                   | Boeing 737-800",
+            "A20N | Airbus A320-251N          | Airbus A320neo",
+            "A20N | Airbus A320-214           | Airbus A320neo",
             "A20N | ''                        | Airbus A320neo",
             "A20N | -                         | Airbus A320neo",
-            "A20N | Airbus A320-214           | Airbus A320neo",
-            "B77W | Boeing 777-300            | Boeing 777-300ER",
             "PC12 | Pilatus PC-12--47E        | Pilatus PC-12",
             "AT76 | Avions de Transport Regional ATR 72 600 | ATR 72-600",
             "GND  | Volvo truck               | Ground vehicle",
-            // A code we have no name for.
+            // A code we have no name for: the file's name when it names the maker, else the code.
             "Q1Q1 | Rutan Quickie             | Rutan Quickie",
             "Q1Q1 | QUICKIE                   | Q1Q1",
             "Q1Q1 | ''                        | Q1Q1",
