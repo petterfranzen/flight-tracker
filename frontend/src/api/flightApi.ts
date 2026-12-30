@@ -140,7 +140,7 @@ export async function searchFlightsByAirport(query: string): Promise<LiveFlight[
  * than reusing /live. Null on 404 (aircraft has no position on record at
  * all), same convention as fetchAircraftDossier.
  */
-export async function fetchFlightLive(icao24: Icao24): Promise<FlightPosition | null> {
+export async function fetchFlightLive(icao24: Icao24): Promise<(FlightPosition & { flightPhase?: string | null }) | null> {
   return getJsonOrNull({ url: `/api/flights/${icao24}/live`, what: "flight live fetch" });
 }
 

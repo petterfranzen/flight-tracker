@@ -11,6 +11,8 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.function.Function;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
 /**
@@ -19,6 +21,8 @@ import java.util.stream.Collectors;
  * code can stand on several lines ("BA" is also flown as SHT and CFE); the first is the main one.
  */
 public final class Airlines {
+
+    private static final Pattern AIRLINE_CALLSIGN = Pattern.compile("([A-Z]{3})\\d.*");
 
     private record Airline(String icao, String iata, List<String> names) { }
 
@@ -48,6 +52,20 @@ public final class Airlines {
     /** The airline's name, by the ICAO code its callsigns start with. */
     public static Optional<String> nameOf(String icaoCode) {
         return Optional.ofNullable(BY_ICAO.get(icaoCode)).map(a -> a.names().getFirst());
+    }
+
+    /** The ICAO airline code the callsign starts with; a registration flown as a callsign has none. */
+    public static Optional<String> codeIn(String callsign) {
+        Matcher m = AIRLINE_CALLSIGN.matcher(callsign);
+        return m.matches() ? Optional.of(m.group(1)) : Optional.empty();
+    }
+
+    /**
+     * Who flies the aircraft, as search and the panel both show it: the airline whose callsign it
+     * uses, else the registered operator, which is often a lessor or a parent company.
+     */
+    public static String operatorOf(String callsign, String registered) {
+        return codeIn(callsign == null ? "" : callsign.trim()).flatMap(Airlines::nameOf).orElse(registered);
     }
 
     /** Whether the text is in the name from the start of a word, ignoring case and accents: "air l" is in "Delta Air Lines". */

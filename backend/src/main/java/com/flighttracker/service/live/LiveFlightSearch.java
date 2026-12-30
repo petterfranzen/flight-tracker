@@ -2,6 +2,7 @@ package com.flighttracker.service.live;
 
 import com.flighttracker.dto.LiveFlight;
 import com.flighttracker.model.FlightPosition;
+import com.flighttracker.repository.Airlines;
 import com.flighttracker.repository.AirportRepository;
 import com.flighttracker.service.enrichment.AircraftEnrichmentService;
 import com.flighttracker.service.enrichment.AircraftInfo;
@@ -132,7 +133,7 @@ public class LiveFlightSearch {
             return new LiveFlight(p,
                     r.originAirport(), names.iata(r.originAirport()), names.name(r.originAirport(), r.originAirportName()),
                     r.destinationAirport(), names.iata(r.destinationAirport()), names.name(r.destinationAirport(), r.destinationAirportName()),
-                    a.registration(), a.model(), LiveTextQuery.airlineOf(p.callsign()).orElse(a.operator()),
+                    a.registration(), a.model(), Airlines.operatorOf(p.callsign(), a.operator()),
                     flightStates.of(live));
         }).toList();
     }
