@@ -83,6 +83,11 @@ test.describe("dossier speed and vertical rate", () => {
       await pushed;
       await route.fulfill({ json: { ...target, observedAt: at(-60_000), altitudeM: 914, velocityMs: 100, verticalRateMs: -4 } });
     });
+    // The list never falls behind the feed: a refresh that lands after the push
+    // carries the pushed report, not the fixture's months-old one.
+    const { icao24, callsign, latitude, longitude, headingDeg, onGround } = target;
+    const marker = { icao24, callsign, observedAt: target.observedAt, latitude, longitude, headingDeg, onGround };
+    await page.route(/\/api\/flights\/live(\?|$)/, (route) => route.fulfill({ json: [marker] }));
     let feed: WebSocketRoute | null = null;
     await page.routeWebSocket("**/ws/live", (ws) => {
       feed = ws;
@@ -96,8 +101,8 @@ test.describe("dossier speed and vertical rate", () => {
     const updated = page.locator(".details-panel-updated");
     await expect(updated).toContainText("⚠");
 
-    const { icao24, callsign, latitude, longitude, headingDeg, onGround } = target;
-    feed!.send(JSON.stringify({ icao24, callsign, observedAt: at(-1_000), latitude, longitude, headingDeg, onGround }));
+    marker.observedAt = at(-1_000);
+    feed!.send(JSON.stringify(marker));
     await expect(updated).not.toContainText("⚠"); // the push is in
     answer();
     await expect(value("Altitude")).toHaveText("914 m");
