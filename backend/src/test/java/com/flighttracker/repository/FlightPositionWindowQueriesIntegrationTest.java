@@ -177,4 +177,18 @@ class FlightPositionWindowQueriesIntegrationTest {
 
         assertThat(repository.findAltitudeAtOrBefore(ICAO, at(0), at(25))).isEmpty();
     }
+
+    @Test
+    void earliestAltitudeBetween_isTheFirstAirborneAltitudeInTheWindow() {
+        report(9, 1000.0);
+        report(ICAO, 10, 5.0, true);
+        report(11, null);
+        report(OTHER_ICAO, 11, 7000.0, false);
+        report(12, 3000.0);
+        report(13, 4000.0);
+
+        assertThat(repository.findEarliestAltitudeBetween(ICAO, at(9), at(13))).contains(1000.0);
+        assertThat(repository.findEarliestAltitudeBetween(ICAO, at(10), at(13))).contains(3000.0);
+        assertThat(repository.findEarliestAltitudeBetween(ICAO, at(10), at(12))).isEmpty();
+    }
 }

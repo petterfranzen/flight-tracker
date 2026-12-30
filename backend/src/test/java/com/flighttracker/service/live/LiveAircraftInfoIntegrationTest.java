@@ -2,6 +2,8 @@ package com.flighttracker.service.live;
 
 import com.flighttracker.config.SqliteDataSourceConfig;
 import com.flighttracker.repository.AircraftRepository;
+import com.flighttracker.service.enrichment.AircraftDirectory;
+import com.flighttracker.service.enrichment.AircraftFiles;
 import com.flighttracker.service.enrichment.AircraftInfo;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -47,7 +49,7 @@ class LiveAircraftInfoIntegrationTest {
         repository = new AircraftRepository(JdbcClient.create(dataSource), Clock.fixed(T, ZoneOffset.UTC));
         Stream.of("live01", "live02", "gone01").forEach(repository::insertIfAbsent);
         when(clock.instant()).thenReturn(T);
-        info = new LiveAircraftInfo(repository, clock);
+        info = new LiveAircraftInfo(repository, new AircraftDirectory(), clock);
     }
 
     @AfterEach
@@ -69,6 +71,17 @@ class LiveAircraftInfoIntegrationTest {
         assertThat(info.of(live)).containsOnlyKeys("live01");
         when(clock.instant()).thenReturn(T.plus(LiveAircraftInfo.MAX_AGE).plusMillis(1));
         assertThat(info.of(live)).containsEntry("live02", registrationOnly);
+    }
+
+    @Test
+    void holdsEveryLiveAircraftInTheFile_lookedUpOrNot() {
+        info = new LiveAircraftInfo(repository, AircraftFiles.directory("00000A|SE-ROC|A20N", "00000B|OY-KBO|A319", "00000C|LN-RKI|A321"), clock);
+        repository.insertIfAbsent("00000b");
+        repository.updateEnrichment("00000b", A380, T);
+
+        assertThat(info.of(List.of(live("00000a"), live("00000b"), live("00000d")))).containsOnlyKeys("00000a", "00000b")
+                .containsEntry("00000a", new AircraftInfo("Airbus A320neo", "SE-ROC", null, "A20N"))
+                .containsEntry("00000b", new AircraftInfo("Airbus A319", "OY-KBO", "Emirates Airline", "A319"));
     }
 
     private static LiveAircraft live(String icao24) {

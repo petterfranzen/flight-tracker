@@ -119,31 +119,6 @@ function searchError(
 /** Whether the text can be a flight number on the schedule boards ("SK528"), as the backend sees it; not "A380-800" or "Emirates". */
 const isFlightNumber = (text: string): boolean => /^(?=.*[A-Z])[A-Z0-9]{2,3}\d{1,4}[A-Z]?$/.test(text.replace(/\s+/g, "").toUpperCase());
 
-/** The status line when neither lookup found anything. */
-function nothingFound(query: ScheduleQuery): string {
-  const note = query.flight ? detailsNote(query.flight) : "";
-  return note ? `No matching flights.${note}` : "No matching flights";
-}
-
-/** Text that asks for an aircraft type: "A380-800", "747", "AT72", "Dreamliner". */
-const TYPE = new RegExp(
-  "^\\s*(?:" +
-    "A[ -]?(?:[23]\\d\\d|[12]\\dN|3\\d[A-Z])|(?:B[ -]?)?7[0-8]7|B[37]\\d[A-Z\\d]|(?:E|ERJ|EMB)[ -]?(?:1\\d\\d|7[05])|" +
-    "AT[47]\\d|DH8|DHC|Q[ -]?[1-4]00|CRJ|CS[13]00|BCS|MD[ -]?\\d\\d|" +
-    "(?:airbus|boeing|embraer|bombardier|atr|dash|fokker|saab|cessna|piper|pilatus|gulfstream|learjet|antonov|concorde|" +
-    "dreamliner|jumbo|super ?jumbo|triple ?seven|max)\\b)",
-  "i",
-);
-/** A registration: "SE-ROA", "9V-SKU", "N423AS". */
-const REGISTRATION = /^\s*(?:[A-Z0-9]{1,2}-[A-Z0-9]{1,5}|N\d{1,5}[A-Z]{0,2})\s*$/i;
-
-/**
- * Said after an empty answer to a type or a registration, so that "no A380" isn't read as none in
- * the air. Airlines and flights are found by the callsign, which every plane sends.
- */
-const detailsNote = (text: string): string =>
-  TYPE.test(text) || REGISTRATION.test(text) ? " Type and registration are known only for planes looked up here before." : "";
-
 /** Both lookups for one query: the schedule (Swedavia boards) unless the text can't be on one, and live planes for the text. */
 async function runSearch(query: ScheduleQuery): Promise<{ rows: ScheduledFlight[]; live: LiveFlight[]; error: string }> {
   const [schedule, live] = await Promise.allSettled([
@@ -196,7 +171,7 @@ function flightSuggestBox(status: HTMLElement, attach: (list: HTMLElement) => vo
     search: async (q) => (await searchFlights(q.toUpperCase())).slice(0, MAX_SUGGESTIONS),
     matches: stillMatches,
     aircraft: true,
-    emptyText: (q) => `No live flight matches.${detailsNote(q)}${isFlightNumber(q) ? " Press Search to look in the schedule." : ""}`,
+    emptyText: (q) => `No live flight matches.${isFlightNumber(q) ? " Press Search to look in the schedule." : ""}`,
     status,
     attach,
     onChoose,
@@ -297,7 +272,7 @@ export function mount(root: HTMLElement, store: AppStore): () => void {
     if (seq !== searchSeq) return; // a newer search has been sent since
     ({ rows, live } = result);
     searchedDate = query.date;
-    message = result.error || (rows.length || live.length ? "" : nothingFound(query));
+    message = result.error || (rows.length || live.length ? "" : "No matching flights");
     renderHits();
   }
 

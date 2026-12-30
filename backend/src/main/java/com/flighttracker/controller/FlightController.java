@@ -3,11 +3,13 @@ package com.flighttracker.controller;
 import com.flighttracker.dto.Bounds;
 import com.flighttracker.dto.ClusterPoint;
 import com.flighttracker.dto.LiveFlight;
+import com.flighttracker.dto.LiveFlightPosition;
 import com.flighttracker.dto.LiveMarker;
 import com.flighttracker.dto.LiveOverview;
 import com.flighttracker.dto.TrackStatus;
 import com.flighttracker.model.FlightPosition;
 import com.flighttracker.repository.FlightPositionRepository;
+import com.flighttracker.service.FlightPhases;
 import com.flighttracker.service.LiveVisibilityWindows;
 import com.flighttracker.service.ViewportService;
 import com.flighttracker.service.confirmation.ConfirmationStore;
@@ -38,19 +40,22 @@ public class FlightController {
     private final ConfirmationStore confirmationStore;
     private final LiveFlightSearch flightSearch;
     private final FlightStates flightStates;
+    private final FlightPhases flightPhases;
 
     public FlightController(LiveStateStore liveStateStore,
                              FlightPositionRepository positionRepository,
                              ViewportService viewportService,
                              ConfirmationStore confirmationStore,
                              LiveFlightSearch flightSearch,
-                             FlightStates flightStates) {
+                             FlightStates flightStates,
+                             FlightPhases flightPhases) {
         this.liveStateStore = liveStateStore;
         this.positionRepository = positionRepository;
         this.viewportService = viewportService;
         this.confirmationStore = confirmationStore;
         this.flightSearch = flightSearch;
         this.flightStates = flightStates;
+        this.flightPhases = flightPhases;
     }
 
     /**
@@ -132,11 +137,11 @@ public class FlightController {
      * placed where it was last heard from, not at the estimate.
      */
     @GetMapping("/{icao24}/live")
-    public ResponseEntity<FlightPosition> liveOne(@PathVariable String icao24) {
+    public ResponseEntity<LiveFlightPosition> liveOne(@PathVariable String icao24) {
         icao24 = normalizeIcao24(icao24);
         return liveStateStore.get(icao24)
                 .map(flightStates::positionOf)
-                .map(ResponseEntity::ok)
+                .map(p -> ResponseEntity.ok(new LiveFlightPosition(p, flightPhases.of(p).orElse(null))))
                 .orElseGet(() -> ResponseEntity.notFound().build());
     }
 

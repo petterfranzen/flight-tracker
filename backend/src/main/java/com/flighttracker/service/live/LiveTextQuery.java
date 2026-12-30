@@ -7,7 +7,6 @@ import com.flighttracker.service.enrichment.PaddedCallsign;
 import java.util.HashMap;
 import java.util.Locale;
 import java.util.Map;
-import java.util.Optional;
 import java.util.OptionalInt;
 import java.util.Set;
 import java.util.function.Predicate;
@@ -38,7 +37,6 @@ final class LiveTextQuery {
     private static final int MIN_NAME_LENGTH = 3;
 
     private static final Pattern FLIGHT = Pattern.compile("([A-Z0-9]{2})0*(\\d+[A-Z]?)");
-    private static final Pattern AIRLINE_CALLSIGN = Pattern.compile("([A-Z]{3})\\d.*");
 
     private final String text;
     private final String compact;
@@ -70,22 +68,12 @@ final class LiveTextQuery {
         if (!cs.isEmpty() && (flight.equals(unpadded) || flightCallsigns.contains(flight))) return OptionalInt.of(EXACT_FLIGHT);
         if (cs.startsWith(text) || !compact.isEmpty() && (cs.startsWith(compact) || flight.startsWith(compact))) return OptionalInt.of(CALLSIGN_START);
         if (info != null && isRegistration(info.registration())) return OptionalInt.of(REGISTRATION);
-        boolean type = info != null && isType(info.model());
+        boolean type = info != null && isType(info);
         if (type && hasDigit) return OptionalInt.of(LIKELY_NAME);
         if (flightCallsigns.stream().anyMatch(flight::startsWith)) return OptionalInt.of(FLIGHT_NUMBER);
         if (isAirline(cs, info)) return OptionalInt.of(hasDigit ? OTHER_NAME : LIKELY_NAME);
         if (type) return OptionalInt.of(OTHER_NAME);
         return cs.contains(text) ? OptionalInt.of(CALLSIGN_PART) : OptionalInt.empty();
-    }
-
-    /** The name of the airline whose callsign this is, if we know it. */
-    static Optional<String> airlineOf(String callsign) {
-        return airlineCode(callsign == null ? "" : callsign.trim()).flatMap(Airlines::nameOf);
-    }
-
-    private static Optional<String> airlineCode(String callsign) {
-        Matcher m = AIRLINE_CALLSIGN.matcher(callsign);
-        return m.matches() ? Optional.of(m.group(1)) : Optional.empty();
     }
 
     private static Set<String> flightCallsigns(String compact) {
@@ -97,17 +85,25 @@ final class LiveTextQuery {
     /** With or without its hyphen. A few letters alone are too often a word ("Del" for Delta): then the whole of it. */
     private boolean isRegistration(String registration) {
         if (registration == null || compact.length() < MIN_NAME_LENGTH) return false;
-        String own = AircraftTypes.compact(registration);
-        return hasDigit || text.contains("-") ? own.startsWith(compact) : own.equals(compact);
+        int matched = 0;
+        for (int i = 0; i < registration.length(); i++) {
+            char c = Character.toUpperCase(registration.charAt(i));
+            if (!(c >= 'A' && c <= 'Z' || c >= '0' && c <= '9')) continue;
+            if (matched == compact.length()) return hasDigit || text.contains("-"); // it goes on after the text
+            if (c != compact.charAt(matched++)) return false;
+        }
+        return matched == compact.length();
     }
 
-    private boolean isType(String model) {
-        return model != null && types.computeIfAbsent(model, namesType::test);
+    /** By name, or by the ICAO code itself for the many types only pilots call by it ("GLF5", "C172"). */
+    private boolean isType(AircraftInfo info) {
+        if (info.typeCode() != null && info.typeCode().equals(compact)) return true;
+        return info.model() != null && types.computeIfAbsent(info.model(), namesType::test);
     }
 
     private boolean isAirline(String callsign, AircraftInfo info) {
         if (compact.length() < MIN_NAME_LENGTH) return false;
-        if (!airlineCodes.isEmpty() && airlineCode(callsign).filter(airlineCodes::contains).isPresent()) return true;
+        if (!airlineCodes.isEmpty() && Airlines.codeIn(callsign).filter(airlineCodes::contains).isPresent()) return true;
         String operator = info == null ? null : info.operator();
         return operator != null && operators.computeIfAbsent(operator, o -> Airlines.hasWords(o, text));
     }

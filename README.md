@@ -249,9 +249,8 @@ known), which the search results show.
 number (`BA784`; `IB265`, `IBE265` and `IBE0265` are the same flight), registration (`SE-ROA`), type as people say it (`A380`,
 `747`, `Dreamliner`) and airline (`Emirates`), and returns `registration`,
 `model` and `operator` too, each null when it isn't known. It answers from
-memory and our own tables and never calls out. Type and registration are known
-only for planes whose details have been looked up before, so a type finds those
-and not every one in the air. A variant (`737-800`) also finds the names with a
+memory and our own tables and never calls out. Type and registration cover
+nearly every plane in the air ([where from](#where-types-and-registrations-come-from)). A variant (`737-800`) also finds the names with a
 customer's code in them (`737 8JP`); those rules are in `AircraftTypes`. The very
 flight or callsign typed comes first. Airline names and codes are in
 `backend/src/main/resources/airlines.tsv`: add a missing one there. Text that
@@ -275,7 +274,8 @@ list of callsigns and their airports under
 app uses the packed `routes.csv.gz` of its hourly mirror,
 [adsblol/vrs-standing-data](https://github.com/adsblol/vrs-standing-data) (also
 CC0). CC0 asks for no credit; it is named here because it deserves one.
-Registration, model and operator still come from adsbdb.
+Types and registrations have a section of their own below; the operator still
+comes from adsbdb.
 
 ```mermaid
 flowchart LR
@@ -290,11 +290,17 @@ flowchart LR
 
 - **Fetching** (`RouteFileUpdater`). One conditional request a day, about 5 MB
   when the file has changed. A new file must be complete, have the expected
-  header, at least 300,000 callsigns, at most 1% unreadable lines and at least
+  header, at least 300,000 callsigns, at most 1% unreadable lines, and at least
   80% as many callsigns as the current one; otherwise the current routes stay.
+  They also stay when the file is over about twice today's size in any way: 10 MB
+  packed, 40 million characters, 160 in one line, 1.3 million callsigns, 2.6
+  million airports on all lines together or 8,000 different ones. The limits are
+  at the top of `RouteBook`; raise them when the real file comes near.
   When the mirror can't be reached, or a download is cut off, the app carries on
   with what it has and asks again in an hour; with no routes at all yet it asks
   again after 2 minutes, then 4, 8, 16 and 32. A restart reads the saved copy and needs no network.
+  If the app stopped while reading a new file (`vrs-routes.csv.gz.reading` is
+  there), it asks again a day after that, or an hour when it has no routes.
   `FLIGHTTRACKER_ROUTES_DOWNLOAD=false` stops the requests.
 - **Looking up** (`RouteBook`). By the callsign as sent. Iberia, Korean Air and
   others pad the number with zeros (`IBE0265`) where the file has none
@@ -326,6 +332,53 @@ flowchart LR
   `callsign_route`, blanks the legacy route columns in `aircraft`, and blanks,
   once, the airport codes noted in `track_end_feature`. It is off by default and
   can't be undone, so take a backup first.
+
+## Where types and registrations come from
+
+From the [Mictronics Aircraft Database](https://github.com/Mictronics/aircraft-database):
+about 458,000 aircraft by their 24-bit address, updated weekly. It is
+under the [ODC Attribution License 1.0](https://opendatacommons.org/licenses/by/1-0/),
+which asks for this notice:
+
+> Contains information from [Mictronics Aircraft Database](https://github.com/Mictronics/aircraft-database)
+> which is made available under the [ODC Attribution License](https://opendatacommons.org/licenses/by/1-0/).
+
+The app shows it in the legend, and a short form with the map's other credits.
+
+```mermaid
+flowchart LR
+  G[indexedDB_old.zip] -->|every three days,<br>only if changed| U{Whole, right format,<br>not much smaller?}
+  U -->|no| K[Keep the current file]
+  U -->|yes| F[mictronics-aircraft.zip<br>next to the database]
+  F -->|also at every start| B[AircraftBook in memory]
+  B --> D{Is the plane in it?}
+  D -->|yes| S[Type and registration<br>shown and searched]
+  D -->|no| A[adsbdb, when somebody<br>opens the plane]
+```
+
+- **Fetching** (`AircraftFileUpdater`, which shares its rules with the routes
+  file in `DataFileUpdater`). A conditional request, about 4 MB when the file has
+  changed. A new file must unpack completely, hold at least 300,000 aircraft and
+  at least 80% as many as the current one, with at most 1% unreadable entries;
+  otherwise the current one stays. Here too the limits are about twice today's
+  size: 10 MB packed, 54 MB unpacked, 920,000 aircraft, 500 characters in one
+  text, 5.4 million in all registrations and 850,000 in all different types
+  (top of `AircraftBook`). The files are read one at a time,
+  to keep the memory peak down. If the app stopped while reading a new file
+  (`mictronics-aircraft.zip.reading` is there), it asks again three days after
+  that, or an hour when it has no file. A download, of either file, that isn't
+  finished after 5 minutes is given up and tried again like any failed one.
+- **Names** (`AircraftTypeNames`). Our name for the ICAO code, from
+  `backend/src/main/resources/aircraft-type-names.tsv` ("A20N" is "Airbus
+  A320neo"), so a type always reads the same. For a code without one: the file's
+  own description if it names the maker, else the code. Add a missing name there.
+- **Not used:** the file's flags for military and "interesting" aircraft are not
+  read.
+- **adsbdb** is asked about a plane the file doesn't have, and for the operator
+  when the callsign names no airline.
+- **Going back.** `FLIGHTTRACKER_AIRCRAFT_FILE=false` neither fetches nor reads the
+  file, and the app knows what adsbdb has told it, as before. Nothing from the
+  file is written to the database.
 
 ## Optional sign-in
 
@@ -674,6 +727,7 @@ these are ordinary, fairly useful log lines.
 ## Where things live
 - `backend/.../service/agent/` — the agent interface + orchestrator + the OpenSky implementation. Add a new source by adding one `@Component`.
 - `backend/.../service/live/LiveStateStore.java` — in-memory live aircraft state (upserts, landed-streak logic, estimate clearing).
+- `backend/.../service/FlightPhases.java` — the phase the panel shows (climbing, level, cruising, …), from the same report as the vertical rate beside it: a clear rate decides, near zero is level, and the altitude of the last three minutes settles the rest. "On ground" only when the report says so; no phase when it has neither altitude nor rate. Served with the position by `/api/flights/{icao24}/live`. Presuming a landing uses the altitude trend alone (`LandingAssessment`).
 - `backend/.../service/UsageService.java` — turns historic positions into distance/airtime figures.
 - `backend/.../service/enrichment/CallsignRouteService.java` — origin/destination per *callsign* (what a flight is), given only when it fits the aircraft's flight (`RouteFit`, `FlightLegs`); backs the dossier's route and the airport search. `RouteFileUpdater` keeps its data current. See [Where routes come from](#where-routes-come-from).
 - `frontend/src/main.ts` — boot/wiring; `frontend/src/map/` — the MapLibre map and its adapter (`map.ts`, app zoom units, click hit-testing), planes as symbol layers (`planes.ts`), overlap hiding (`declutter.ts`: where planes overlap, only the first discovered is drawn; there are no clusters), route; `frontend/src/ui/` — one module per UI component (`panelHistory.ts` makes the browser's Back close the topmost dialog, drawer or panel; and keeps the address naming the open flight or airport; `openLink.ts` opens such an address, `share.ts` hands it on, `selection/link.ts` is its format, `selection/sharedFlight.ts` decides which flight a link means, from the hour it was shared in, and `selection/linkedFlight.ts` what became of that flight; `offlineBanner.ts` says when the server can't be reached; `bootScreen.ts` lifts the loading screen as soon as the first data and the basemap are in; `flightResume.ts` offers the flight that was open at the last visit, remembered by `selection/lastFlight.ts`); `frontend/src/units.ts` — metric or aviation units, chosen in the legend; design tokens are at the top of each component's adjacent `.css`.

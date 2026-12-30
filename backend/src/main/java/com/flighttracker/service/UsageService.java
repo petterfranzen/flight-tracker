@@ -4,6 +4,8 @@ import com.flighttracker.dto.AircraftUsage;
 import com.flighttracker.model.FlightPosition;
 import com.flighttracker.repository.AircraftRepository;
 import com.flighttracker.repository.FlightPositionRepository;
+import com.flighttracker.service.enrichment.AircraftDirectory;
+import com.flighttracker.service.enrichment.AircraftInfo;
 import org.springframework.stereotype.Service;
 
 import java.time.Duration;
@@ -34,11 +36,14 @@ public class UsageService {
 
     private final FlightPositionRepository positionRepository;
     private final AircraftRepository aircraftRepository;
+    private final AircraftDirectory directory;
 
     public UsageService(FlightPositionRepository positionRepository,
-                         AircraftRepository aircraftRepository) {
+                         AircraftRepository aircraftRepository,
+                         AircraftDirectory directory) {
         this.positionRepository = positionRepository;
         this.aircraftRepository = aircraftRepository;
+        this.directory = directory;
     }
 
     public List<AircraftUsage> usageForWindow(Instant from, Instant to) {
@@ -88,9 +93,10 @@ public class UsageService {
         double airborneHours = track.airborneSeconds / 3600.0;
         double avgSpeedKmh = airborneHours > 0 ? track.distanceKm / airborneHours : 0.0;
 
-        String registration = aircraftRepository.findById(track.icao24)
-                .map(a -> a.registration())
+        AircraftInfo saved = aircraftRepository.findById(track.icao24)
+                .map(a -> new AircraftInfo(a.model(), a.registration(), a.operator()))
                 .orElse(null);
+        String registration = directory.complete(track.icao24, saved).registration();
 
         return new AircraftUsage(track.icao24, registration, track.reports,
                 round2(track.distanceKm), round2(airborneHours), round2(avgSpeedKmh));

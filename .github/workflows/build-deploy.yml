@@ -227,9 +227,9 @@ jobs:
         run: |
           APP_DIR="$RUNNER_TEMP/ft"
           mkdir -p "$APP_DIR"
-          # No routes download: the suite doesn't need it, and it would be 5 MB from the mirror per run.
+          # No routes or aircraft file: the suite doesn't need them, and they would be 10 MB of downloads per run.
           FLIGHTTRACKER_DB_PATH="$APP_DIR/ft.db" SERVER_ADDRESS=127.0.0.1 TRUST_LOCAL=true \
-            FLIGHTTRACKER_ROUTES_DOWNLOAD=false \
+            FLIGHTTRACKER_ROUTES_DOWNLOAD=false FLIGHTTRACKER_AIRCRAFT_FILE=false \
             nohup java -Xmx512m -jar dist/flight-tracker.jar > "$APP_DIR/app.log" 2>&1 &
           for _ in $(seq 1 60); do
             if curl -fsS http://127.0.0.1:8080/api/health; then echo; exit 0; fi

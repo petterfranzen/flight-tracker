@@ -88,6 +88,8 @@ export type SelectedPosition = LiveMarker & {
   altitudeM: number | null;
   velocityMs: number | null;
   verticalRateMs: number | null;
+  /** The phase of the same report, once /live has answered; the dossier's until then. */
+  flightPhase?: string | null;
   /** Present once upgraded from a full FlightPosition; absent on the marker-only initial selection. */
   onGround?: boolean;
 };
@@ -108,7 +110,7 @@ export interface AircraftDossier {
   flightMinutes: number | null;
   etaMinutes: number | null;
   cruisingAltitudeM: number | null;
-  /** "ON_GROUND" | "TAKING_OFF" | "CLIMBING" | "LEVEL" | "DESCENDING" | "LANDING" */
+  /** "ON_GROUND" | "TAKING_OFF" | "CLIMBING" | "LEVEL" | "CRUISING" | "DESCENDING" | "LANDING" */
   flightPhase: string | null;
   /** Human-readable guess at what a since-gone-quiet aircraft is doing — only meaningful once the frontend's own staleness check says to show it. */
   staleExplanation: string | null;

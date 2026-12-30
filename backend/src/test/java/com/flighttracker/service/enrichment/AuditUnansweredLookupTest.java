@@ -38,7 +38,7 @@ class AuditUnansweredLookupTest {
         return new AircraftEnrichmentService(
                 repo, new AdsbdbClient(stub.baseUrl()),
                 mock(OpenSkyFlightsClient.class), mock(AirportLookupService.class),
-                mock(CallsignRouteService.class), Clock.fixed(NOW, ZoneOffset.UTC));
+                mock(CallsignRouteService.class), new AircraftDirectory(), Clock.fixed(NOW, ZoneOffset.UTC));
     }
 
     @Test
@@ -97,7 +97,7 @@ class AuditUnansweredLookupTest {
             when(airportLookup.lookup(any())).thenReturn(Optional.empty());
 
             AircraftEnrichmentService service = new AircraftEnrichmentService(
-                    repo, mock(AdsbdbClient.class), flights, airportLookup, callsignRoutes,
+                    repo, mock(AdsbdbClient.class), flights, airportLookup, callsignRoutes, new AircraftDirectory(),
                     Clock.fixed(NOW, ZoneOffset.UTC));
 
             // First call exhausts the pacing gate.

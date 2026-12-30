@@ -83,6 +83,11 @@ test.describe("dossier speed and vertical rate", () => {
       await pushed;
       await route.fulfill({ json: { ...target, observedAt: at(-60_000), altitudeM: 914, velocityMs: 100, verticalRateMs: -4 } });
     });
+    // The list never falls behind the feed: a refresh that lands after the push
+    // carries the pushed report, not the fixture's months-old one.
+    const { icao24, callsign, latitude, longitude, headingDeg, onGround } = target;
+    const marker = { icao24, callsign, observedAt: target.observedAt, latitude, longitude, headingDeg, onGround };
+    await page.route(/\/api\/flights\/live(\?|$)/, (route) => route.fulfill({ json: [marker] }));
     let feed: WebSocketRoute | null = null;
     await page.routeWebSocket("**/ws/live", (ws) => {
       feed = ws;
@@ -96,13 +101,53 @@ test.describe("dossier speed and vertical rate", () => {
     const updated = page.locator(".details-panel-updated");
     await expect(updated).toContainText("⚠");
 
-    const { icao24, callsign, latitude, longitude, headingDeg, onGround } = target;
-    feed!.send(JSON.stringify({ icao24, callsign, observedAt: at(-1_000), latitude, longitude, headingDeg, onGround }));
+    marker.observedAt = at(-1_000);
+    feed!.send(JSON.stringify(marker));
     await expect(updated).not.toContainText("⚠"); // the push is in
     answer();
     await expect(value("Altitude")).toHaveText("914 m");
     await expect(value("Speed")).toHaveText("360 km/h");
     await expect(value("Vertical rate")).toHaveText("-4.0 m/s");
+  });
+
+  // SAS532: "Climbing" beside +0.0 m/s. The dossier, and the phase in it, is read
+  // once; altitude and vertical rate are polled for as long as the panel is open.
+  test("the phase follows the vertical rate, not the dossier read when the plane was opened", async ({ page }) => {
+    const target = LIVE_FIXTURE.find((p) => p.icao24 === "4aad15")!;
+    let report: { altitudeM: number | null; verticalRateMs: number | null; flightPhase: string | null } =
+      { altitudeM: 10_843, verticalRateMs: 6.5, flightPhase: "CLIMBING" };
+    await page.clock.install();
+    await mockFlightApi(page);
+    await page.route("**/api/aircraft/4aad15", (route) => route.fulfill({ json: { icao24: "4aad15", flightPhase: "CLIMBING" } }));
+    // The list and the panel's own poll agree, as on the server: both carry a report from just now.
+    let skippedMs = 0;
+    const observedAt = () => new Date(Date.now() + skippedMs).toISOString();
+    await page.route("**/api/flights/4aad15/live*", (route) => route.fulfill({ json: { ...target, observedAt: observedAt(), ...report } }));
+    const { icao24, callsign, latitude, longitude, headingDeg, onGround } = target;
+    await page.route(/\/api\/flights\/live(\?|$)/, (route) =>
+      route.fulfill({ json: [{ icao24, callsign, observedAt: observedAt(), latitude, longitude, headingDeg, onGround }] }),
+    );
+    await page.goto("/");
+    await waitForMapReady(page);
+    await setMapView(page, target.latitude, target.longitude, 11);
+    await waitForPlanes(page);
+    await (await findMarkerNear(page, target.latitude, target.longitude)).click();
+    const value = (name: string) => page.locator(".details-panel dt", { hasText: new RegExp(`^${name}$`) }).locator("+ dd");
+    await expect(value("Vertical rate")).toHaveText("+6.5 m/s");
+    await expect(value("Phase")).toHaveText("Climbing");
+
+    report = { altitudeM: 11_438, verticalRateMs: 0, flightPhase: "CRUISING" };
+    skippedMs = 75_000; // past the next poll
+    await page.clock.fastForward(75_000);
+    await expect(value("Vertical rate")).toHaveText("+0.0 m/s");
+    await expect(value("Phase")).toHaveText("Cruising");
+
+    // Neither altitude nor rate: no phase, and not the dossier's old one.
+    report = { altitudeM: null, verticalRateMs: null, flightPhase: null };
+    skippedMs = 150_000;
+    await page.clock.fastForward(75_000);
+    await expect(value("Vertical rate")).toHaveText("—");
+    await expect(value("Phase")).toHaveText("—");
   });
 });
 

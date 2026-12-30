@@ -74,6 +74,15 @@ export function mount(root: HTMLElement, store: AppStore): () => void {
     h("li", { className: "map-legend-row" }, h("span", { className: "map-legend-swatch map-legend-swatch--airport" }), "Airport"),
     h("li", { className: "map-legend-units" }, unitsChoice(store)),
     h("li", { className: "map-legend-row" }, h("a", { className: "map-legend-privacy", href: "/privacy" }, "Privacy")),
+    // The aircraft file's licence asks for this notice; the strip on the map has room for a short form only.
+    h(
+      "li",
+      { className: "map-legend-credit" },
+      "Contains information from ",
+      h("a", { href: "https://github.com/Mictronics/aircraft-database" }, "Mictronics Aircraft Database"),
+      " which is made available under the ",
+      h("a", { href: "https://opendatacommons.org/licenses/by/1-0/" }, "ODC Attribution License"),
+    ),
   );
 
   function setOpen(next: boolean): void {

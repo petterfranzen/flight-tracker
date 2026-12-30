@@ -166,7 +166,7 @@ public class FlightPositionRepository {
                 .optional();
     }
 
-    // The other input FlightPhaseClassifier needs: altitude at an earlier
+    // The other input LandingAssessment's altitude trend needs: altitude at an earlier
     // reference point, to turn into a real trend rather than reading the
     // single latest (possibly noisy) vertical_rate_ms in isolation.
     // Bounded to >= legStart so a short-on-data early flight falls back to
@@ -183,6 +183,23 @@ public class FlightPositionRepository {
                 .param("icao24", icao24)
                 .param("legStart", toEpochMilli(legStart))
                 .param("atOrBefore", toEpochMilli(atOrBefore))
+                .query(Double.class)
+                .optional();
+    }
+
+    /** The first airborne altitude reported from {@code from} up to, not including, {@code before}. */
+    public Optional<Double> findEarliestAltitudeBetween(String icao24, Instant from, Instant before) {
+        return jdbcClient.sql("""
+                SELECT altitude_m
+                FROM flight_position
+                WHERE icao24 = :icao24 AND observed_at >= :from AND observed_at < :before
+                  AND on_ground = 0 AND altitude_m IS NOT NULL
+                ORDER BY observed_at ASC
+                LIMIT 1
+                """)
+                .param("icao24", icao24)
+                .param("from", toEpochMilli(from))
+                .param("before", toEpochMilli(before))
                 .query(Double.class)
                 .optional();
     }

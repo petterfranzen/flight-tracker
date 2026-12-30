@@ -36,8 +36,6 @@ async function boot(page: Page): Promise<string[]> {
   return scheduleSearches;
 }
 
-const KNOWN_ONLY = "Type and registration are known only for planes looked up here before.";
-
 for (const { name, viewport } of [
   { name: "phone", viewport: { width: 390, height: 844 } },
   { name: "desktop", viewport: { width: 1280, height: 800 } },
@@ -69,9 +67,9 @@ for (const { name, viewport } of [
       await expect(suggestions(page)).toHaveCount(0);
       await expect(page.getByRole("status").filter({ hasText: "No live flight matches" })).toHaveCount(1); // read out too
       await field(page).fill("Concorde");
-      await expect(list(page)).toHaveText(`No live flight matches. ${KNOWN_ONLY}`);
+      await expect(list(page)).toHaveText("No live flight matches.");
       await field(page).fill("A350"); // a type, or flight 50 of A3
-      await expect(list(page)).toHaveText(`No live flight matches. ${KNOWN_ONLY} Press Search to look in the schedule.`);
+      await expect(list(page)).toHaveText("No live flight matches. Press Search to look in the schedule.");
       await field(page).press("Escape");
       await expect(list(page)).toHaveCount(0);
       await expect(field(page)).toBeVisible(); // Escape took the list, not the panel
@@ -110,26 +108,26 @@ test("Search lists the planes with their type and registration, and asks the sch
   await expect(hit.locator(".flight-search-detail")).toHaveText("On the ground · Airbus A320 251N · SE-ROA");
   await field(page).fill("Concorde");
   await field(page).press("Enter");
-  await expect(message(page)).toHaveText(`No matching flights. ${KNOWN_ONLY}`);
+  await expect(message(page)).toHaveText("No matching flights");
   expect(scheduleSearches).toEqual([]);
   await field(page).fill("ba 784");
   await field(page).press("Enter");
   await expect.poll(() => scheduleSearches).toEqual(["ba 784"]);
   await field(page).fill("SK9999");
   await field(page).press("Enter");
-  await expect(message(page)).toHaveText("No matching flights"); // surely a flight number: nothing to explain
+  await expect(message(page)).toHaveText("No matching flights");
 });
 
-test("only a search for a type or a registration says that those aren't known for every plane", async ({ page }) => {
+test("an empty answer to a type or a registration is as plain as any other: the aircraft file knows nearly every plane", async ({ page }) => {
   await boot(page);
-  for (const text of ["A388", "737-900ER", "AT72", "Boeing 757", "jumbo jet", "9V-SKU", "N423AS"]) {
+  const flightNumber = "No live flight matches. Press Search to look in the schedule.";
+  for (const text of ["737-900ER", "Boeing 757", "jumbo jet", "9V-SKU", "Lufthansa", "KLM", "Maxair"]) {
     await field(page).fill(text);
-    await expect(list(page), text).toContainText(`No live flight matches. ${KNOWN_ONLY}`);
+    await expect(list(page), text).toHaveText("No live flight matches.");
   }
-  for (const text of ["Lufthansa", "U2 8001", "A3 80", "KLM", "Maxair"]) {
+  for (const text of ["U2 8001", "A3 80"]) {
     await field(page).fill(text);
-    await expect(list(page), text).toContainText("No live flight matches");
-    await expect(list(page), text).not.toContainText(KNOWN_ONLY);
+    await expect(list(page), text).toHaveText(flightNumber);
   }
 });
 

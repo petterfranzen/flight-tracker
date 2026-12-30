@@ -2,6 +2,7 @@ package com.flighttracker.service;
 
 import com.flighttracker.config.SqliteDataSourceConfig;
 import com.flighttracker.dto.AircraftUsage;
+import com.flighttracker.service.enrichment.AircraftDirectory;
 import com.flighttracker.repository.AircraftRepository;
 import com.flighttracker.repository.FlightPositionRepository;
 import org.junit.jupiter.api.AfterEach;
@@ -52,7 +53,7 @@ class UsageServiceTest {
             ScriptUtils.executeSqlScript(connection, new ClassPathResource("schema.sql"));
         }
         Clock clock = Clock.fixed(T0, ZoneOffset.UTC);
-        service = new UsageService(new FlightPositionRepository(jdbc, clock), new AircraftRepository(jdbc, clock));
+        service = new UsageService(new FlightPositionRepository(jdbc, clock), new AircraftRepository(jdbc, clock), new AircraftDirectory());
         seed(new Random(20261119L));
     }
 
