@@ -118,8 +118,13 @@ test.describe("dossier speed and vertical rate", () => {
     await page.clock.install();
     await mockFlightApi(page);
     await page.route("**/api/aircraft/4aad15", (route) => route.fulfill({ json: { icao24: "4aad15", flightPhase: "CLIMBING" } }));
-    await page.route("**/api/flights/4aad15/live*", async (route) =>
-      route.fulfill({ json: { ...target, observedAt: new Date(await page.evaluate(() => Date.now())).toISOString(), ...report } }),
+    // The list and the panel's own poll agree, as on the server: both carry a report from just now.
+    let skippedMs = 0;
+    const observedAt = () => new Date(Date.now() + skippedMs).toISOString();
+    await page.route("**/api/flights/4aad15/live*", (route) => route.fulfill({ json: { ...target, observedAt: observedAt(), ...report } }));
+    const { icao24, callsign, latitude, longitude, headingDeg, onGround } = target;
+    await page.route(/\/api\/flights\/live(\?|$)/, (route) =>
+      route.fulfill({ json: [{ icao24, callsign, observedAt: observedAt(), latitude, longitude, headingDeg, onGround }] }),
     );
     await page.goto("/");
     await waitForMapReady(page);
@@ -131,7 +136,8 @@ test.describe("dossier speed and vertical rate", () => {
     await expect(value("Phase")).toHaveText("Climbing");
 
     report = { altitudeM: 11_438, verticalRateMs: 0, flightPhase: "CRUISING" };
-    await page.clock.fastForward(75_000); // past the next poll
+    skippedMs = 75_000; // past the next poll
+    await page.clock.fastForward(skippedMs);
     await expect(value("Vertical rate")).toHaveText("+0.0 m/s");
     await expect(value("Phase")).toHaveText("Cruising");
   });
