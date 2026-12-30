@@ -15,6 +15,11 @@ import com.flighttracker.service.FlightPhaseClassifier.FlightPhase;
 import com.flighttracker.service.FlightPhases;
 import com.flighttracker.service.ViewportService;
 import org.springframework.http.ResponseEntity;
+import com.flighttracker.service.enrichment.AircraftEnrichmentService;
+import com.flighttracker.service.enrichment.AircraftInfo;
+import com.flighttracker.service.enrichment.Route;
+import com.flighttracker.dto.FlightStatus;
+import com.flighttracker.service.agent.RawPositionReport;
 import com.flighttracker.service.confirmation.ArrivalInfo;
 import com.flighttracker.service.confirmation.Confirmation;
 import com.flighttracker.service.confirmation.ConfirmationStore;
@@ -30,13 +35,16 @@ import com.flighttracker.service.live.LiveAircraftInfo;
 import com.flighttracker.service.live.LiveFlightSearch;
 import com.flighttracker.service.live.LiveStateStore;
 import com.flighttracker.service.live.PlaneAllowance;
+import org.assertj.core.groups.Tuple;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
 import java.time.Clock;
+import java.time.Duration;
 import java.time.Instant;
+import java.time.ZoneOffset;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
@@ -45,6 +53,7 @@ import java.util.Set;
 import java.util.function.Function;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.tuple;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyDouble;
 import static org.mockito.ArgumentMatchers.anyInt;
@@ -84,6 +93,7 @@ class FlightControllerTest {
     private LiveAircraftInfo aircraftInfo;
     @Mock
     private FlightPhases flightPhases;
+    private Clock clock = Clock.systemUTC();
     private final ConfirmationStore confirmationStore = new ConfirmationStore(120, 100);
 
     private FlightController controller() {
@@ -93,7 +103,7 @@ class FlightControllerTest {
     }
 
     private FlightStates flightStates() {
-        return new FlightStates(liveStateStore, enrichmentService, lastSeenAirport, Clock.systemUTC());
+        return new FlightStates(liveStateStore, enrichmentService, lastSeenAirport, clock);
     }
 
     // LiveAircraft has no public constructor test helper of its own (it's a
@@ -305,7 +315,7 @@ class FlightControllerTest {
     @Test
     void liveCount_activeAsksForTheActiveTrafficWindowOnly() {
         when(liveStateStore.countActive(any())).thenReturn(7L);
-        when(liveStateStore.countLive(any(), any())).thenReturn(70L);
+        when(liveStateStore.countLive(any(), any(), any())).thenReturn(70L);
 
         assertThat(controller().liveCount(true)).isEqualTo(7L);
         assertThat(controller().liveCount(false)).isEqualTo(70L);
@@ -313,20 +323,56 @@ class FlightControllerTest {
 
     @Test
     void liveOne_mixedCaseIcao24_isLookedUpLowerCase() {
-        when(liveStateStore.findLatestPosition("4aab14"))
-                .thenReturn(Optional.of(new FlightPosition("4aab14", "SAS1", Instant.now(), 59.0, 18.0,
-                        null, null, null, null, false, "opensky")));
+        when(liveStateStore.get("4aab14")).thenReturn(Optional.of(live("4aab14", "SAS1")));
 
         assertThat(controller().liveOne("4AAB14").getStatusCode().value()).isEqualTo(200);
-        verify(liveStateStore).findLatestPosition("4aab14");
+        verify(liveStateStore).get("4aab14");
+    }
+
+    @Test
+    void aPlaneSilentForHours_leavesTheMap_butIsFoundWhereItWasLastHeardFrom_andIsBackWhenHeardAgain() {
+        Instant heard = Instant.parse("2026-10-12T11:00:00Z");
+        LiveStateStore store = new LiveStateStore(null, null, confirmationStore);
+        store.upsert(new RawPositionReport("4ca123", "SAS123", heard, 59.60, 17.90, 9000.0, 230.0, 0.0, 0.0, false), "opensky");
+        store.writeGapEstimate("4ca123", heard, gap(TrackState.COVERAGE_LOST));
+        clock = Clock.fixed(heard.plus(Duration.ofMinutes(119)), ZoneOffset.UTC);
+        FlightStates states = new FlightStates(store, enrichmentService, lastSeenAirport, clock);
+        assertThat(onMap(store, states)).containsExactly(tuple("4ca123", 59.65));
+
+        clock = Clock.fixed(heard.plus(Duration.ofMinutes(121)), ZoneOffset.UTC);
+        states = new FlightStates(store, enrichmentService, lastSeenAirport, clock);
+        assertThat(onMap(store, states)).isEmpty();
+        assertThat(store.countLive(Instant.EPOCH, Instant.EPOCH, states::onMap)).isZero();
+        LiveAircraft a = store.get("4ca123").orElseThrow();
+        when(liveStateStore.get("4ca123")).thenReturn(Optional.of(a));
+        when(liveStateStore.liveAircraft(any(), any())).thenReturn(List.of(a));
+        assertThat(controller().liveOne("4ca123").getBody().position()).extracting(FlightPosition::latitude, FlightPosition::observedAt)
+                .containsExactly(59.60, heard);
+        assertThat(controller().search("SAS123", null)).singleElement().satisfies(f -> {
+            assertThat(f.position().latitude()).isEqualTo(59.60);
+            assertThat(f.flightStatus().state()).isEqualTo(FlightStatus.State.UNKNOWN);
+        });
+        TrackStatus status = controller().status("4ca123").getBody();
+        assertThat(status.estimate()).isNull();
+        assertThat(status.state()).isEqualTo(TrackState.COVERAGE_LOST);
+        assertThat(status.landing().airportIcao()).isEqualTo("ESSA");
+
+        store.upsert(new RawPositionReport("4ca123", "SAS123", heard.plus(Duration.ofMinutes(121)), 61.0, 17.90,
+                9000.0, 230.0, 0.0, 0.0, false), "opensky");
+        assertThat(onMap(store, states)).containsExactly(tuple("4ca123", 61.0));
+    }
+
+    private static List<Tuple> onMap(LiveStateStore store, FlightStates states) {
+        return store.liveMarkers(Instant.EPOCH, Instant.EPOCH, null, states::onMap).stream()
+                .map(m -> tuple(m.getIcao24(), m.getLatitude())).toList();
     }
 
     @Test
     void liveOne_carriesThePhaseOfTheReportItAnswersWith() throws Exception {
-        FlightPosition position = new FlightPosition("4ca536", "SAS532", Instant.parse("2026-12-30T14:56:08Z"),
-                56.6, 8.2, 11437.62, 256.3, 53.4, 0.0, false, "opensky");
-        when(liveStateStore.findLatestPosition("4ca536")).thenReturn(Optional.of(position));
-        when(flightPhases.of(position)).thenReturn(Optional.of(FlightPhase.CRUISING));
+        LiveAircraft a = new LiveAircraft(1L, "4ca536", "SAS532", Instant.now(), 56.6, 8.2,
+                11437.62, 256.3, 53.4, 0.0, false, "opensky", null, null, null, null, null);
+        when(liveStateStore.get("4ca536")).thenReturn(Optional.of(a));
+        when(flightPhases.of(any(FlightPosition.class))).thenReturn(Optional.of(FlightPhase.CRUISING));
 
         JsonNode json = new ObjectMapper().valueToTree(controller().liveOne("4ca536").getBody());
 
@@ -405,6 +451,7 @@ class FlightControllerTest {
 
     @Test
     void status_coverageLost_isInferredWithEstimateAndLanding() throws Exception {
+        clock = Clock.fixed(Instant.parse("2026-10-12T11:03:00Z"), ZoneOffset.UTC);
         JsonNode json = statusJson(withGap(false, gap(TrackState.COVERAGE_LOST)));
 
         assertThat(values(json, JsonNode::asText, "state", "source", "sourceKind"))
@@ -418,6 +465,7 @@ class FlightControllerTest {
 
     @Test
     void status_landedInferred_isInferredAndKeepsTheLanding() throws Exception {
+        clock = Clock.fixed(Instant.parse("2026-10-12T11:03:00Z"), ZoneOffset.UTC);
         JsonNode json = statusJson(withGap(false, gap(TrackState.LANDED_INFERRED)));
 
         assertThat(values(json, JsonNode::asText, "state", "sourceKind")).containsExactly("LANDED_INFERRED", "inferred");

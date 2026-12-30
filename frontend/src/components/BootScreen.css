@@ -160,6 +160,18 @@
   font-variant-numeric: tabular-nums;
 }
 
+.boot-credit {
+  font-size: 13px;
+  color: var(--color-text-muted);
+}
+.boot-credit-link {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  color: var(--color-accent);
+  text-decoration: underline;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .boot-noise { animation: none; }
   .boot-scan-sweep { display: none; }
