@@ -3,6 +3,7 @@ import type { AircraftDossier, AirportFlights, AirportInfo, AirportSelection, Li
 import type { FavoriteAircraft, FavoriteRoute } from "../favorites";
 import type { WatchedFlight } from "../watchlist";
 import type { ScheduledFlight } from "../api/flightApi";
+import type { Link } from "../selection/link";
 import type { Store } from "./store";
 
 /**
@@ -74,6 +75,12 @@ export interface AppState extends Record<string, unknown> {
   departureToast: WatchedFlight | null;
   /** General watched-flight event banner (#82): take-off or landing, with Go to. */
   watchNotice: { flight: WatchedFlight; text: string; kind: "takeoff" | "landed" } | null;
+  /** What the page's address linked to, until it is open or given up (ui/openLink.ts). */
+  pendingLink: Link | null;
+  /** That address is the page's own, from before a reload, and not a link someone sent. */
+  pendingLinkIsOwn: boolean;
+  /** A word about a link: copied, or the linked flight isn't there now (ui/linkNotice.ts). */
+  linkNotice: { text: string; action?: { label: string; run: () => void } } | null;
 
   selectAircraft: (p: LiveMarker) => void;
   /** Opens an airport picked by name (search): its sheet, and the map moves there. */

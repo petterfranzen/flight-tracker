@@ -10,9 +10,9 @@ const AUTO_HIDE_MS = 15_000;
 const MAX_SILENCE_MS = 60 * 60 * 1000;
 
 /**
- * "You were following SAS123 — Resume": after a reload, a small banner offers
+ * "You were following SAS123 — Resume": at the next visit, a small banner offers
  * the flight whose details were open (selection/lastFlight.ts). It never opens
- * by itself, and waits until the loading screen is gone. Resume selects the
+ * by itself (a reload with it open does, by its address: ui/openLink.ts), and waits until the loading screen is gone. Resume selects the
  * plane where it is now; ✕ forgets the flight; left alone, the banner goes away
  * and the flight is offered again next time. A plane or airport opened
  * meanwhile, or a watched-flight banner (same place on screen), hides it.
@@ -21,7 +21,7 @@ const MAX_SILENCE_MS = 60 * 60 * 1000;
  */
 export function mount(root: HTMLElement, store: AppStore): () => void {
   const last = loadLastFlight();
-  if (!last) return () => {};
+  if (!last || store.get("pendingLink")) return () => {}; // a link says what to open
 
   const el = h("div", { className: "watch-toast flight-resume", role: "status", "aria-live": "polite" });
   el.hidden = true;
