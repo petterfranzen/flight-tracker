@@ -1,10 +1,10 @@
 import { fetchFlightLive, fetchFlightStatus, fetchHistory, searchFlights } from "../api/flightApi";
-import type { FlightPosition, LiveMarker } from "../types/flight";
+import type { FlightPosition, FlightStatus, LiveFlight, LiveMarker } from "../types/flight";
 import { sharedAtMs, type FlightLink } from "./link";
 import { callsignOf, MAX_SILENCE_MS, mayStillTakeOff, sharedFlight, type PlaneReports } from "./sharedFlight";
 
 const MINUTE_MS = 60_000;
-/** Heard in the air within this: still flying, or landed so lately that its panel is still about this flight. */
+/** Down for no longer than this, its panel is still about this flight. */
 const RECENT_MS = 120 * MINUTE_MS;
 /** A link older than this is about a flight that is over; its planes' reports needn't be asked for. */
 const MAX_LINK_AGE_MS = 48 * 60 * MINUTE_MS;
@@ -21,19 +21,14 @@ export type LinkedFlight = { kind: "open"; plane: LiveMarker; landed: boolean; o
 
 const heardAt = (p: LiveMarker): number => Date.parse(p.observedAt);
 
-/** On the ground by its own report, or by the server's word for a plane that went silent (coverage-gap state). */
-async function isDown(p: LiveMarker): Promise<boolean> {
-  if (p.onGround) return true;
-  const state = (await fetchFlightStatus(p.icao24))?.state;
-  return state !== undefined && state !== "LIVE" && state !== "COVERAGE_LOST";
-}
+type Plane = FlightPosition & Pick<LiveFlight, "flightStatus">;
+type State = FlightStatus["state"];
+const FLYING: ReadonlySet<State | undefined> = new Set<State>(["IN_AIR", "QUIET", "SHOULD_BE_LANDING"]);
+const DOWN: ReadonlySet<State | undefined> = new Set<State>(["ON_GROUND", "LANDED"]);
 
-/** The plane in the air now with the callsign: of several, the one heard last. */
-async function findFlying(planes: FlightPosition[], flight: string, now: number): Promise<LiveMarker | null> {
-  for (const p of planes) {
-    if (callsignOf(p) === flight && now - heardAt(p) <= RECENT_MS && !(await isDown(p))) return p;
-  }
-  return null;
+/** What the server says the plane's flight is doing. The search's planes carry it already. */
+async function withState(p: Plane): Promise<{ plane: Plane; state: State | undefined }> {
+  return { plane: p, state: (p.flightStatus ?? (await fetchFlightStatus(p.icao24))?.flightStatus)?.state };
 }
 
 /** The plane's reports from just before the link was made: long enough to catch one silent over an ocean at the time. */
@@ -50,9 +45,13 @@ export async function findLinkedFlight(link: FlightLink, now: number): Promise<L
   const open = (p: LiveMarker, landed = false): LinkedFlight => ({ kind: "open", plane: p, landed, otherPlane: plane !== null && p.icao24 !== plane });
   if (!flight) return named && open(named);
 
-  const others = (await searchFlights(flight)).filter((p) => p.icao24 !== plane && callsignOf(p) === flight);
-  const planes = [...(named ? [named] : []), ...others].sort((a, b) => heardAt(b) - heardAt(a)).slice(0, MAX_PLANES);
-  const flying = await findFlying(planes, flight, now);
+  const found = (await searchFlights(flight)).filter((p) => callsignOf(p) === flight);
+  const others = found.filter((p) => p.icao24 !== plane);
+  const own: Plane[] = named ? [{ ...named, flightStatus: found.find((p) => p.icao24 === plane)?.flightStatus }] : [];
+  const planes = [...own, ...others].sort((a, b) => heardAt(b) - heardAt(a)).slice(0, MAX_PLANES);
+  const states = await Promise.all(planes.map(withState));
+  // Of several, the one heard last.
+  const flying = states.find((s) => callsignOf(s.plane) === flight && FLYING.has(s.state))?.plane ?? null;
   const waiting = named && [flight, null].includes(callsignOf(named)) ? named : null;
 
   const at = sharedAtMs(link);
@@ -66,11 +65,10 @@ export async function findLinkedFlight(link: FlightLink, now: number): Promise<L
   const known = await Promise.all([...ids].map((id) => reportsSince(id, planes.find((p) => p.icao24 === id), at, now)));
   const shared = sharedFlight(flight, plane, at, known);
   if (!shared && mayStillTakeOff(at, now)) return waiting && open(waiting);
-  const p = shared?.latest ? planes.find(({ icao24 }) => icao24 === shared.icao24) : undefined;
-  if (shared && p && [flight, null].includes(callsignOf(p))) {
-    const silence = now - shared.lastUp;
-    const down = await isDown(p);
-    if (silence <= (down ? RECENT_MS : MAX_SILENCE_MS)) return open(p, down);
+  const its = shared?.latest ? states.find(({ plane: p }) => p.icao24 === shared.icao24) : undefined;
+  if (shared && its && [flight, null].includes(callsignOf(its.plane))) {
+    const down = its.plane.onGround || DOWN.has(its.state);
+    if (FLYING.has(its.state) || now - shared.lastUp <= (down ? RECENT_MS : MAX_SILENCE_MS)) return open(its.plane, down);
   }
   return { kind: "over", today: flying };
 }

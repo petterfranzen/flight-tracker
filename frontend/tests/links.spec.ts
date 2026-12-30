@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { clockAtFixtures, LIVE_FIXTURE, mapCentre, mockFlightApi, planeTarget, setMapView, settledBox, waitForMapReady, waitForPlanes } from "./helpers";
+import { clockAtFixtures, flightStatusOf, LIVE_FIXTURE, mapCentre, mockFlightApi, planeTarget, setMapView, settledBox, waitForMapReady, waitForPlanes } from "./helpers";
 
 /**
  * Links to a flight and to an airport: the address follows what is open,
@@ -182,6 +182,8 @@ interface Known {
   minutesAgo?: number;
   onGround?: boolean;
   state?: string;
+  /** What the server says the flight is doing, where that isn't plain from `state`. */
+  flightState?: "SHOULD_BE_LANDING" | "UNKNOWN";
   registration?: string;
   /** Take-off of the current or latest leg; none: never seen in the air. */
   tookOff?: string;
@@ -209,12 +211,15 @@ test.describe("a flight's link opened later", () => {
       onGround: p.onGround ?? false,
       observedAt: new Date(Date.parse(now) - (p.minutesAgo ?? 0) * 60_000).toISOString(),
     }));
-    await page.route("**/api/flights/search*", (route) => route.fulfill({ json: reports.filter((r) => r.callsign?.startsWith("BAW784")) }));
+    const stateOf = (p: Known) => p.state ?? (p.onGround ? "ON_GROUND" : "LIVE");
+    const status = (p: Known, i: number) => ({ ...flightStatusOf(stateOf(p), reports[i].observedAt), ...(p.flightState && { state: p.flightState }) });
+    const found = reports.map((r, i) => ({ ...r, flightStatus: status(planes[i], i) }));
+    await page.route("**/api/flights/search*", (route) => route.fulfill({ json: found.filter((r) => r.callsign?.startsWith("BAW784")) }));
     for (const [i, p] of planes.entries()) {
       const tookOff = p.tookOff ?? null;
       await page.route(`**/api/flights/${p.icao24}/live*`, (route) => route.fulfill({ json: reports[i] }));
       await page.route(`**/api/flights/${p.icao24}/status`, (route) =>
-        route.fulfill({ json: { icao24: p.icao24, state: p.state ?? (p.onGround ? "ON_GROUND" : "LIVE") } }),
+        route.fulfill({ json: { icao24: p.icao24, state: stateOf(p), flightStatus: status(p, i) } }),
       );
       await page.route(`**/api/flights/${p.icao24}/history*`, (route) =>
         route.fulfill({ json: tookOff ? [{ ...reports[i], observedAt: tookOff, onGround: false }, reports[i]] : [reports[i]] }),
@@ -345,6 +350,23 @@ test.describe("a flight's link opened later", () => {
     await expect(notice(page)).toBeHidden();
   });
 
+  test("silent for hours and overdue: it opens, and isn't offered as the one flying today", async ({ page }) => {
+    const plane: Known = { icao24: "406abc", minutesAgo: 240, state: "COVERAGE_LOST", flightState: "UNKNOWN", tookOff: `${DAY}T14:00:00Z` };
+    await world(page, `${DAY}T20:00:00Z`, [plane]);
+    await open(page, LINK);
+    await opened(page, "406abc");
+    await expect(notice(page)).toBeHidden();
+    await open(page, LINK_WITHOUT_TIME);
+    await expect(notice(page)).toContainText("BAW784 isn't being tracked now.");
+  });
+
+  test("a link without a time: the plane flying it opens though silent over an ocean for hours", async ({ page }) => {
+    await world(page, `${DAY}T20:00:00Z`, [{ icao24: "406abc", minutesAgo: 240, state: "COVERAGE_LOST", tookOff: `${DAY}T14:00:00Z` }]);
+    await open(page, LINK_WITHOUT_TIME);
+    await opened(page, "406abc");
+    await expect(notice(page)).toBeHidden();
+  });
+
   test("a link without a time: the plane flying it opens, named when it is another one", async ({ page }) => {
     await world(page, "2026-12-30T10:00:00Z", [
       { icao24: "406abc", onGround: true, minutesAgo: 1200, tookOff: `${DAY}T12:00:00Z` },
@@ -396,7 +418,7 @@ test.describe("a flight's link opened later", () => {
   test.describe("reloading your own page keeps what it had open, with nothing to say", () => {
     const later: Record<string, { now: string; planes: Known[] }> = {
       "landed three hours ago": { now: `${DAY}T18:00:00Z`, planes: [{ icao24: "406abc", onGround: true, minutesAgo: 180, tookOff: `${DAY}T13:30:00Z` }] },
-      "silent for 13 hours": { now: "2026-12-30T04:00:00Z", planes: [{ icao24: "406abc", state: "COVERAGE_LOST", minutesAgo: 780, tookOff: `${DAY}T13:30:00Z` }] },
+      "silent for 13 hours": { now: "2026-12-30T04:00:00Z", planes: [{ icao24: "406abc", state: "COVERAGE_LOST", flightState: "UNKNOWN", minutesAgo: 780, tookOff: `${DAY}T13:30:00Z` }] },
       "landed, with another plane flying it the next day": {
         now: "2026-12-30T14:30:00Z",
         planes: [

@@ -205,7 +205,8 @@ An open sheet asks again once a minute while the page is visible.
 `flightStatus` (`state`, `airport`, `lastHeardAt`) with the schedule search, the
 live search, the airport's flights and a plane's `/status`. The words for it are
 in one place too, `frontend/src/ui/flightStateText.ts`, so the search, the
-watched flights, the airport sheet and the plane's panel always agree:
+watched flights, the airport sheet and the plane's panel always agree. A link to a
+flight uses it too, to tell whether the flight is still in the air:
 
 | `state` | Text | When |
 |---|---|---|
