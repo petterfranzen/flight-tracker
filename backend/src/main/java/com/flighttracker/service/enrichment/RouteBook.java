@@ -34,13 +34,17 @@ final class RouteBook {
     private static final int COLUMNS = 5;
     private static final int MAX_CALLSIGN_LENGTH = 8;
     private static final int ROW_BITS = 21;
-    private static final int MAX_ROWS = 1 << ROW_BITS;
-    /** Unpacked size limit; the real file is about 19 MB. */
-    private static final long MAX_CHARS = 50_000_000L;
+    // Each limit is about twice what the real file needs.
+    /** Callsigns; the real file has 633,000. */
+    static final int MAX_ROWS = 1_300_000;
+    /** Unpacked size; the real file has 19 million characters. */
+    static final long MAX_CHARS = 40_000_000L;
     /** The real file's longest line has 80 characters. */
-    static final int MAX_LINE_LENGTH = 400;
+    static final int MAX_LINE_LENGTH = 160;
     /** Airports on all lines together; the real file has 1.3 million. */
-    static final int MAX_CALLS = 5_000_000;
+    static final int MAX_CALLS = 2_600_000;
+    /** Different airports; the real file has 3,846. */
+    static final int MAX_AIRPORTS = 8_000;
 
     private final long[] rows;
     private final int[] starts;       // row i's airports are calls[starts[i] .. starts[i + 1])
@@ -85,7 +89,7 @@ final class RouteBook {
         if (key < 0) return -1;
         int at = Arrays.binarySearch(rows, key << ROW_BITS);
         if (at < 0) at = -at - 1;
-        return at == rows.length || rows[at] >> ROW_BITS != key ? -1 : (int) (rows[at] & (MAX_ROWS - 1));
+        return at == rows.length || rows[at] >> ROW_BITS != key ? -1 : (int) (rows[at] & ((1 << ROW_BITS) - 1));
     }
 
     /** Reads a gzipped routes.csv; throws when it is not one. */
@@ -155,13 +159,14 @@ final class RouteBook {
             }
             if (size == MAX_ROWS) throw new IOException("routes file has too many rows");
             if (size == rows.length) {
-                rows = Arrays.copyOf(rows, size * 2);
-                starts = Arrays.copyOf(starts, size * 2 + 1);
+                int room = Math.min(size * 2, MAX_ROWS);
+                rows = Arrays.copyOf(rows, room);
+                starts = Arrays.copyOf(starts, room + 1);
             }
             int end = starts[size];
             if (end + airports.length > MAX_CALLS) throw new IOException("routes file has too many calls");
             if (end + airports.length > calls.length) {
-                calls = Arrays.copyOf(calls, Math.max(calls.length * 2, end + airports.length));
+                calls = Arrays.copyOf(calls, Math.min(calls.length * 2, MAX_CALLS));
             }
             for (String code : airports) calls[end++] = indexOf(code);
             rows[size] = key << ROW_BITS | size;
@@ -171,7 +176,7 @@ final class RouteBook {
         private char indexOf(String code) throws IOException {
             Integer known = codeIndex.putIfAbsent(code, codeIndex.size());
             if (known != null) return (char) known.intValue();
-            if (codeIndex.size() > Character.MAX_VALUE) throw new IOException("routes file has too many airports");
+            if (codeIndex.size() > MAX_AIRPORTS) throw new IOException("routes file has too many airports");
             return (char) (codeIndex.size() - 1);
         }
 

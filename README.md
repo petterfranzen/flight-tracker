@@ -266,9 +266,12 @@ flowchart LR
 
 - **Fetching** (`RouteFileUpdater`). One conditional request a day, about 5 MB
   when the file has changed. A new file must be complete, have the expected
-  header, at least 300,000 callsigns, at most 1% unreadable lines, no line
-  over 400 characters, at most 50 million characters and 5 million airports in all, and at least
+  header, at least 300,000 callsigns, at most 1% unreadable lines, and at least
   80% as many callsigns as the current one; otherwise the current routes stay.
+  They also stay when the file is over about twice today's size in any way: 10 MB
+  packed, 40 million characters, 160 in one line, 1.3 million callsigns, 2.6
+  million airports on all lines together or 8,000 different ones. The limits are
+  at the top of `RouteBook`; raise them when the real file comes near.
   When the mirror can't be reached, or a download is cut off, the app carries on
   with what it has and asks again in an hour; with no routes at all yet it asks
   again after 2 minutes, then 4, 8, 16 and 32. A restart reads the saved copy and needs no network.
@@ -331,10 +334,12 @@ flowchart LR
 
 - **Fetching** (`AircraftFileUpdater`, which shares its rules with the routes
   file in `DataFileUpdater`). A conditional request, about 4 MB when the file has
-  changed. A new file must unpack completely to at most 50 MB, hold at least
-  300,000 aircraft (and at most 1,048,576) and at least 80% as many as the
-  current one, with at most 1% unreadable entries and no text over 1,000
-  characters; otherwise the current one stays. The files are read one at a time,
+  changed. A new file must unpack completely, hold at least 300,000 aircraft and
+  at least 80% as many as the current one, with at most 1% unreadable entries;
+  otherwise the current one stays. Here too the limits are about twice today's
+  size: 10 MB packed, 54 MB unpacked, 920,000 aircraft, 500 characters in one
+  text, 5.4 million in all registrations and 850,000 in all different types
+  (top of `AircraftBook`). The files are read one at a time,
   to keep the memory peak down. If the app stopped while reading a new file
   (`mictronics-aircraft.zip.reading` is there), it asks again three days after
   that, or an hour when it has no file. A download, of either file, that isn't

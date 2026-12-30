@@ -37,12 +37,18 @@ final class AircraftBook {
 
     private static final int ADDRESS_LENGTH = 6;
     private static final int ROW_BITS = 20;
-    static final int MAX_ROWS = 1 << ROW_BITS;
     private static final int MAX_REGISTRATION_LENGTH = 20;
-    /** Unpacked size limit for the whole file; the real one is about 27 MB. */
-    static final long MAX_UNPACKED_BYTES = 50_000_000L;
+    // Each limit below is about twice what the real file needs.
+    /** Aircraft; the real file has 458,000. */
+    static final int MAX_ROWS = 920_000;
+    /** Unpacked size of the whole file; the real one is about 27 MB. */
+    static final long MAX_UNPACKED_BYTES = 54_000_000L;
     /** The real file's longest text has 255 characters. */
-    static final int MAX_TEXT_LENGTH = 1000;
+    static final int MAX_TEXT_LENGTH = 500;
+    /** All registrations together; the real ones have 2.7 million characters. */
+    static final int MAX_LETTERS = 5_400_000;
+    /** Codes and names of all different types together; the real file's texts have 420,000 characters. */
+    static final int MAX_TYPE_LETTERS = 850_000;
 
     /** Both may be null. */
     private record Type(String code, String name) {
@@ -80,7 +86,7 @@ final class AircraftBook {
         int at = Arrays.binarySearch(rows, address << ROW_BITS);
         if (at < 0) at = -at - 1;
         if (at == rows.length || rows[at] >> ROW_BITS != address) return null;
-        int row = (int) (rows[at] & (MAX_ROWS - 1));
+        int row = (int) (rows[at] & ((1 << ROW_BITS) - 1));
         Type type = types[typeOf[row]];
         String registration = new String(letters, starts[row], starts[row + 1] - starts[row], StandardCharsets.ISO_8859_1);
         return new AircraftInfo(type.name(), registration, null, type.code());
@@ -176,6 +182,7 @@ final class AircraftBook {
         private char[] typeOf = new char[1 << 16];
         private final List<Type> types = new ArrayList<>();
         private final Map<Type, Character> typeIndex = new HashMap<>();
+        private int typeLetters;
         private int size;
         private int skipped;
 
@@ -201,13 +208,17 @@ final class AircraftBook {
             }
             if (size == MAX_ROWS) throw new IOException("aircraft file has too many rows");
             if (size == rows.length) {
-                rows = Arrays.copyOf(rows, size * 2);
-                starts = Arrays.copyOf(starts, size * 2 + 1);
-                typeOf = Arrays.copyOf(typeOf, size * 2);
+                int room = Math.min(size * 2, MAX_ROWS);
+                rows = Arrays.copyOf(rows, room);
+                starts = Arrays.copyOf(starts, room + 1);
+                typeOf = Arrays.copyOf(typeOf, room);
             }
             byte[] own = registration.getBytes(StandardCharsets.ISO_8859_1);
             int end = starts[size];
-            if (end + own.length > letters.length) letters = Arrays.copyOf(letters, letters.length * 2);
+            if (end + own.length > MAX_LETTERS) throw new IOException("aircraft file has too much text in its registrations");
+            if (end + own.length > letters.length) {
+                letters = Arrays.copyOf(letters, Math.min(letters.length * 2, MAX_LETTERS));
+            }
             System.arraycopy(own, 0, letters, end, own.length);
             typeOf[size] = indexOf(AircraftTypeNames.code(code), longName);
             rows[size] = address << ROW_BITS | size;
@@ -224,10 +235,16 @@ final class AircraftBook {
             Character known = typeIndex.get(type);
             if (known != null) return known;
             if (types.size() > Character.MAX_VALUE) throw new IOException("aircraft file has too many types");
+            typeLetters += length(type.code()) + length(type.name());
+            if (typeLetters > MAX_TYPE_LETTERS) throw new IOException("aircraft file has too much text in its types");
             char index = (char) types.size();
             types.add(type);
             typeIndex.put(type, index);
             return index;
+        }
+
+        private static int length(String text) {
+            return text == null ? 0 : text.length();
         }
 
         AircraftBook build() {

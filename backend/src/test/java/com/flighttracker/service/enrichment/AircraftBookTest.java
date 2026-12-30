@@ -103,4 +103,34 @@ class AircraftBookTest {
         assertThatThrownBy(() -> read(AircraftFiles.zip(AircraftBook.ENTRY, full + "\"FFFFFF\":{\"r\":\"N1\"}}")))
                 .isInstanceOf(IOException.class).hasMessageContaining("too many rows");
     }
+
+    @Test
+    void theTextOfAllTypesHasALimit() throws IOException {
+        String maker = "Maker" + "x".repeat(AircraftBook.MAX_TEXT_LENGTH - 11);
+        int fits = AircraftBook.MAX_TYPE_LETTERS / AircraftBook.MAX_TEXT_LENGTH;
+        String[] aircraft = IntStream.rangeClosed(0, fits)
+                .mapToObj(i -> "%06X|REG-%d||%s %05d".formatted(i, i, maker, i)).toArray(String[]::new);
+
+        assertThat(read(AircraftFiles.of(Arrays.copyOf(aircraft, fits))).size()).isEqualTo(fits);
+        assertThatThrownBy(() -> read(AircraftFiles.of(aircraft)))
+                .isInstanceOf(IOException.class).hasMessageContaining("too much text in its types");
+        // The same text on every plane is held once.
+        String[] same = IntStream.rangeClosed(0, fits).mapToObj(i -> "%06X|REG-%d||%s 1".formatted(i, i, maker)).toArray(String[]::new);
+        assertThat(read(AircraftFiles.of(same)).size()).isEqualTo(fits + 1);
+    }
+
+    @Test
+    void theTextOfAllRegistrationsHasALimit() throws IOException {
+        int longest = 20;
+        StringBuilder json = new StringBuilder("{");
+        for (int i = 0; i < AircraftBook.MAX_LETTERS / longest; i++) {
+            json.append("\"%06X\":{\"r\":\"%020d\"},".formatted(i, i));
+        }
+        String full = json.toString();
+
+        assertThat(read(AircraftFiles.zip(AircraftBook.ENTRY, full.substring(0, full.length() - 1) + "}")).size())
+                .isEqualTo(AircraftBook.MAX_LETTERS / longest);
+        assertThatThrownBy(() -> read(AircraftFiles.zip(AircraftBook.ENTRY, full + "\"FFFFFF\":{\"r\":\"N1\"}}")))
+                .isInstanceOf(IOException.class).hasMessageContaining("too much text in its registrations");
+    }
 }

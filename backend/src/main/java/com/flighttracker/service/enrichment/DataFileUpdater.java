@@ -37,7 +37,7 @@ abstract class DataFileUpdater<B> {
     /** With nothing at all the first retry comes this soon, and each one after waits twice as long, up to the hour. */
     static final Duration FIRST_RETRY_WITH_NOTHING = Duration.ofMinutes(2);
     /** The packed files are under 5 MB. */
-    static final int MAX_DOWNLOAD_BYTES = 20_000_000;
+    static final int MAX_DOWNLOAD_BYTES = 10_000_000;
     /** For the whole answer, however steadily it trickles in: the wait holds a scheduler thread. */
     static final Duration DOWNLOAD_LIMIT = Duration.ofMinutes(5);
     /** A new file with fewer than this share of the current entries is taken for a broken one. */
