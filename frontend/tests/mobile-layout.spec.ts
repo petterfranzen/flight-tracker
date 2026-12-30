@@ -234,13 +234,16 @@ test.describe("mobile layout", () => {
     expect((await attribution.boundingBox())!.width).toBeLessThanOrEqual(MOBILE_VIEWPORT.width * 0.6 + 1);
     // #549: each credit once, at most two lines, and clear of the screen edge.
     const text = (await attribution.innerText()).replace(/\s+/g, " ");
-    for (const credit of ["OpenFreeMap", "OpenMapTiles", "OpenStreetMap"]) {
+    for (const credit of ["OpenFreeMap", "OpenMapTiles", "OpenStreetMap", "Mictronics"]) {
       expect(text.split(credit).length - 1, `${credit} in "${text}"`).toBe(1);
     }
     const box = await attribution.evaluate((el) => el.getBoundingClientRect().toJSON());
     expect(box.height).toBeLessThanOrEqual(30);
     expect(MOBILE_VIEWPORT.height - box.bottom).toBeGreaterThanOrEqual(8);
   });
+
+  /** The aircraft file and its licence, which asks for both. */
+  const AIRCRAFT_LINKS = ["https://github.com/Mictronics/aircraft-database", "https://opendatacommons.org/licenses/by/1-0/"];
 
   // OpenFreeMap's required wording, once and linked, on phone and desktop, with
   // the TileJSON that repeats it and without.
@@ -253,14 +256,25 @@ test.describe("mobile layout", () => {
         await page.goto("/");
         await waitForMapReady(page);
         const credit = page.locator(".maplibregl-ctrl-attrib-inner");
-        const prefix = name === "desktop" ? "MapLibre | " : "";
-        await expect(credit).toHaveText(`${prefix}OpenFreeMap © OpenMapTiles Data from OpenStreetMap`);
-        for (const href of ["https://openfreemap.org", "https://www.openmaptiles.org/", "https://www.openstreetmap.org/copyright"]) {
+        const map = "OpenFreeMap © OpenMapTiles Data from OpenStreetMap";
+        await expect(credit).toHaveText(name === "desktop" ? `MapLibre | ${map} | Aircraft: Mictronics, ODC-By` : `${map} | Mictronics`);
+        for (const href of ["https://openfreemap.org", "https://www.openmaptiles.org/", "https://www.openstreetmap.org/copyright", ...(name === "desktop" ? AIRCRAFT_LINKS : AIRCRAFT_LINKS.slice(0, 1))]) {
           await expect(credit.locator(`a[href="${href}"]`)).toBeVisible();
         }
       });
     }
   }
+
+  test("the legend has the aircraft file's full credit, which the strip on the map has no room for", async ({ page }) => {
+    await page.setViewportSize(MOBILE_VIEWPORT);
+    await mockFlightApi(page);
+    await page.goto("/");
+    await waitForMapReady(page);
+    await page.getByRole("button", { name: "Legend", exact: true }).click();
+    const credit = page.locator(".map-legend-credit");
+    await expect(credit).toHaveText("Contains information from Mictronics Aircraft Database which is made available under the ODC Attribution License");
+    for (const href of AIRCRAFT_LINKS) await expect(credit.locator(`a[href="${href}"]`)).toBeVisible();
+  });
 
   test("selecting an aircraft opens the dossier as a bottom sheet, not a side panel", async ({ page }) => {
     await page.setViewportSize(MOBILE_VIEWPORT);

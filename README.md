@@ -234,9 +234,8 @@ known), which the search results show.
 number (`BA784`; `IB265`, `IBE265` and `IBE0265` are the same flight), registration (`SE-ROA`), type as people say it (`A380`,
 `747`, `Dreamliner`) and airline (`Emirates`), and returns `registration`,
 `model` and `operator` too, each null when it isn't known. It answers from
-memory and our own tables and never calls out. Type and registration are known
-only for planes whose details have been looked up before, so a type finds those
-and not every one in the air. A variant (`737-800`) also finds the names with a
+memory and our own tables and never calls out. Type and registration cover
+nearly every plane in the air ([where from](#where-types-and-registrations-come-from)). A variant (`737-800`) also finds the names with a
 customer's code in them (`737 8JP`); those rules are in `AircraftTypes`. The very
 flight or callsign typed comes first. Airline names and codes are in
 `backend/src/main/resources/airlines.tsv`: add a missing one there. Text that
@@ -251,7 +250,8 @@ list of callsigns and their airports under
 app uses the packed `routes.csv.gz` of its hourly mirror,
 [adsblol/vrs-standing-data](https://github.com/adsblol/vrs-standing-data) (also
 CC0). CC0 asks for no credit; it is named here because it deserves one.
-Registration, model and operator still come from adsbdb.
+Types and registrations have a section of their own below; the operator still
+comes from adsbdb.
 
 ```mermaid
 flowchart LR
@@ -302,6 +302,47 @@ flowchart LR
   `callsign_route`, blanks the legacy route columns in `aircraft`, and blanks,
   once, the airport codes noted in `track_end_feature`. It is off by default and
   can't be undone, so take a backup first.
+
+## Where types and registrations come from
+
+From the [Mictronics Aircraft Database](https://github.com/Mictronics/aircraft-database):
+about 458,000 aircraft by their 24-bit address, updated weekly. It is
+under the [ODC Attribution License 1.0](https://opendatacommons.org/licenses/by/1-0/),
+which asks for this notice:
+
+> Contains information from [Mictronics Aircraft Database](https://github.com/Mictronics/aircraft-database)
+> which is made available under the [ODC Attribution License](https://opendatacommons.org/licenses/by/1-0/).
+
+The app shows it in the legend, and a short form with the map's other credits.
+
+```mermaid
+flowchart LR
+  G[indexedDB_old.zip] -->|every three days,<br>only if changed| U{Whole, right format,<br>not much smaller?}
+  U -->|no| K[Keep the current file]
+  U -->|yes| F[mictronics-aircraft.zip<br>next to the database]
+  F -->|also at every start| B[AircraftBook in memory]
+  B --> D{Is the plane in it?}
+  D -->|yes| S[Type and registration<br>shown and searched]
+  D -->|no| A[adsbdb, when somebody<br>opens the plane]
+```
+
+- **Fetching** (`AircraftFileUpdater`, which shares its rules with the routes
+  file in `DataFileUpdater`). A conditional request, about 4 MB when the file has
+  changed. A new file must unpack completely to at most 100 MB, hold at least
+  300,000 aircraft and at least 80% as many as the current one, with at most 1%
+  unreadable entries; otherwise the current one stays. The files are read one at
+  a time, to keep the memory peak down.
+- **Names** (`AircraftTypeNames`). The file's own description when it has a good
+  one, else our name for the ICAO code from
+  `backend/src/main/resources/aircraft-type-names.tsv` ("A20N" is "Airbus
+  A320neo"), else the code. Add a missing name there.
+- **Not used:** the file's flags for military and "interesting" aircraft are not
+  read.
+- **adsbdb** is asked about a plane the file doesn't have, and for the operator
+  when the callsign names no airline.
+- **Going back.** `FLIGHTTRACKER_AIRCRAFT_FILE=false` neither fetches nor reads the
+  file, and the app knows what adsbdb has told it, as before. Nothing from the
+  file is written to the database.
 
 ## Optional sign-in
 

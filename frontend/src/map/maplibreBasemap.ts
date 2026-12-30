@@ -42,6 +42,10 @@ export { isSmallScreen };
 // character for character as its TileJSON sends it: MapLibre then shows it once.
 const ATTRIBUTION =
   '<a href="https://openfreemap.org" target="_blank">OpenFreeMap</a> <a href="https://www.openmaptiles.org/" target="_blank">&copy; OpenMapTiles</a> Data from <a href="https://www.openstreetmap.org/copyright" target="_blank">OpenStreetMap</a>';
+// The aircraft file, with its licence where there is room (a phone's strip is two
+// lines at most). The full notice that ODC-By 1.0 asks for is in ui/legend.ts.
+const AIRCRAFT_CREDIT = '<a href="https://github.com/Mictronics/aircraft-database">Mictronics</a>';
+const AIRCRAFT_LICENCE = '<a href="https://opendatacommons.org/licenses/by/1-0/">ODC-By</a>';
 const MAPLIBRE_CREDIT = '<a href="https://maplibre.org/">MapLibre</a>';
 
 /**
@@ -67,7 +71,7 @@ export function basemapOptions(): Partial<MapOptions> {
     // Expanded, not MapLibre's collapsible "i" button. ATTRIBUTION is here as
     // well as in the TileJSON so it shows even if that never loads. Phones drop
     // the library credit, to keep the strip to two lines (#549).
-    attributionControl: { compact: false, customAttribution: isSmallScreen() ? ATTRIBUTION : `${MAPLIBRE_CREDIT} | ${ATTRIBUTION}` },
+    attributionControl: { compact: false, customAttribution: isSmallScreen() ? `${ATTRIBUTION} | ${AIRCRAFT_CREDIT}` : `${MAPLIBRE_CREDIT} | ${ATTRIBUTION} | Aircraft: ${AIRCRAFT_CREDIT}, ${AIRCRAFT_LICENCE}` },
   };
 }
 
