@@ -1,9 +1,10 @@
 import type { FlightDetails, FlightEnd, ScheduledFlight } from "../api/flightApi";
-import type { FlightPosition } from "../types/flight";
+import type { LiveFlight } from "../types/flight";
 import { watchKey, type WatchedFlight } from "../watchlist";
 import { notDepartedYet, watchDetail } from "../watchStatus";
 import { NOTIFY_ENABLED, notificationPermission, showOsNotification } from "../notify/notifier";
 import { notifyStateFor, setFlightEnabled } from "../notify/state";
+import { aircraftText } from "./searchBox";
 import { h } from "./h";
 
 /** Builders for flightSearch.ts: pure DOM fragments, no panel state. */
@@ -84,14 +85,14 @@ const BELL_SVG =
 export interface HitsOptions {
   /** Schedule rows (the Swedavia boards), each with Watch and, once airborne, Go to. */
   rows: ScheduledFlight[];
-  /** Live aircraft whose callsign matched and that no schedule row already lists. */
-  live: FlightPosition[];
+  /** Live aircraft that matched and that no schedule row already lists. */
+  live: LiveFlight[];
   watched: WatchedFlight[];
   /** The board date the rows were searched for. */
   date: string;
   onWatch: (f: ScheduledFlight) => void;
   onGotoRow: (f: ScheduledFlight) => void;
-  onGotoLive: (p: FlightPosition) => void;
+  onGotoLive: (p: LiveFlight) => void;
 }
 
 /** "Go to", named for its flight: a list can hold several. */
@@ -112,11 +113,11 @@ function scheduleHit(f: ScheduledFlight, watching: boolean, o: HitsOptions): HTM
   );
 }
 
-function liveHit(p: FlightPosition, o: HitsOptions): HTMLElement {
+function liveHit(p: LiveFlight, o: HitsOptions): HTMLElement {
   const name = p.callsign?.trim() || p.icao24.toUpperCase();
   return h("li", { className: "flight-search-hit flight-search-hit--live" },
     h("span", { className: "flight-search-name" }, name),
-    h("span", { className: "flight-search-detail" }, `in the air now · ${p.icao24.toUpperCase()}`),
+    h("span", { className: "flight-search-detail" }, `${p.onGround ? "on the ground now" : "in the air now"} · ${aircraftText(p.model, p.registration) || p.icao24.toUpperCase()}`),
     h("div", { className: "flight-search-actions" }, gotoButton(name, () => o.onGotoLive(p))),
   );
 }

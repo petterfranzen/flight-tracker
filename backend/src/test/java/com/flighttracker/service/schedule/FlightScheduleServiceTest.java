@@ -87,6 +87,14 @@ class FlightScheduleServiceTest {
     }
 
     @Test
+    void textThatCannotBeAFlightNumberReadsNoBoard() throws IOException {
+        for (String text : List.of("Emirates", "SE-ROA", "747", "A380-800", "Dreamliner")) {
+            assertThat(service.byFlightNumber(text, DAY, List.of("ARN"))).isEmpty();
+        }
+        verify(swedavia, never()).fetchBoardBody(any(), any(), any());
+    }
+
+    @Test
     void routeSearchKeepsOnlyTheNamedOriginsAndSortsByTime() {
         List<ScheduledFlight> found = service.byRoute(List.of("LHR", "LGW", "LCY"), List.of("ARN"), DAY);
 

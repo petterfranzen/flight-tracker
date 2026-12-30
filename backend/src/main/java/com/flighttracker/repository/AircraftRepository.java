@@ -14,6 +14,7 @@ import java.util.ArrayList;
 import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
+import java.util.function.BiConsumer;
 import java.util.function.UnaryOperator;
 
 import static com.flighttracker.repository.Timestamps.fromEpochMilli;
@@ -76,6 +77,16 @@ public class AircraftRepository {
                 .param("icao24s", icao24s)
                 .query(AircraftRepository::mapRow)
                 .list();
+    }
+
+    /** What each aircraft is (type, registration, operator), for every row that has any of it. */
+    public void forEachWithInfo(BiConsumer<String, AircraftInfo> consumer) {
+        jdbcClient.sql("""
+                SELECT icao24, model, registration, operator FROM aircraft
+                WHERE model IS NOT NULL OR registration IS NOT NULL OR operator IS NOT NULL
+                """)
+                .query((ResultSet rs) -> consumer.accept(rs.getString("icao24"),
+                        new AircraftInfo(rs.getString("model"), rs.getString("registration"), rs.getString("operator"))));
     }
 
     public boolean existsById(String icao24) {
