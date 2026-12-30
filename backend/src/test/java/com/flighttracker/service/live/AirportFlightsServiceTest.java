@@ -2,9 +2,11 @@ package com.flighttracker.service.live;
 
 import com.flighttracker.dto.AirportFlights;
 import com.flighttracker.dto.AirportFlights.Flight;
+import com.flighttracker.dto.FlightStatus.State;
 import com.flighttracker.model.Airport;
 import com.flighttracker.repository.AirportRepository;
 import com.flighttracker.service.coverage.GapEstimate;
+import com.flighttracker.service.coverage.LastSeenAirport;
 import com.flighttracker.service.coverage.TrackState;
 import com.flighttracker.service.enrichment.AircraftEnrichmentService;
 import com.flighttracker.service.enrichment.Route;
@@ -41,7 +43,8 @@ class AirportFlightsServiceTest {
     private static final Instant NOW = Instant.parse("2026-12-29T08:00:00Z");
 
     private final Clock clock = mock(Clock.class);
-    private final AirportFlightsService service = new AirportFlightsService(live, enrichment, airports, clock);
+    private final AirportFlightsService service = new AirportFlightsService(live, enrichment, airports,
+            new FlightStates(live, enrichment, mock(LastSeenAirport.class), clock), clock);
     private final List<LiveAircraft> aircraft = new ArrayList<>();
 
     @BeforeEach
@@ -277,13 +280,27 @@ class AirportFlightsServiceTest {
     }
 
     @Test
+    void silentForHours_onlyAnArrivalStillOnItsWayIsListed() {
+        lastHeard("OCEAN1", 180, 20, null, null);
+        lastHeard("OVERDUE1", 180, 57, null, null);
+        lastHeard("TODAY1", 5, 58, null, null);
+        add("ESSA", "EGLL", new LiveAircraft(1L, "idGONE1", "GONE1", NOW.minus(Duration.ofHours(3)), 58, ARN_LON,
+                null, 200.0, null, null, false, "opensky", null, null, null, null, null));
+
+        AirportFlights flights = arlanda();
+
+        assertThat(flights.arrivals()).extracting(Flight::callsign, f -> f.flightStatus().state())
+                .containsExactly(tuple("TODAY1", State.IN_AIR), tuple("OCEAN1", State.QUIET));
+        assertThat(flights.departures()).isEmpty();
+    }
+
+    @Test
     void readsOnlyAircraftHeardFromLately_andNeverCallsOutForARoute() {
         flies("OUT1", "ESSA", "EGLL", 59, false);
 
         arlanda();
 
-        Instant twoHoursAgo = NOW.minus(Duration.ofHours(2));
-        verify(live).liveAircraft(twoHoursAgo, twoHoursAgo);
+        verify(live).liveAircraft(NOW.minus(Duration.ofHours(12)), NOW.minus(Duration.ofHours(2)));
         verify(enrichment, never()).routeFor(any(), any(), any());
     }
 

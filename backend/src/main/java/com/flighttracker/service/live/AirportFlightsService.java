@@ -2,12 +2,12 @@ package com.flighttracker.service.live;
 
 import com.flighttracker.dto.AirportFlights;
 import com.flighttracker.dto.AirportFlights.Flight;
+import com.flighttracker.dto.FlightStatus.State;
 import com.flighttracker.model.Airport;
 import com.flighttracker.repository.AirportOtherNames;
 import com.flighttracker.repository.AirportRepository;
 import com.flighttracker.service.LiveVisibilityWindows;
 import com.flighttracker.service.coverage.RunwayIndex;
-import com.flighttracker.service.coverage.TrackState;
 import com.flighttracker.service.enrichment.AircraftEnrichmentService;
 import com.flighttracker.service.enrichment.Route;
 import org.springframework.stereotype.Service;
@@ -17,14 +17,12 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Comparator;
-import java.util.EnumSet;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
-import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.regex.Pattern;
 
@@ -48,37 +46,30 @@ public class AirportFlightsService {
     /** An aircraft on the ground this close to the airport's reference point is at that airport. */
     private static final double AT_AIRPORT_M = 10_000;
 
-    /** Not heard from for this long, an aircraft is quiet; the frontend's limit too (STALE_POSITION_WARN_MS). */
-    static final Duration QUIET_AFTER = Duration.ofMinutes(10);
-
     private record Cached(AirportFlights flights, Instant expiresAt) {
         boolean expired(Instant now) {
             return !now.isBefore(expiresAt);
         }
     }
 
-    /** Said by a provider or inferred, for an aircraft whose last report was still from the air. */
-    private static final Set<TrackState> LANDED =
-            EnumSet.of(TrackState.LANDED_INFERRED, TrackState.LANDED_CONFIRMED, TrackState.AT_GATE);
-
     /**
      * @param silence    time since the aircraft was last heard from
      * @param etaMinutes null for a departure, and for an arrival that is down, due or whose ETA isn't known
      * @param due        an arrival with nothing heard lately that by the estimate has reached the airport
      */
-    private record Candidate(LiveAircraft aircraft, Route route, double distanceM, Duration silence, boolean landed,
+    private record Candidate(LiveAircraft aircraft, Route route, double distanceM, Duration silence, State state,
                              Long etaMinutes, boolean due) {
         boolean atAirport() {
             return distanceM <= AT_AIRPORT_M;
         }
 
         boolean down() {
-            return landed || aircraft.onGround();
+            return state == State.LANDED || state == State.ON_GROUND;
         }
 
         int group() {
             if (down()) return 4;
-            if (due) return quiet(silence) ? 2 : 0;
+            if (due) return FlightStates.quiet(silence) ? 2 : 0;
             return etaMinutes != null ? 1 : 3;
         }
 
@@ -91,10 +82,6 @@ public class AirportFlightsService {
         Duration dueSilence() {
             return due ? silence : Duration.ZERO;
         }
-    }
-
-    private static boolean quiet(Duration silence) {
-        return silence.compareTo(QUIET_AFTER) > 0;
     }
 
     /**
@@ -112,6 +99,7 @@ public class AirportFlightsService {
     private final LiveStateStore liveStateStore;
     private final AircraftEnrichmentService enrichmentService;
     private final AirportRepository airportRepository;
+    private final FlightStates flightStates;
     private final Clock clock;
     /** Answers by ICAO code. */
     private final ConcurrentHashMap<String, Cached> cache = new ConcurrentHashMap<>();
@@ -119,10 +107,11 @@ public class AirportFlightsService {
     private final ConcurrentHashMap<String, Cached> byCode = new ConcurrentHashMap<>();
 
     public AirportFlightsService(LiveStateStore liveStateStore, AircraftEnrichmentService enrichmentService,
-                                 AirportRepository airportRepository, Clock clock) {
+                                 AirportRepository airportRepository, FlightStates flightStates, Clock clock) {
         this.liveStateStore = liveStateStore;
         this.enrichmentService = enrichmentService;
         this.airportRepository = airportRepository;
+        this.flightStates = flightStates;
         this.clock = clock;
     }
 
@@ -190,12 +179,12 @@ public class AirportFlightsService {
     }
 
     private AirportFlights find(Airport airport, Instant now) {
-        // Only what has reported lately: the map keeps silent aircraft for
-        // many hours more, but those flights are no longer arriving anywhere.
-        Instant since = now.minus(LiveVisibilityWindows.ACTIVE_TRAFFIC_WINDOW);
+        // Only what has reported lately, and arrivals still on their way over an ocean: the map keeps
+        // other silent aircraft for hours more, but those flights are no longer arriving anywhere.
+        Instant lately = now.minus(LiveVisibilityWindows.ACTIVE_TRAFFIC_WINDOW);
         List<Candidate> departures = new ArrayList<>();
         List<Candidate> arrivals = new ArrayList<>();
-        for (LiveAircraft a : liveStateStore.liveAircraft(since, since)) {
+        for (LiveAircraft a : liveStateStore.liveAircraft(now.minus(LiveVisibilityWindows.STALE_AIRBORNE_BOUND), lately)) {
             Route route = enrichmentService.knownRoute(a.icao24(), a.callsign()).orElse(null);
             if (route == null) continue;
             boolean arriving = airport.icaoCode().equals(route.destinationAirport());
@@ -203,6 +192,7 @@ public class AirportFlightsService {
             // Not one of this airport's flights, or one back to where it started ("ARN → ARN").
             if (arriving == departing) continue;
             Candidate c = candidate(airport, a, route, arriving, now);
+            if (!a.observedAt().isAfter(lately) && !(arriving && c.state() == State.QUIET || a.onGround())) continue;
             // On the ground somewhere else, a departure has already landed.
             boolean landedElsewhere = c.down() && !c.atAirport();
             if (arriving) arrivals.add(c);
@@ -213,32 +203,11 @@ public class AirportFlightsService {
     }
 
     private Candidate candidate(Airport airport, LiveAircraft a, Route route, boolean arriving, Instant now) {
-        boolean landed = LANDED.contains(liveStateStore.stateOf(a));
+        State state = flightStates.stateOf(a, route, now);
         Duration silence = Duration.between(a.observedAt(), now);
-        Long minutes = arriving && !landed ? etaMinutes(a, route, silence) : null;
-        boolean due = minutes != null && (a.gap() != null || quiet(silence))
-                && (minutes <= 0 || quiet(silence) && minutesFromLastReport(a, route) <= silence.toMinutes());
-        return new Candidate(a, route, distanceM(airport, a), silence, landed, due ? null : minutes, due);
-    }
-
-    /**
-     * The dossier's ETA. A quiet aircraft without an estimated position still stands where it was
-     * last heard from, so the time since then comes off.
-     */
-    private static Long etaMinutes(LiveAircraft a, Route route, Duration silence) {
-        Long minutes = EtaEstimate.minutes(LiveStateStore.toFlightPosition(a),
-                route.destinationAirportLat(), route.destinationAirportLon());
-        boolean atLastReport = a.estimatedLatitude() == null;
-        return minutes != null && atLastReport && quiet(silence) ? Long.valueOf(minutes - silence.toMinutes()) : minutes;
-    }
-
-    /**
-     * Minutes to the airport when last heard from. Dead reckoning follows the last heading, so one
-     * that turned towards the airport later is estimated beside it and never gets there.
-     */
-    private static long minutesFromLastReport(LiveAircraft a, Route route) {
-        double metres = RunwayIndex.distanceM(route.destinationAirportLat(), route.destinationAirportLon(), a.latitude(), a.longitude());
-        return Math.round(metres / a.velocityMs() / 60);
+        boolean due = arriving && state == State.SHOULD_BE_LANDING;
+        Long minutes = arriving && (state == State.IN_AIR || state == State.QUIET) ? FlightStates.minutesLeft(a, route, now) : null;
+        return new Candidate(a, route, distanceM(airport, a), silence, state, minutes, due);
     }
 
     private static double distanceM(Airport airport, LiveAircraft a) {
@@ -246,7 +215,7 @@ public class AirportFlightsService {
         return RunwayIndex.distanceM(airport.latitude(), airport.longitude(), a.displayLatitude(), a.displayLongitude());
     }
 
-    private static List<Flight> list(List<Candidate> candidates, AirportNames names) {
+    private List<Flight> list(List<Candidate> candidates, AirportNames names) {
         List<Candidate> listed = new ArrayList<>(candidates);
         candidates.stream().filter(Candidate::due).sorted(LIST_ORDER).skip(DUE_LIMIT).forEach(listed::remove);
         // What the limit cuts is the far end of the list, never one of these that should be landing.
@@ -257,11 +226,11 @@ public class AirportFlightsService {
                 .map(c -> toFlight(c, names)).toList();
     }
 
-    private static Flight toFlight(Candidate c, AirportNames names) {
+    private Flight toFlight(Candidate c, AirportNames names) {
         LiveAircraft a = c.aircraft();
         Route r = c.route();
         return new Flight(a.icao24(), a.callsign(), a.observedAt(), a.displayLatitude(), a.displayLongitude(), a.headingDeg(),
-                a.onGround(), c.atAirport(), c.landed(), c.etaMinutes(), c.due(),
+                a.onGround(), c.atAirport(), c.state() == State.LANDED, c.etaMinutes(), c.due(), flightStates.statusOf(a, c.state()),
                 r.originAirport(), names.iata(r.originAirport()), names.name(r.originAirport(), r.originAirportName()),
                 r.destinationAirport(), names.iata(r.destinationAirport()), names.name(r.destinationAirport(), r.destinationAirportName()));
     }

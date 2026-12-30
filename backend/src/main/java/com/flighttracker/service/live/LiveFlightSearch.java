@@ -41,15 +41,18 @@ public class LiveFlightSearch {
     private final AircraftEnrichmentService enrichmentService;
     private final AirportRepository airportRepository;
     private final LiveAircraftInfo aircraftInfo;
+    private final FlightStates flightStates;
 
     public LiveFlightSearch(LiveStateStore liveStateStore,
                             AircraftEnrichmentService enrichmentService,
                             AirportRepository airportRepository,
-                            LiveAircraftInfo aircraftInfo) {
+                            LiveAircraftInfo aircraftInfo,
+                            FlightStates flightStates) {
         this.liveStateStore = liveStateStore;
         this.enrichmentService = enrichmentService;
         this.airportRepository = airportRepository;
         this.aircraftInfo = aircraftInfo;
+        this.flightStates = flightStates;
     }
 
     /**
@@ -70,7 +73,7 @@ public class LiveFlightSearch {
         return withRoutes(found.stream()
                 .sorted(Comparator.comparingInt(Ranked::rank).thenComparing(Ranked::aircraft, BY_CALLSIGN_NULLS_LAST))
                 .limit(RESULT_LIMIT)
-                .map(r -> toFlightPosition(r.aircraft()))
+                .map(Ranked::aircraft)
                 .toList(), info);
     }
 
@@ -103,7 +106,6 @@ public class LiveFlightSearch {
                                 .isPresent())
                         .sorted(BY_CALLSIGN_NULLS_LAST)
                         .limit(RESULT_LIMIT)
-                        .map(LiveFlightSearch::toFlightPosition)
                         .toList(), aircraftInfo.of(candidates));
             }
         }
@@ -117,20 +119,21 @@ public class LiveFlightSearch {
                 .filter(live -> flies(live, needle, matchingCodes))
                 .sorted(BY_CALLSIGN_NULLS_LAST)
                 .limit(RESULT_LIMIT)
-                .map(LiveFlightSearch::toFlightPosition)
                 .toList(), aircraftInfo.of(candidates));
     }
 
     /** Each result with what is already known of its flight and its aircraft; nothing here calls out. */
-    private List<LiveFlight> withRoutes(List<FlightPosition> positions, Map<String, AircraftInfo> info) {
+    private List<LiveFlight> withRoutes(List<LiveAircraft> aircraft, Map<String, AircraftInfo> info) {
         AirportNames names = new AirportNames(airportRepository);
-        return positions.stream().map(p -> {
+        return aircraft.stream().map(live -> {
+            FlightPosition p = toFlightPosition(live);
             Route r = enrichmentService.knownRoute(p.icao24(), p.callsign()).orElse(NO_ROUTE);
             AircraftInfo a = info.getOrDefault(p.icao24(), NO_INFO);
             return new LiveFlight(p,
                     r.originAirport(), names.iata(r.originAirport()), names.name(r.originAirport(), r.originAirportName()),
                     r.destinationAirport(), names.iata(r.destinationAirport()), names.name(r.destinationAirport(), r.destinationAirportName()),
-                    a.registration(), a.model(), LiveTextQuery.airlineOf(p.callsign()).orElse(a.operator()));
+                    a.registration(), a.model(), LiveTextQuery.airlineOf(p.callsign()).orElse(a.operator()),
+                    flightStates.of(live));
         }).toList();
     }
 

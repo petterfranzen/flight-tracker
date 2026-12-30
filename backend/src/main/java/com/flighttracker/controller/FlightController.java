@@ -8,11 +8,11 @@ import com.flighttracker.dto.LiveOverview;
 import com.flighttracker.dto.TrackStatus;
 import com.flighttracker.model.FlightPosition;
 import com.flighttracker.repository.FlightPositionRepository;
-import com.flighttracker.service.coverage.LastSeenAirport;
 import com.flighttracker.service.LiveVisibilityWindows;
 import com.flighttracker.service.ViewportService;
 import com.flighttracker.service.confirmation.ConfirmationStore;
 import com.flighttracker.service.live.ActiveTrafficQuery;
+import com.flighttracker.service.live.FlightStates;
 import com.flighttracker.service.live.LiveFlightSearch;
 import com.flighttracker.service.live.LiveStateStore;
 import com.flighttracker.service.live.PlaneAllowance;
@@ -37,20 +37,20 @@ public class FlightController {
     private final ViewportService viewportService;
     private final ConfirmationStore confirmationStore;
     private final LiveFlightSearch flightSearch;
-    private final LastSeenAirport lastSeenAirport;
+    private final FlightStates flightStates;
 
     public FlightController(LiveStateStore liveStateStore,
                              FlightPositionRepository positionRepository,
                              ViewportService viewportService,
                              ConfirmationStore confirmationStore,
                              LiveFlightSearch flightSearch,
-                             LastSeenAirport lastSeenAirport) {
+                             FlightStates flightStates) {
         this.liveStateStore = liveStateStore;
         this.positionRepository = positionRepository;
         this.viewportService = viewportService;
         this.confirmationStore = confirmationStore;
         this.flightSearch = flightSearch;
-        this.lastSeenAirport = lastSeenAirport;
+        this.flightStates = flightStates;
     }
 
     /**
@@ -146,7 +146,7 @@ public class FlightController {
         icao24 = normalizeIcao24(icao24);
         return liveStateStore.get(icao24)
                 .map(a -> ResponseEntity.ok(TrackStatus.from(a, confirmationStore.forAircraft(a))
-                        .withLastSeenAirport(lastSeenAirport.codeFor(a))))
+                        .withFlightStatus(flightStates.of(a))))
                 .orElseGet(() -> ResponseEntity.notFound().build());
     }
 

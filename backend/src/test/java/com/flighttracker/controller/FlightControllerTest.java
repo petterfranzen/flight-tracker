@@ -22,6 +22,7 @@ import com.flighttracker.service.enrichment.Route;
 import com.flighttracker.service.confirmation.ArrivalInfo;
 import com.flighttracker.service.confirmation.Confirmation;
 import com.flighttracker.service.confirmation.ConfirmationStore;
+import com.flighttracker.service.live.FlightStates;
 import com.flighttracker.service.live.LiveAircraft;
 import com.flighttracker.service.live.LiveAircraftInfo;
 import com.flighttracker.service.live.LiveFlightSearch;
@@ -32,6 +33,7 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
+import java.time.Clock;
 import java.time.Instant;
 import java.util.Arrays;
 import java.util.List;
@@ -82,8 +84,12 @@ class FlightControllerTest {
 
     private FlightController controller() {
         return new FlightController(liveStateStore, positionRepository, viewportService, confirmationStore,
-                new LiveFlightSearch(liveStateStore, enrichmentService, airportRepository, aircraftInfo),
-                lastSeenAirport);
+                new LiveFlightSearch(liveStateStore, enrichmentService, airportRepository, aircraftInfo, flightStates()),
+                flightStates());
+    }
+
+    private FlightStates flightStates() {
+        return new FlightStates(liveStateStore, enrichmentService, lastSeenAirport, Clock.systemUTC());
     }
 
     // LiveAircraft has no public constructor test helper of its own (it's a
@@ -344,7 +350,9 @@ class FlightControllerTest {
         LiveAircraft a = withGap(false, null);
         when(lastSeenAirport.codeFor(a)).thenReturn("ARN");
 
-        assertThat(statusJson(a).get("lastSeenAirport").asText()).isEqualTo("ARN");
+        JsonNode json = statusJson(a);
+        assertThat(json.get("lastSeenAirport").asText()).isEqualTo("ARN");
+        assertThat(json.at("/flightStatus/airport").asText()).isEqualTo("ARN");
     }
 
     @Test

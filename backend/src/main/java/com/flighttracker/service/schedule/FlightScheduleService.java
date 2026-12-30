@@ -279,7 +279,7 @@ public class FlightScheduleService {
         return new ScheduledFlight(normalizeFlight(number), callsign(f, number), direction, airport,
                 arrivals ? departure : airport, arrivals ? airport : arrival,
                 instant(times.path("scheduledUtc")), instant(times.path("estimatedUtc")), instant(times.path("actualUtc")),
-                text(where.path("gate")), text(where.path("terminal")), code, status(where, code), null, false);
+                text(where.path("gate")), text(where.path("terminal")), code, status(where, code), null, false, null);
     }
 
     /** Swedavia's English status, else our reading of the status code, else the code itself. */

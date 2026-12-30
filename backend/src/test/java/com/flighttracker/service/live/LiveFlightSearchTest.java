@@ -31,8 +31,9 @@ class LiveFlightSearchTest {
     private final LiveAircraftInfo aircraftInfo = mock(LiveAircraftInfo.class);
     private final List<LiveAircraft> live = new ArrayList<>();
     private final Map<String, AircraftInfo> info = new HashMap<>();
+    private final FlightStates flightStates = mock(FlightStates.class);
     private final LiveFlightSearch search =
-            new LiveFlightSearch(store, enrichment, mock(AirportRepository.class), aircraftInfo);
+            new LiveFlightSearch(store, enrichment, mock(AirportRepository.class), aircraftInfo, flightStates);
 
     @BeforeEach
     void setUp() {
