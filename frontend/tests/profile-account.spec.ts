@@ -277,6 +277,42 @@ test("two tabs: signing out in one signs the other out", async ({ page, context 
   expect(server.writes).toEqual([]);
 });
 
+test("two tabs: one that hears of a sign-out half way does not take the session up again", async ({ page, context }) => {
+  const server = new Server();
+  await server.attach(context);
+  await load(page);
+  expect(await init(page)).toBe("signed in");
+  const other = await context.newPage();
+  await load(other);
+  // What the first tab stores about the session from here on.
+  await page.evaluate((keys) => {
+    const set = Storage.prototype.setItem;
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const stored: string[] = ((window as any).__stored = []);
+    Storage.prototype.setItem = function (key, value) {
+      if (keys.includes(key)) stored.push(key);
+      set.call(this, key, value);
+    };
+  }, [SESSION_KEY, ACCOUNT_KEY]);
+  // The other tab stops after each key it removes, long enough for the first one to act on it.
+  await other.evaluate((keys) => {
+    const remove = Storage.prototype.removeItem;
+    Storage.prototype.removeItem = function (key) {
+      const had = this.getItem(key) !== null;
+      remove.call(this, key);
+      if (!had || !keys.includes(key)) return;
+      const until = performance.now() + 300;
+      while (performance.now() < until);
+    };
+  }, [SESSION_KEY, ACCOUNT_KEY]);
+  server.who = null;
+  expect(await init(other)).toBe("signed out");
+  await expect.poll(() => isSignedIn(page)).toBe(false);
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  expect(await page.evaluate(() => (window as any).__stored)).toEqual([]);
+  expect(await stored(other, SESSION_KEY)).toBeNull();
+});
+
 for (const [name, viewport] of [
   ["1280px", { width: 1280, height: 800 }],
   ["390px", { width: 390, height: 844 }],
