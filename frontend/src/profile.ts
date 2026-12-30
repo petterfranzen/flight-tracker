@@ -5,12 +5,14 @@
  * - The server does not offer sign-in (GET /api/auth/providers says
  *   {"enabled":false}): favourites and watched flights are for everyone and live
  *   in localStorage (persist.ts); no other profile request is sent. The last
- *   answer is remembered (OFFERED_KEY) for a load that gets none.
+ *   answer is remembered (OFFERED_KEY) for a load that gets none. Lists set
+ *   aside earlier (LEFT_KEY) are shown again.
  * - It does, and nobody is signed in: no favourites and no watched flights
  *   (section9-hq #575). Lists saved before stay stored, unseen.
  * - Signed in: GET /api/profile answers 200 and its lists are shown. Lists this
  *   browser saved while nobody was signed in are set aside (LEFT_KEY), and the
- *   person is asked whether they belong in this account.
+ *   person is asked whether they belong in this account. A full account takes
+ *   the newest that fit, and the rest stays set aside.
  *   The server is the source of truth: each load adopts its lists.
  * - This browser remembers that it has a session (SESSION_KEY), so a load whose
  *   requests fail still shows the cached lists and queues writes. Only a 401,
@@ -26,6 +28,8 @@
  *   last one. A network error or 5xx leaves the queue as it is, to replay on
  *   the `online` event or the next initProfile(). Any 4xx but a 401, a 412
  *   or a 429 (sent again a minute later) drops that one op.
+ * - Nothing is replaced before what it held is set aside. If the browser refuses
+ *   to store that, the account is not opened (isStorageFull()) and all stays.
  * - The session ends: the account's lists leave localStorage. After a 401 (the
  *   session expired, or the account was deleted in another browser) the unsent
  *   adds are set aside in LEFT_KEY too. The next person to sign in here may be
@@ -82,6 +86,10 @@ const STARTED_KEY = "flighttracker:signInStarted";
 /** Writes not yet accepted by the server, oldest first. */
 const QUEUE_KEY = "flighttracker:profileQueue";
 
+/** What an account holds at most: ProfileLimits.java. */
+export const MAX_FAVORITES = 200;
+export const MAX_WATCHED = 50;
+
 const LIST_KEYS = [ROUTES_KEY, AIRCRAFT_KEY, WATCHED_KEY];
 
 /** No answer by then counts as a failed request. */
@@ -103,6 +111,9 @@ interface QueuedWrite {
   id: string;
 }
 
+/** What became of leftovers: in the account, only the newest because it is full, none for the same reason, or no answer. */
+export type Taken = "done" | "part" | "full" | "failed";
+
 let signedIn = false;
 let provider: string | null = null;
 /** The tag of the account whose lists this page shows. */
@@ -115,10 +126,12 @@ let mismatch = false;
 let offered = storedOffer();
 /** The last profile read got no usable answer. */
 let unavailable = false;
+/** The account that was not opened, because the browser would not store what had to be set aside first. */
+let notOpened: { tag: string | null } | null = null;
 /** A sign-out or an account deletion is waiting for its answer. */
 let ending = false;
 /** Leftovers the person signed in to `account` wants in it: the running sync() merges them. */
-let adding: { account: string | null; items: ProfileSnapshot; taken: boolean } | null = null;
+let adding: { account: string | null; items: ProfileSnapshot; result: Taken } | null = null;
 /** The leftovers from before the last signOutRemote(): not that person's to discard. */
 let earlierLeftovers: ProfileSnapshot = { favorites: [], watched: [] };
 /** The running initProfile(). No write is sent during it: one accepted after its GET would be missing from the lists it adopts. */
@@ -150,6 +163,11 @@ export function isUnavailable(): boolean {
   return unavailable;
 }
 
+/** Whether that is because this browser's storage is full: see notOpened. */
+export function isStorageFull(): boolean {
+  return notOpened !== null;
+}
+
 /** Called whenever the session starts or ends, or its lists were replaced by the server's. */
 export function onProfileChange(listener: () => void): void {
   onChange = listener;
@@ -178,6 +196,7 @@ export async function fetchProviders(): Promise<string[] | null> {
     const body = (await res.json()) as { enabled?: unknown; providers?: unknown };
     if (typeof body?.enabled !== "boolean") return null;
     offered = body.enabled && Array.isArray(body.providers) ? body.providers.filter((p): p is string => typeof p === "string") : [];
+    if (offered.length === 0) showLeftovers();
     write(OFFERED_KEY, offered.join(","));
     return offered;
   } catch {
@@ -208,6 +227,7 @@ export async function signOutRemote(discard = false): Promise<"done" | "unsaved"
   if (!discard) earlierLeftovers = leftovers();
   await syncing;
   if (changedHands()) return "changed";
+  if (notOpened && !signedIn) return endSession("POST", "/api/auth/logout", notOpened.tag);
   if (!discard) {
     const queued = loadQueue().length > 0;
     // Nothing is sent while the account is unread, and the server may well be back.
@@ -225,6 +245,7 @@ export async function signOutRemote(discard = false): Promise<"done" | "unsaved"
     if (discard) {
       const earlier = itemIds(earlierLeftovers);
       saveLeftovers(filterItems(leftovers(), (id) => earlier.has(id)));
+      saveQueue([]);
     }
     return "done";
   }
@@ -241,7 +262,8 @@ export async function deleteAccount(): Promise<"done" | "changed" | "failed"> {
 
 /** Ends the session on request: what is queued by now is dropped, and a change made while the server answers is set aside. */
 async function endSession(method: "POST" | "DELETE", url: string, who: string | null): Promise<"done" | "changed" | "failed"> {
-  const dropped = new Set(loadQueue().map((w) => w.id));
+  // With no session here, what is queued is not this person's.
+  const dropped = new Set(signedIn ? loadQueue().map((w) => w.id) : []);
   const asked = moment();
   // The session may be gone before this is answered: a write's 401 is then this one's to handle.
   ending = true;
@@ -276,22 +298,22 @@ export function hasLeftovers(): boolean {
 
 /**
  * The signed-in person's answer about the leftovers: into this account, or
- * gone. False when the account did not take them; they then stay set aside.
+ * gone. What the account did not take stays set aside.
  */
-export async function takeLeftovers(add: boolean): Promise<boolean> {
+export async function takeLeftovers(add: boolean): Promise<Taken> {
   await syncing;
-  if (!signedIn) return !add;
+  if (!signedIn) return add ? "failed" : "done";
   if (!add) {
     write(LEFT_KEY, null);
     onChange();
-    return true;
+    return "done";
   }
-  if (!hasLeftovers()) return true;
-  const asked = { account, items: leftovers(), taken: false };
+  if (!hasLeftovers()) return "done";
+  const asked = { account, items: leftovers(), result: "failed" as Taken };
   adding = asked;
   await initProfile();
   adding = null;
-  return asked.taken;
+  return asked.result;
 }
 
 /**
@@ -343,6 +365,7 @@ async function syncOnce(): Promise<boolean | null> {
   const tag = profile?.account ?? null;
   if (outdated(asked, tag)) return null;
   unavailable = !profile && noAnswer(res);
+  notOpened = null;
   if (!profile) return signedIn;
   mismatch = false;
   if (tag && storedTag() && tag !== storedTag()) {
@@ -353,34 +376,83 @@ async function syncOnce(): Promise<boolean | null> {
   // Changes not known to be this account's are never sent to it.
   const mine = (w: QueuedWrite): boolean => (w.account ?? null) === tag;
   const others = loadQueue().filter((w) => !mine(w));
-  if (others.length > 0) {
-    saveLeftovers(union(leftovers(), withQueued(NOTHING, others)));
-    saveQueue(loadQueue().filter(mine));
-  }
+  if (!setAside(others)) return leaveUnopened(tag);
   queuedBefore = queuedBefore.filter(mine);
   // Nobody was signed in here: what is stored is this browser's own, for the person to answer for.
-  if (!hasSession()) saveLeftovers(union(leftovers(), localSnapshot()));
+  if (!hasSession() && !saveLeftovers(union(leftovers(), localSnapshot()))) return leaveUnopened(tag);
   let lists: ProfileSnapshot = profile;
   // Only the leftovers: the lists here may hold what was removed elsewhere since.
   // Refused or unanswered, they stay set aside, and the server's lists are used all the same.
   if (adding && adding.account === tag) {
-    asked = moment();
-    const res = await send("POST", "/api/profile/merge", adding.items, true, tag);
-    const merged = await snapshotOf(res);
-    if (res?.status === 401 || res?.status === 412 || outdated(asked, tag)) return null;
-    if (merged) {
-      const added = itemIds(adding.items);
-      saveLeftovers(filterItems(leftovers(), (id) => !added.has(id)));
-      adding.taken = true;
-      lists = merged;
+    const { items, has, all } = newestThatFit(adding.items, union(profile, withQueued(NOTHING, loadQueue())));
+    const ids = itemIds(items);
+    let merged: ProfileSnapshot | null = null;
+    if (ids.size > 0) {
+      asked = moment();
+      const res = await send("POST", "/api/profile/merge", items, true, tag);
+      merged = await snapshotOf(res);
+      if (res?.status === 401 || res?.status === 412 || outdated(asked, tag)) return null;
+    }
+    if (merged || ids.size === 0) {
+      saveLeftovers(filterItems(leftovers(), (id) => !ids.has(id) && !has.has(id)));
+      adding.result = all ? "done" : ids.size > 0 ? "part" : "full";
+      lists = merged ?? lists;
     }
   }
   // Writes still queued (offline, or a 5xx, before this load) are newer than
   // the server's lists: apply them on top so the cache keeps them until replayed.
   setSaveListener(null);
-  adopt(withQueued(lists, [...queuedBefore, ...loadQueue()]));
+  if (!adopt(withQueued(lists, [...queuedBefore, ...loadQueue()]))) {
+    // Whatever was here is set aside or in the account. A list half replaced must not pass for this account's.
+    if (hasSession()) setSaveListener(writeThrough);
+    else adopt(NOTHING);
+    return leaveUnopened(tag);
+  }
   startSession(profile.provider ?? null, tag);
   return true;
+}
+
+/** The account cannot be opened without losing what is stored here: everything stays as it is, and it is tried again later. */
+function leaveUnopened(tag: string | null): boolean {
+  unavailable = true;
+  notOpened = { tag };
+  return signedIn;
+}
+
+/**
+ * What of `left` an account holding `held` has not and has room for, the
+ * newest first in line; `has` is what it has already, `all` whether nothing
+ * stays behind. A list's newest is at its end, but routes and
+ * aircraft are separate lists with no times in them: they take turns.
+ */
+function newestThatFit(left: ProfileSnapshot, held: ProfileSnapshot): { items: ProfileSnapshot; has: Set<string>; all: boolean } {
+  const has = itemIds(held);
+  const fresh = filterItems(left, (id) => !has.has(id));
+  const newest = (kind: ProfileFavorite["kind"]) => fresh.favorites.filter((f) => f.kind === kind).reverse();
+  const [routes, aircraft] = [newest("route"), newest("aircraft")];
+  const turns = fresh.favorites.flatMap((_, i) => [...routes.slice(i, i + 1), ...aircraft.slice(i, i + 1)]);
+  const favorites = turns.slice(0, Math.max(0, MAX_FAVORITES - held.favorites.length));
+  const watched = [...fresh.watched].reverse().slice(0, Math.max(0, MAX_WATCHED - held.watched.length));
+  const fits = itemIds({ favorites, watched });
+  return {
+    items: filterItems(fresh, (id) => fits.has(id)),
+    has,
+    all: fits.size === fresh.favorites.length + fresh.watched.length,
+  };
+}
+
+/**
+ * Sign-in is off, so nobody can be asked about the leftovers: they are shown
+ * with the lists here. With no session those are this browser's own, and the
+ * leftovers join them. The lists of a known session are the account's cache:
+ * there the leftovers stay set aside too, for the question to come back.
+ */
+function showLeftovers(): void {
+  if (!hasLeftovers()) return;
+  setSaveListener(null);
+  const stored = adopt(union(localSnapshot(), leftovers()));
+  if (signedIn) setSaveListener(writeThrough);
+  else if (stored && !hasSession()) write(LEFT_KEY, null);
 }
 
 function startSession(id: string | null, tag: string | null): void {
@@ -474,6 +546,7 @@ function storedOffer(): string[] {
 function setSignedOut(): void {
   signedIn = false;
   unavailable = false;
+  notOpened = null;
   account = null;
   setSaveListener(null);
 }
@@ -487,12 +560,13 @@ function signOut(): void {
   const hadSession = signedIn || hasSession();
   setSignedOut();
   if (hadSession) {
-    saveLeftovers(union(leftovers(), withQueued(NOTHING, loadQueue())));
+    // The server has these. Gone first, they make room for what it has not.
     adopt(NOTHING);
     // The per-flight notification settings name the account's flights.
     saveNotifyState({});
   }
-  saveQueue([]);
+  // What cannot be set aside stays queued: it goes to nobody but the account it is for.
+  setAside(loadQueue());
   write(TAG_KEY, null);
   write(SESSION_KEY, null);
   onChange();
@@ -524,8 +598,20 @@ function leftovers(): ProfileSnapshot {
   return Array.isArray(left?.favorites) && Array.isArray(left?.watched) ? left : NOTHING;
 }
 
-function saveLeftovers(left: ProfileSnapshot): void {
-  write(LEFT_KEY, left.favorites.length + left.watched.length > 0 ? JSON.stringify(left) : null);
+/** False when the browser refused to store them; what was set aside before is then still there. */
+function saveLeftovers(left: ProfileSnapshot): boolean {
+  if (left.favorites.length + left.watched.length > 0) return write(LEFT_KEY, JSON.stringify(left));
+  write(LEFT_KEY, null);
+  return true;
+}
+
+/** Moves queued writes to the leftovers (a removal is dropped). False, and they stay queued, when the browser refuses that. */
+function setAside(ops: QueuedWrite[]): boolean {
+  if (ops.length === 0) return true;
+  if (!saveLeftovers(union(leftovers(), withQueued(NOTHING, ops)))) return false;
+  const ids = new Set(ops.map((w) => w.id));
+  saveQueue(loadQueue().filter((w) => !ids.has(w.id)));
+  return true;
 }
 
 function read<T>(key: string): T | null {
@@ -536,13 +622,15 @@ function read<T>(key: string): T | null {
   }
 }
 
-/** Stores a string, or removes the key for null. */
-function write(key: string, value: string | null): void {
+/** Stores a string, or removes the key for null. False when the browser refused; the old value is then still there. */
+function write(key: string, value: string | null): boolean {
   try {
     if (value === null) localStorage.removeItem(key);
     else localStorage.setItem(key, value);
+    return true;
   } catch {
     // best-effort, like persist.ts
+    return false;
   }
 }
 
@@ -561,6 +649,8 @@ function enqueue(item: string, method: "PUT" | "DELETE", url: string, body?: unk
   // Read fresh from localStorage above, so another tab's newer ops are kept.
   queue.push({ item, method, url, body, account: account ?? undefined, id: `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}` });
   saveQueue(queue);
+  // With sign-in off a leftover is on screen like any other: removed there, it is answered for.
+  if (method === "DELETE" && offered.length === 0) saveLeftovers(filterItems(leftovers(), (id) => id !== item));
   void flush();
 }
 
@@ -636,20 +726,20 @@ function localSnapshot(): ProfileSnapshot {
   return { favorites: [...routes, ...aircraft], watched: loadList<WatchedFlight>(WATCHED_KEY).map(toProfileWatched) };
 }
 
-/** Replaces the local lists. Runs with no write-through listener set, so it sends nothing. */
-function adopt(snapshot: ProfileSnapshot): void {
+/** Replaces the local lists. Runs with no write-through listener set, so it sends nothing. False when the browser refused any of them. */
+function adopt(snapshot: ProfileSnapshot): boolean {
   const favorites = snapshot.favorites ?? [];
-  saveList(ROUTES_KEY, favorites.filter((f) => f.kind === "route").map((f) => f.data as FavoriteRoute));
-  saveList(AIRCRAFT_KEY, favorites.filter((f) => f.kind === "aircraft").map((f) => f.data as FavoriteAircraft));
-  saveList(
-    WATCHED_KEY,
-    (snapshot.watched ?? []).map((w): WatchedFlight => ({
-      flightNumber: w.flightNumber,
-      date: w.flightDate,
-      airport: w.airport,
-      label: w.label ?? "",
-    })),
-  );
+  const watched = (snapshot.watched ?? []).map((w): WatchedFlight => ({
+    flightNumber: w.flightNumber,
+    date: w.flightDate,
+    airport: w.airport,
+    label: w.label ?? "",
+  }));
+  return [
+    saveList(ROUTES_KEY, favorites.filter((f) => f.kind === "route").map((f) => f.data as FavoriteRoute)),
+    saveList(AIRCRAFT_KEY, favorites.filter((f) => f.kind === "aircraft").map((f) => f.data as FavoriteAircraft)),
+    saveList(WATCHED_KEY, watched),
+  ].every(Boolean);
 }
 
 function routeFavorite(r: FavoriteRoute): ProfileFavorite {
