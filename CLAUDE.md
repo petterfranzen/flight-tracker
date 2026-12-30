@@ -169,7 +169,8 @@ the bundled Chromium instead (see above).
   shards, perf and journeys in a fifth); the `frontend` job is green only when
   the build and all of them are. A failed shard's traces are its
   `failed-tests-e2e-N` artifact; repeat it locally with
-  `npm run test:e2e -- --shard=N/4`.
+  `npm run test:e2e -- --shard=N/4`. `blackbox`, the check `main` requires,
+  always runs and fails at once when an earlier job did not succeed.
 
 ## Pushing, CI and merging
 

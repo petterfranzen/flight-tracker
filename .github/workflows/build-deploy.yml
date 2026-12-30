@@ -5,7 +5,8 @@ name: Build and deploy
 #   frontend-tests → Playwright, split over parallel jobs
 #   frontend  → green only when the build and every test job are
 #   backend   → mvn verify with the bundle packed into the jar
-#   blackbox  → run that exact jar on the runner, black-box suite against it
+#   blackbox  → run that exact jar on the runner, black-box suite against it;
+#               the check main requires, red when any job above is not green
 #   deploy    → main only: SSH through Cloudflare Access (service token) and run
 #               deploy.sh on the Hetzner VM, which installs the jar, restarts,
 #               health-checks the new git SHA and rolls back if it isn't healthy.
@@ -191,10 +192,25 @@ jobs:
           retention-days: 30
 
   blackbox:
-    needs: backend
+    # The check main requires before a merge, so it always runs, and fails at its
+    # first step when an earlier job did not succeed.
+    if: always()
+    needs: [cloud-init, frontend, backend]
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
+      - name: Every earlier job must have succeeded
+        id: earlier
+        env:
+          CLOUD_INIT: ${{ needs.cloud-init.result }}
+          FRONTEND: ${{ needs.frontend.result }}
+          BACKEND: ${{ needs.backend.result }}
+        run: |
+          echo "cloud-init: $CLOUD_INIT, frontend: $FRONTEND, backend: $BACKEND" | tee -a "$GITHUB_STEP_SUMMARY"
+          if [ "$CLOUD_INIT" != success ] || [ "$FRONTEND" != success ] || [ "$BACKEND" != success ]; then
+            echo "::error::An earlier job did not succeed, so the black-box suite did not run. Open that job first."
+            exit 1
+          fi
       - uses: actions/checkout@v7
       - uses: actions/setup-java@v6
         with:
@@ -225,7 +241,7 @@ jobs:
           BASE_URL: http://127.0.0.1:8080
         run: node --test 'blackbox-tests/**/*.test.js'
       - name: App log
-        if: failure()
+        if: ${{ failure() && steps.earlier.outcome == 'success' }}
         run: cat "$RUNNER_TEMP/ft/app.log"
 
   deploy:
