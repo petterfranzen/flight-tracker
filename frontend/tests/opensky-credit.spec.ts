@@ -95,3 +95,64 @@ test("Tab during loading goes to the app, not to the loading screen's link, whic
   await expect(page.locator(".boot-screen")).toHaveCount(0);
   await expect(account).toBeFocused();
 });
+
+test("the link's focus ring stays inside its strip, clear of the counts", async ({ page }) => {
+  await mockFlightApi(page);
+  await page.goto("/");
+  await waitForMapReady(page);
+  const link = page.locator(".tracked-chip-credit");
+  await page.keyboard.press("Tab"); // so that focus shows its ring
+  await link.focus();
+  const ring = await link.evaluate((el) => {
+    const s = getComputedStyle(el);
+    return { visible: el.matches(":focus-visible"), style: s.outlineStyle, width: parseFloat(s.outlineWidth), offset: parseFloat(s.outlineOffset) };
+  });
+  expect(ring).toMatchObject({ visible: true, style: "solid" });
+  expect(ring.width).toBeGreaterThanOrEqual(2);
+  expect(ring.width + ring.offset).toBeLessThanOrEqual(0); // how far it reaches outside the link
+});
+
+test.describe("by touch", () => {
+  test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+
+  // A touch browser moves a tap to the nearest thing that takes clicks, which
+  // elementFromPoint doesn't show. So: real taps, a fingertip wide.
+  test("a tap on the counts stays there, and one on the credit opens OpenSky", async ({ page, context }) => {
+    await mockFlightApi(page, { activeCount: 12_840, seenCount: 31_200 });
+    await context.route("https://opensky-network.org/**", (route) => route.fulfill({ body: "" }));
+    await page.goto("/");
+    await waitForMapReady(page);
+    await expect(page.locator(".tracked-chip-row--active")).toContainText("12,840");
+    await page.evaluate(() => {
+      const w = window as unknown as { taps: string[] };
+      w.taps = [];
+      document.addEventListener("click", (e) => {
+        const at = e.target as Element;
+        w.taps.push(at.closest(".tracked-chip-credit") ? "credit" : at.closest(".tracked-chip-rows") ? "counts" : at.className);
+      }, true);
+    });
+    const taps = () => page.evaluate(() => (window as unknown as { taps: string[] }).taps);
+    const cdp = await context.newCDPSession(page);
+    const tap = async (x: number, y: number, radius: number) => {
+      const before = (await taps()).length;
+      await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x, y, radiusX: radius, radiusY: radius }] });
+      await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+      await expect.poll(async () => (await taps()).length).toBe(before + 1);
+      return (await taps())[before];
+    };
+
+    const rows = (await page.locator(".tracked-chip-rows").boundingBox())!;
+    for (const radius of [1, 15]) {
+      for (const up of [1, 4, 8, 12, 20, rows.height - 2]) {
+        const where = `${up} px above the counts' lower edge, ${radius} px finger`;
+        expect(await tap(rows.x + rows.width / 2, rows.y + rows.height - up, radius), where).toBe("counts");
+      }
+    }
+    expect(context.pages()).toHaveLength(1);
+
+    const credit = (await page.locator(".tracked-chip-credit").boundingBox())!;
+    const opened = context.waitForEvent("page");
+    expect(await tap(credit.x + credit.width / 2, credit.y + credit.height / 2, 15)).toBe("credit");
+    await opened;
+  });
+});

@@ -269,7 +269,7 @@ html.standalone .app-shell {
   line-height: 1.1;
 }
 /* Its own strip across the bottom of the chip, below the counts (five taps on
-   those show the viewport readout). The outline goes inside: the chip clips. */
+   those show the viewport readout). */
 .tracked-chip-credit {
   display: flex;
   align-items: center;
@@ -280,8 +280,9 @@ html.standalone .app-shell {
   white-space: nowrap;
   color: var(--color-accent);
 }
-.tracked-chip-credit:focus-visible {
-  outline: 2px solid var(--color-accent);
+/* The general focus ring, but inside: the chip clips, and outside it would cross
+   the counts. Two classes, to win over `.app-shell a:focus-visible`. */
+.tracked-chip .tracked-chip-credit:focus-visible {
   outline-offset: -3px;
 }
 .tracked-chip-dot {

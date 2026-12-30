@@ -30,7 +30,9 @@ export function createTrackedChip({ root, store }: TrackedChipDeps): TrackedChip
         { className: "tracked-chip" },
         h(
           "div",
-          { className: "tracked-chip-counts" },
+          // The click handler does nothing: it makes this a tap target of its own. Without
+          // one, a touch browser moves a tap on the counts to the link below them.
+          { className: "tracked-chip-counts", onClick: () => {} },
           h("span", { className: "tracked-chip-dot", "aria-hidden": "true" }),
           h(
             "div",
