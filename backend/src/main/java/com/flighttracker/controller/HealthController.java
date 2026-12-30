@@ -1,6 +1,7 @@
 package com.flighttracker.controller;
 
 import com.flighttracker.dto.HealthStatus;
+import com.flighttracker.ops.BackupStatusReader;
 import com.flighttracker.service.agent.SweepHealthTracker;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Value;
@@ -28,17 +29,20 @@ public class HealthController {
     private final JdbcTemplate jdbcTemplate;
     private final SweepHealthTracker sweepHealthTracker;
     private final ObjectProvider<BuildProperties> buildProperties;
+    private final BackupStatusReader backupStatus;
     private final long globalSweepIntervalSeconds;
     private final Clock clock;
 
     public HealthController(JdbcTemplate jdbcTemplate,
                              SweepHealthTracker sweepHealthTracker,
                              ObjectProvider<BuildProperties> buildProperties,
+                             BackupStatusReader backupStatus,
                              @Value("${flighttracker.agents.global-sweep-interval-seconds:360}") long globalSweepIntervalSeconds,
                              Clock clock) {
         this.jdbcTemplate = jdbcTemplate;
         this.sweepHealthTracker = sweepHealthTracker;
         this.buildProperties = buildProperties;
+        this.backupStatus = backupStatus;
         this.globalSweepIntervalSeconds = globalSweepIntervalSeconds;
         this.clock = clock;
     }
@@ -67,7 +71,8 @@ public class HealthController {
         String version = (gitSha == null || gitSha.isBlank()) ? "dev" : gitSha;
         Instant lastSweepAt = sweepHealthTracker.lastSweepAt().orElse(null);
         HealthStatus status = new HealthStatus(dbUp ? "UP" : "DOWN", version, dbUp ? "UP" : "DOWN", lastSweepAt,
-                sweepHealthTracker.lastSweepRows(), sweepHealthTracker.consecutiveSkips());
+                sweepHealthTracker.lastSweepRows(), sweepHealthTracker.consecutiveSkips(),
+                backupStatus.times().orElse(null));
         return dbUp ? ResponseEntity.ok(status) : ResponseEntity.status(503).body(status);
     }
 

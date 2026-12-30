@@ -1,5 +1,7 @@
 package com.flighttracker.dto;
 
+import com.fasterxml.jackson.annotation.JsonInclude;
+
 import java.time.Instant;
 
 /**
@@ -18,7 +20,11 @@ import java.time.Instant;
  * data is N minutes old" answerable instead of a lone timestamp that used
  * to move whether or not anything arrived. Additive fields on an
  * additive-only endpoint.
+ *
+ * backups is there only when the server's backup job has left a readable
+ * status file (see BackupStatusReader).
  */
 public record HealthStatus(String status, String version, String db, Instant lastSweepAt,
-                            int lastSweepRows, int skippedSweeps) {
+                            int lastSweepRows, int skippedSweeps,
+                            @JsonInclude(JsonInclude.Include.NON_NULL) BackupTimes backups) {
 }
