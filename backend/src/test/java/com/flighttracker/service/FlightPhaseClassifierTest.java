@@ -95,9 +95,33 @@ class FlightPhaseClassifierTest {
     }
 
     @Test
-    void shown_landedIsOnGroundWhateverTheRate() {
+    void shown_onTheGroundIsOnGroundWhateverTheRate() {
         assertThat(shown(true, 100.0, -3.0, 900.0)).isEqualTo(ON_GROUND);
-        assertThat(shown(false, 0.0, -3.0, 900.0)).isEqualTo(ON_GROUND);
-        assertThat(shown(false, null, -3.0, 900.0)).isEqualTo(ON_GROUND);
+        assertThat(shown(true, null, 6.2, null)).isEqualTo(ON_GROUND);
+    }
+
+    @Test
+    void shown_inTheAirAtOrBelowZeroMetresGoesByTheRateAndTheTrend() {
+        for (double altitude : new double[]{0, -15}) {
+            assertThat(shown(false, altitude, 8.0, null)).isEqualTo(TAKING_OFF);
+            assertThat(shown(false, altitude, -3.0, 900.0)).isEqualTo(LANDING);
+            assertThat(shown(false, altitude, 0.0, 900.0)).isEqualTo(LEVEL);
+            assertThat(shown(false, altitude, -1.5, 200.0)).isEqualTo(LANDING);
+            assertThat(shown(false, altitude, null, 200.0)).isEqualTo(LANDING);
+            assertThat(shown(false, altitude, null, null)).isEqualTo(LEVEL);
+        }
+    }
+
+    @Test
+    void shown_inTheAirWithoutAnAltitudeGoesByTheRate() {
+        assertThat(shown(false, null, 6.2, 900.0)).isEqualTo(CLIMBING);
+        assertThat(shown(false, null, -6.2, null)).isEqualTo(DESCENDING);
+        assertThat(shown(false, null, 1.5, 900.0)).isEqualTo(LEVEL);
+        assertThat(shown(false, null, 0.0, 900.0)).isEqualTo(LEVEL);
+    }
+
+    @Test
+    void shown_inTheAirWithNothingToGoByHasNoPhase() {
+        assertThat(shown(false, null, null, 900.0)).isNull();
     }
 }

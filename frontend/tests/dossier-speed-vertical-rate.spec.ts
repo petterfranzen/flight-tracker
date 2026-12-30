@@ -114,7 +114,8 @@ test.describe("dossier speed and vertical rate", () => {
   // once; altitude and vertical rate are polled for as long as the panel is open.
   test("the phase follows the vertical rate, not the dossier read when the plane was opened", async ({ page }) => {
     const target = LIVE_FIXTURE.find((p) => p.icao24 === "4aad15")!;
-    let report = { altitudeM: 10_843, verticalRateMs: 6.5, flightPhase: "CLIMBING" };
+    let report: { altitudeM: number | null; verticalRateMs: number | null; flightPhase: string | null } =
+      { altitudeM: 10_843, verticalRateMs: 6.5, flightPhase: "CLIMBING" };
     await page.clock.install();
     await mockFlightApi(page);
     await page.route("**/api/aircraft/4aad15", (route) => route.fulfill({ json: { icao24: "4aad15", flightPhase: "CLIMBING" } }));
@@ -137,9 +138,16 @@ test.describe("dossier speed and vertical rate", () => {
 
     report = { altitudeM: 11_438, verticalRateMs: 0, flightPhase: "CRUISING" };
     skippedMs = 75_000; // past the next poll
-    await page.clock.fastForward(skippedMs);
+    await page.clock.fastForward(75_000);
     await expect(value("Vertical rate")).toHaveText("+0.0 m/s");
     await expect(value("Phase")).toHaveText("Cruising");
+
+    // Neither altitude nor rate: no phase, and not the dossier's old one.
+    report = { altitudeM: null, verticalRateMs: null, flightPhase: null };
+    skippedMs = 150_000;
+    await page.clock.fastForward(75_000);
+    await expect(value("Vertical rate")).toHaveText("—");
+    await expect(value("Phase")).toHaveText("—");
   });
 });
 

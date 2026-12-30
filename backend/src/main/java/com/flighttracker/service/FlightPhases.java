@@ -23,9 +23,10 @@ public class FlightPhases {
         this.positionRepository = positionRepository;
     }
 
-    public FlightPhase of(FlightPosition p) {
+    /** Empty when the report has nothing to go by. */
+    public Optional<FlightPhase> of(FlightPosition p) {
         FlightPhase phase = FlightPhaseClassifier.shown(p.onGround(), p.altitudeM(), p.verticalRateMs(), recentAltitude(p));
-        return phase == FlightPhase.LEVEL && isCruising(p) ? FlightPhase.CRUISING : phase;
+        return Optional.ofNullable(phase == FlightPhase.LEVEL && isCruising(p) ? FlightPhase.CRUISING : phase);
     }
 
     private Double recentAltitude(FlightPosition p) {
@@ -35,7 +36,7 @@ public class FlightPhases {
     }
 
     private boolean isCruising(FlightPosition p) {
-        if (p.altitudeM() < FlightPhaseClassifier.MIN_CRUISE_ALTITUDE_M) return false;
+        if (p.altitudeM() == null || p.altitudeM() < FlightPhaseClassifier.MIN_CRUISE_ALTITUDE_M) return false;
         Optional<Double> highest = positionRepository.findCurrentLegTakeoffTime(p.icao24())
                 .flatMap(legStart -> positionRepository.findMaxAltitudeSince(p.icao24(), legStart));
         return highest.isPresent() && FlightPhaseClassifier.isCruise(p.altitudeM(), highest.get());

@@ -326,7 +326,7 @@ class FlightControllerTest {
         FlightPosition position = new FlightPosition("4ca536", "SAS532", Instant.parse("2026-12-30T14:56:08Z"),
                 56.6, 8.2, 11437.62, 256.3, 53.4, 0.0, false, "opensky");
         when(liveStateStore.findLatestPosition("4ca536")).thenReturn(Optional.of(position));
-        when(flightPhases.of(position)).thenReturn(FlightPhase.CRUISING);
+        when(flightPhases.of(position)).thenReturn(Optional.of(FlightPhase.CRUISING));
 
         JsonNode json = new ObjectMapper().valueToTree(controller().liveOne("4ca536").getBody());
 

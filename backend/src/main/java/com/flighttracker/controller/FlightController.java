@@ -136,7 +136,7 @@ public class FlightController {
     public ResponseEntity<LiveFlightPosition> liveOne(@PathVariable String icao24) {
         icao24 = normalizeIcao24(icao24);
         return liveStateStore.findLatestPosition(icao24)
-                .map(p -> ResponseEntity.ok(new LiveFlightPosition(p, flightPhases.of(p))))
+                .map(p -> ResponseEntity.ok(new LiveFlightPosition(p, flightPhases.of(p).orElse(null))))
                 .orElseGet(() -> ResponseEntity.notFound().build());
     }
 

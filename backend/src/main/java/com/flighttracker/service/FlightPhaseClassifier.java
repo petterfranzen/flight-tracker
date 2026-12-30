@@ -46,15 +46,20 @@ public final class FlightPhaseClassifier {
 
     /**
      * The phase to show beside the vertical rate; never CRUISING, which needs the whole flight.
+     * On the ground only when the report says so: one from the air can lack its altitude, and a
+     * pressure altitude is at or below zero on a high-pressure day or near an airport below sea level.
      *
+     * @return null when the report has neither altitude nor vertical rate to go by
      * @param verticalRateMs  reported vertical rate, m/s, or null
      * @param recentAltitudeM an altitude reported a few minutes ago at most, or null when there is none
      */
     static FlightPhase shown(boolean onGround, Double currentAltitudeM, Double verticalRateMs, Double recentAltitudeM) {
-        FlightPhase trend = classify(onGround, currentAltitudeM, recentAltitudeM);
-        if (trend == FlightPhase.ON_GROUND || verticalRateMs == null) return trend;
+        if (onGround) return FlightPhase.ON_GROUND;
+        if (verticalRateMs == null) return currentAltitudeM == null ? null : trend(currentAltitudeM, recentAltitudeM);
         if (Math.abs(verticalRateMs) >= CLEAR_RATE_MS) return vertical(verticalRateMs > 0, currentAltitudeM);
         if (Math.abs(verticalRateMs) <= NEAR_ZERO_RATE_MS) return FlightPhase.LEVEL;
+        if (currentAltitudeM == null) return FlightPhase.LEVEL;
+        FlightPhase trend = trend(currentAltitudeM, recentAltitudeM);
         return trend == vertical(verticalRateMs > 0, currentAltitudeM) ? trend : FlightPhase.LEVEL;
     }
 
@@ -84,6 +89,10 @@ public final class FlightPhaseClassifier {
     public static FlightPhase classify(boolean onGround, Double currentAltitudeM, Double earlierAltitudeM) {
         if (onGround) return FlightPhase.ON_GROUND;
         if (currentAltitudeM == null || currentAltitudeM <= 0) return FlightPhase.ON_GROUND;
+        return trend(currentAltitudeM, earlierAltitudeM);
+    }
+
+    private static FlightPhase trend(double currentAltitudeM, Double earlierAltitudeM) {
         if (earlierAltitudeM == null) return FlightPhase.LEVEL;
 
         double delta = currentAltitudeM - earlierAltitudeM;
@@ -92,8 +101,8 @@ public final class FlightPhaseClassifier {
         return vertical(delta > 0, currentAltitudeM);
     }
 
-    private static FlightPhase vertical(boolean up, double altitudeM) {
-        boolean low = altitudeM < LOW_ALTITUDE_THRESHOLD_M;
+    private static FlightPhase vertical(boolean up, Double altitudeM) {
+        boolean low = altitudeM != null && altitudeM < LOW_ALTITUDE_THRESHOLD_M;
         if (up) return low ? FlightPhase.TAKING_OFF : FlightPhase.CLIMBING;
         return low ? FlightPhase.LANDING : FlightPhase.DESCENDING;
     }
