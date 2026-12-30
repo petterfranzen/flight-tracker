@@ -16,11 +16,13 @@ import com.flighttracker.repository.AirportRepository;
 import com.flighttracker.repository.FlightPositionRepository;
 import com.flighttracker.service.ViewportService;
 import com.flighttracker.service.enrichment.AircraftEnrichmentService;
+import com.flighttracker.service.enrichment.AircraftInfo;
 import com.flighttracker.service.enrichment.Route;
 import com.flighttracker.service.confirmation.ArrivalInfo;
 import com.flighttracker.service.confirmation.Confirmation;
 import com.flighttracker.service.confirmation.ConfirmationStore;
 import com.flighttracker.service.live.LiveAircraft;
+import com.flighttracker.service.live.LiveAircraftInfo;
 import com.flighttracker.service.live.LiveFlightSearch;
 import com.flighttracker.service.live.LiveStateStore;
 import com.flighttracker.service.live.PlaneAllowance;
@@ -32,6 +34,7 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import java.time.Instant;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.function.Function;
@@ -43,6 +46,7 @@ import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
@@ -69,11 +73,13 @@ class FlightControllerTest {
     private AircraftEnrichmentService enrichmentService;
     @Mock
     private AirportRepository airportRepository;
+    @Mock
+    private LiveAircraftInfo aircraftInfo;
     private final ConfirmationStore confirmationStore = new ConfirmationStore(120, 100);
 
     private FlightController controller() {
         return new FlightController(liveStateStore, positionRepository, viewportService, confirmationStore,
-                new LiveFlightSearch(liveStateStore, enrichmentService, airportRepository));
+                new LiveFlightSearch(liveStateStore, enrichmentService, airportRepository, aircraftInfo));
     }
 
     // LiveAircraft has no public constructor test helper of its own (it's a
@@ -104,7 +110,6 @@ class FlightControllerTest {
         List<LiveFlight> result = controller().search("SAS123", "Kalmar");
 
         assertThat(result).extracting(f -> f.position().icao24()).containsExactly("abc123");
-        verify(liveStateStore, never()).searchByCallsign(any(), any(), any(), anyInt());
     }
 
 
@@ -187,20 +192,17 @@ class FlightControllerTest {
     }
 
     @Test
-    void airportBlank_fallsBackToCallsignSearchWithTrimmedQ() {
-        when(liveStateStore.searchByCallsign(eq("SAS"), any(), any(), eq(8))).thenReturn(List.of());
+    void airportBlank_fallsBackToTextSearchWithTrimmedQ() {
+        when(liveStateStore.liveAircraft(any(), any())).thenReturn(List.of(live("abc123", "SAS100"), live("def456", "BAW1")));
 
-        controller().search("  SAS  ", "  ");
-
-        verify(liveStateStore).searchByCallsign(eq("SAS"), any(), any(), eq(8));
-        verify(liveStateStore, never()).liveAircraft(any(), any());
+        assertThat(controller().search("  SAS  ", "  ")).extracting(f -> f.position().icao24()).containsExactly("abc123");
+        verifyNoInteractions(airportRepository);
     }
 
     @Test
     void results_carryTheKnownRoute_withIataCodesAndMissingNamesFromTheAirportTable() throws Exception {
-        when(liveStateStore.searchByCallsign(eq("SAS"), any(), any(), eq(8))).thenReturn(List.of(
-                new FlightPosition("abc123", "SAS100", Instant.now(), 59.0, 18.0, null, null, null, null, false, "opensky"),
-                new FlightPosition("def456", "SAS200", Instant.now(), 59.0, 18.0, null, null, null, null, false, "opensky")));
+        when(liveStateStore.liveAircraft(any(), any())).thenReturn(List.of(live("def456", "SAS200"), live("abc123", "SAS100")));
+        when(aircraftInfo.of(any())).thenReturn(Map.of("abc123", new AircraftInfo("Airbus A320 251N", "SE-ROA", "An owner")));
         when(enrichmentService.knownRoute("abc123", "SAS100"))
                 .thenReturn(Optional.of(route("ESSA", "Stockholm Arlanda", "EGLL", null)));
         when(enrichmentService.knownRoute("def456", "SAS200")).thenReturn(Optional.empty());
@@ -221,6 +223,10 @@ class FlightControllerTest {
         assertThat(known.get("destinationAirportName").asString()).isEqualTo("London Heathrow");
         assertThat(json.get(1).get("icao24").asString()).isEqualTo("def456");
         assertThat(json.get(1).get("originAirport").isNull()).isTrue();
+        assertThat(known.get("registration").asString()).isEqualTo("SE-ROA");
+        assertThat(known.get("model").asString()).isEqualTo("Airbus A320 251N");
+        assertThat(known.get("operator").asString()).isEqualTo("SAS"); // who flies it, by its callsign, not who owns it
+        assertThat(json.get(1).get("registration").isNull()).isTrue();
         verify(enrichmentService, never()).routeFor(any(), any(), any()); // that one calls out
     }
 
@@ -240,12 +246,10 @@ class FlightControllerTest {
     void qWithSpecialCharacters_passedThroughLiterally_noLikeEscapingNeeded() {
         // Now that this is a plain Java substring match rather than a SQL
         // LIKE pattern, a literal %/_/\\ needs no escaping — the exact
-        // trimmed string reaches LiveStateStore.searchByCallsign as-is.
-        when(liveStateStore.searchByCallsign(eq("50%"), any(), any(), eq(8))).thenReturn(List.of());
+        // trimmed string is looked for.
+        when(liveStateStore.liveAircraft(any(), any())).thenReturn(List.of(live("abc123", "SAS50"), live("def456", "X50%Y")));
 
-        controller().search("50%", null);
-
-        verify(liveStateStore).searchByCallsign(eq("50%"), any(), any(), eq(8));
+        assertThat(controller().search("50%", null)).extracting(f -> f.position().icao24()).containsExactly("def456");
     }
 
     @Test

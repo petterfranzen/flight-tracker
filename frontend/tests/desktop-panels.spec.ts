@@ -167,7 +167,7 @@ test("1280x800 with the legend open: the flight number suggestions leave the who
   await page.setViewportSize({ width: 1280, height: 800 });
   await boot(page);
   await page.route("**/api/flights/search*", (route) =>
-    route.fulfill({ json: Array.from({ length: 6 }, (_, i) => ({ ...LIVE_FIXTURE[0], icao24: `4aad1${i}`, callsign: `SAS10${i}` })) }),
+    route.fulfill({ json: Array.from({ length: 6 }, (_, i) => ({ ...LIVE_FIXTURE[0], icao24: `4aad1${i}`, callsign: `SAS10${i}`, operator: "SAS", model: "Airbus A320 251N", registration: `SE-RO${i}` })) }),
   );
   await page.locator(".map-legend-toggle").click();
   await page.locator(".flight-search-input").first().fill("SAS");

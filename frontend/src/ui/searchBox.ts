@@ -28,11 +28,15 @@ export interface SearchBoxConfig {
   /**
    * The input is a form field that also works on its own: the list only
    * suggests. Nothing is preselected (Enter submits the form unless the arrow
-   * keys picked a row), and it is shown only when there is something in it.
+   * keys picked a row), and it is not shown while the first results are on their way.
    */
   suggestOnly?: boolean;
   /** Rows also spell out the airports of the route, on a line of their own. */
   airportNames?: boolean;
+  /** Rows also say what flies: airline, type and registration, on a line of their own (the registration in place of the ICAO24 when there is no route). */
+  aircraft?: boolean;
+  /** What to say when a search found no flight (default "No matching flights"). A `suggestOnly` list then shows it too. */
+  emptyText?: (query: string) => string;
   /** Fewer characters than this are not searched for, and open no list (default 1). */
   minLength?: number;
   /** Whether a flight still answers the text being typed: the others go at once, not when the new results arrive. */
@@ -47,6 +51,9 @@ const ARROW_STEP: ReadonlyMap<string, number> = new Map([
 function resultLabel(p: LiveFlight): string {
   return p.callsign?.trim() || p.icao24.toUpperCase();
 }
+
+/** "Emirates · Airbus A380 861 · A6-EUV", as much of it as is known. */
+export const aircraftText = (...known: (string | null | undefined)[]): string => known.filter(Boolean).join(" · ");
 
 function airportCells(ap: AirportSelection): HTMLElement[] {
   return [h("span", { className: "flight-search-callsign" }, ap.name), h("span", { className: "flight-search-route" }, ap.code)];
@@ -80,6 +87,8 @@ export class SearchBox {
   open = false;
   private results: SearchResult[] = [];
   private loading = false;
+  /** The results answer the text as it stands: not still on their way, and the request did not fail. */
+  private answered = false;
   private activeIndex = -1;
   private requestSeq = 0;
   private debounceTimer: ReturnType<typeof setTimeout> | null = null;
@@ -107,6 +116,7 @@ export class SearchBox {
   reset(): void {
     this.query = "";
     this.results = [];
+    this.answered = false;
     this.open = false;
     this.activeIndex = -1;
   }
@@ -117,6 +127,7 @@ export class SearchBox {
     this.requestSeq++;
     this.left = false;
     this.loading = false;
+    this.answered = false;
     this.results = [];
     this.open = false;
     this.activeIndex = -1;
@@ -135,7 +146,7 @@ export class SearchBox {
 
   /** The list is on screen. */
   get showing(): boolean {
-    return this.open && this.searchable(this.query.trim()) && (!this.config.suggestOnly || this.results.length > 0);
+    return this.open && this.searchable(this.query.trim()) && (!this.config.suggestOnly || this.results.length > 0 || this.answered);
   }
 
   private searchable(trimmed: string): boolean {
@@ -186,6 +197,7 @@ export class SearchBox {
     const seq = ++this.requestSeq;
     this.left = false;
     this.loading = this.searchable(trimmed);
+    this.answered = false;
     if (!this.loading) this.results = [];
     // Rows of the previous text stay until the new ones arrive, as far as they
     // answer the new text too, but none stays picked.
@@ -199,7 +211,10 @@ export class SearchBox {
   private fetchResults(trimmed: string, seq: number): void {
     this.config
       .search(trimmed)
-      .then((list) => this.setResults(seq, list))
+      .then((list) => {
+        this.setResults(seq, list);
+        if (seq === this.requestSeq) this.answered = true;
+      })
       .catch(() => this.setResults(seq, []))
       .finally(() => {
         if (seq === this.requestSeq) this.loading = false;
@@ -258,7 +273,8 @@ export class SearchBox {
   /** What to say when there is no flight to list; an airport row may still stand above it. */
   private statusText(): string | null {
     if (this.results.some(isFlight)) return null;
-    return this.loading ? "Searching…" : "No matching flights";
+    if (this.loading) return "Searching…";
+    return this.config.emptyText?.(this.query.trim()) ?? "No matching flights";
   }
 
   private resultRow(r: SearchResult, i: number): HTMLElement {
@@ -292,11 +308,11 @@ export class SearchBox {
 
   private flightCells(p: LiveFlight): (HTMLElement | null)[] {
     const route = routeCodes(p);
-    const names = this.config.airportNames ? routeNames(p) : null;
+    const details = (this.config.airportNames && routeNames(p)) || (this.config.aircraft && aircraftText(p.operator, p.model, route && p.registration)) || null;
     return [
       h("span", { className: "flight-search-callsign" }, resultLabel(p)),
-      route ? h("span", { className: "flight-search-route" }, route) : h("span", { className: "flight-search-icao" }, p.icao24.toUpperCase()),
-      names ? h("span", { className: "flight-search-airports" }, names) : null,
+      route ? h("span", { className: "flight-search-route" }, route) : h("span", { className: "flight-search-icao" }, ((this.config.aircraft && p.registration) || p.icao24).toUpperCase()),
+      details ? h("span", { className: "flight-search-airports" }, details) : null,
     ];
   }
 }

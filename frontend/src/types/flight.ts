@@ -177,8 +177,13 @@ export interface KnownRoute {
   destinationAirportName: string | null;
 }
 
-/** One search result: the aircraft's position and its known route. */
-export interface LiveFlight extends FlightPosition, KnownRoute {}
+/** One search result: the aircraft's position, its known route and what is known of the aircraft. */
+export interface LiveFlight extends FlightPosition, KnownRoute {
+  registration?: string | null;
+  model?: string | null;
+  /** The airline by its name, or whoever else operates the aircraft. */
+  operator?: string | null;
+}
 
 /**
  * A flight on an airport's sheet. `atAirport`: within a few kilometres of that airport. `landed`: known or
