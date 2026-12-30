@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { getRouteVertices, mockFlightApi, planeTarget, renderedPlanes, setMapView, waitForMapReady, waitForPlanes, withMap } from "./helpers";
+import { flightStatusOf, getRouteVertices, mockFlightApi, planeTarget, renderedPlanes, setMapView, waitForMapReady, waitForPlanes, withMap } from "./helpers";
 import { OPENFREEMAP_TILEJSON } from "./fixtures/basemap";
 import { displayedPosition, GATE_MAX_DISTANCE_M, GATE_STALE_MS, gateDisplay, trailFor, type TrailPoint } from "../src/map/gatePlacement";
 import { gateFromIndex, gateIndexReady, loadGateIndex, nearestGateOrStandFromIndex, nearestStandFromIndex, normalizeGateRef } from "../src/map/gateIndex";
@@ -68,6 +68,7 @@ function atGate(observedAtMs: number, over: Partial<TrackStatus> = {}): TrackSta
     gate: "E5B",
     terminal: "5",
     confirmedAt: iso(observedAtMs + 3 * 60_000),
+    flightStatus: flightStatusOf("AT_GATE", iso(observedAtMs)),
     ...over,
   };
 }
@@ -311,7 +312,7 @@ test.describe("confirmed gate on the map", () => {
     // The last report is 1 h old: the trail would end at the runway end, away from the plane.
     await expect.poll(() => getRouteVertices(page)).toEqual([]);
     // The panel is unchanged: it still says what the provider says, and how old the report is.
-    await expect(page.locator(".details-panel-status")).toContainText("At gate E5B (confirmed");
+    await expect(page.locator(".details-panel-status")).toContainText("Landed · at gate E5B (confirmed");
   });
 
   test("a recent last report: at the gate, trail only through reported positions, in time order, ending at the last report", async ({ page }) => {
@@ -510,7 +511,7 @@ test.describe("gate fly-to respects the user", () => {
     const flown = await flights(page);
 
     release();
-    await expect(page.locator(".details-panel-status")).toContainText("At gate E5B (confirmed");
+    await expect(page.locator(".details-panel-status")).toContainText("Landed · at gate E5B (confirmed");
     await page.waitForTimeout(1_500); // asserting that nothing moves
     expect(await flights(page)).toBe(flown);
     const after = await camera(page);
@@ -565,7 +566,7 @@ test.describe("gate fly-to respects the user", () => {
     const flown = await flights(page);
 
     release();
-    await expect(page.locator(".details-panel-status")).toContainText("At gate E5B (confirmed");
+    await expect(page.locator(".details-panel-status")).toContainText("Landed · at gate E5B (confirmed");
     await page.waitForTimeout(1_500); // asserting that nothing moves
     expect(await flights(page)).toBe(flown);
     const after = await camera(page);

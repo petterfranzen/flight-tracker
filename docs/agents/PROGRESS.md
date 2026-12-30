@@ -179,14 +179,17 @@ UI labels (the dossier status line):
 | state | label |
 |---|---|
 | LIVE | (no status line) |
-| COVERAGE_LOST | `Coverage lost · est. ±1.8 km` (+ ` · landing ~11:03 ESSA 19R` when `landing`) |
+| COVERAGE_LOST | `In the air, last heard 20m ago · est. ±1.8 km` (+ ` · landing ~11:03 ESSA 19R` when `landing`) |
 | LANDED_INFERRED | `Landed 92% (inferred) · ESSA 19R` |
-| ON_GROUND | `On ground (ADS-B)` |
+| ON_GROUND | `On the ground at ARN (ADS-B)` |
 | LANDED_CONFIRMED | `Landed (confirmed · <source>)` |
-| AT_GATE | `At gate B14 (confirmed)` |
+| AT_GATE | `Landed · at gate B14 (confirmed)` |
 
-Two hours after the last report (`DIM_AFTER_MS`) the dossier says
-`Coverage lost` without the estimate, `Last seen at ARN 4h ago` instead of
+The words before the detail are the flight's state, the same as in every other
+place (`flightStateText.ts`, see the README).
+
+Two hours after the last report (`DIM_AFTER_MS`) the dossier leaves out the
+estimate, says `Last seen at ARN 4h ago` instead of
 `Last updated 4h ago`, and leaves out the fields it has no value for.
 
 The frontend fetches the status when a plane is selected and on every

@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { LIVE_FIXTURE, mockFlightApi, mockSignIn, renderedPlanes, searchFlight, waitForMapReady } from "./helpers";
+import { flightStatusOf, LIVE_FIXTURE, mockFlightApi, mockSignIn, renderedPlanes, searchFlight, waitForMapReady } from "./helpers";
 
 // One search panel behind the magnifier: a flight number searches the
 // schedule (the old Watch panel's lookup), each hit can be watched and, once
@@ -25,6 +25,7 @@ const row = (airborne: boolean) => ({
   status: airborne ? "Departed" : "Scheduled",
   icao24: airborne ? plane.icao24 : null,
   airborne,
+  flightStatus: airborne ? flightStatusOf("LIVE", plane.observedAt) : { state: "NOT_LEFT", airport: null, lastHeardAt: null },
 });
 
 test.describe("on a phone", () => {
@@ -90,7 +91,7 @@ test("an airborne schedule result offers Go to, which selects its plane", async 
   await waitForMapReady(page);
 
   const hit = await searchFlight(page, "SK527", "SK527 ARN → LHR");
-  await expect(hit).toContainText("Departed");
+  await expect(hit).toContainText("In the air now");
   await expect(hit.getByRole("button", { name: "Watch", exact: true })).toBeVisible(); // unwatched, and still offers Go to
   await hit.getByRole("button", { name: "Go to" }).click();
 
@@ -109,7 +110,7 @@ test("a plane in the air is never called Scheduled, though the board still says 
   await waitForMapReady(page);
 
   const hit = await searchFlight(page, "SK527", "SK527 ARN → LHR");
-  await expect(hit).toContainText("in the air now");
+  await expect(hit).toContainText("In the air now");
   await expect(hit).not.toContainText("Scheduled");
 
   airborne = false;
@@ -125,7 +126,7 @@ test("a callsign no board lists still finds the live plane", async ({ page }) =>
   await searchFlight(page, "SAS2112");
   const hit = page.locator(".flight-search-hit--live");
   await expect(hit).toContainText("SAS2112");
-  await expect(hit).toContainText("in the air now");
+  await expect(hit).toContainText("In the air now");
   await expect(hit.getByRole("button", { name: "Watch" })).toHaveCount(0);
   await hit.getByRole("button", { name: "Go to" }).click();
 

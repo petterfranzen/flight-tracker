@@ -26,6 +26,8 @@ for (const code of ["ARN", "essa"]) {
         assert.equal(typeof f.landed, "boolean");
         assert.ok("etaMinutes" in f);
         assert.equal(typeof f.due, "boolean");
+        assert.ok(["ON_GROUND", "IN_AIR", "QUIET", "SHOULD_BE_LANDING", "LANDED", "UNKNOWN"].includes(f.flightStatus.state), "it says what the flight is doing");
+        assert.equal(f.flightStatus.lastHeardAt, f.observedAt);
         assert.notEqual(f.originAirport, f.destinationAirport, "a flight back to where it started is not listed");
         assert.ok(ROUTE_FIELDS.every((field) => field in f), "every route field is there");
       }

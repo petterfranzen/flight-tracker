@@ -137,6 +137,15 @@ export interface TrackLanding {
   touchdownAt: string;
 }
 
+/** What a flight is doing, decided by the server (FlightStates.java); the words are in ui/flightStateText.ts. */
+export interface FlightStatus {
+  state: "NOT_LEFT" | "ON_GROUND" | "IN_AIR" | "QUIET" | "SHOULD_BE_LANDING" | "LANDED" | "UNKNOWN";
+  /** Code of the airport the last report was at; null when it was at none. */
+  airport: string | null;
+  /** Null when no aircraft is known for the flight. */
+  lastHeardAt: string | null;
+}
+
 /** GET /api/flights/{icao24}/status — what the tracker believes about an aircraft beyond its last report. */
 export interface TrackStatus {
   icao24: string;
@@ -156,6 +165,7 @@ export interface TrackStatus {
   confirmedAt: string | null;
   /** Code of the airport the last report was at (on the ground or low over it); absent or null when it was at none. */
   lastSeenAirport?: string | null;
+  flightStatus?: FlightStatus | null;
 }
 
 /** Static reference details for one airport — see AirportInfo.java. */
@@ -185,6 +195,7 @@ export interface LiveFlight extends FlightPosition, KnownRoute {
   model?: string | null;
   /** The airline by its name, or whoever else operates the aircraft. */
   operator?: string | null;
+  flightStatus?: FlightStatus | null;
 }
 
 /**
@@ -198,6 +209,7 @@ export interface AirportFlight extends LiveMarker, KnownRoute {
   etaMinutes: number | null;
   /** Nothing heard lately, and by the estimate already at the airport. */
   due: boolean;
+  flightStatus?: FlightStatus | null;
 }
 
 /** The tracked flights to and from one airport, arrivals soonest first and departures nearest first (AirportFlights.java). The lists are capped, the counts are not. */

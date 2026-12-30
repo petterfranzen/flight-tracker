@@ -1,6 +1,8 @@
 import type { AircraftDossier, SelectedPosition, TrackStatus } from "../types/flight";
 import { DIM_AFTER_MS } from "../map/staleness";
 import { formatAltitude, formatSpeed, formatVerticalRate, type Units } from "../units";
+import { flightStateText } from "./flightStateText";
+import { formatAgo } from "./formatAgo";
 import { h, clear } from "./h";
 
 /** Formatting and the status line for dossierPanel.ts: no store, no panel state. */
@@ -9,20 +11,9 @@ import { h, clear } from "./h";
 // jitter.
 export const STALE_POSITION_WARN_MS = 10 * 60_000;
 
-export function formatAgo(observedAtIso: string, nowMs: number): string {
-  const elapsedMs = Math.max(0, nowMs - new Date(observedAtIso).getTime());
-  const seconds = Math.round(elapsedMs / 1000);
-  if (seconds < 5) return "just now";
-  if (seconds < 60) return `${seconds}s ago`;
-  const minutes = Math.round(seconds / 60);
-  if (minutes < 60) return `${minutes}m ago`;
-  const hours = Math.round(minutes / 60);
-  return `${hours}h ago`;
-}
-
-// With a status line shown, the guess at what the silent aircraft is doing is the status's job.
-export function staleSuffix(staleExplanation: string | null | undefined, status: TrackStatus | null): string {
-  if (status && statusLabel(status)) return "";
+// With a status line shown, or "last seen" all there is to say, no guess beside it at what the silent aircraft is doing.
+export function staleSuffix(staleExplanation: string | null | undefined, status: TrackStatus | null, nowMs: number): string {
+  if (status && (status.flightStatus?.state === "UNKNOWN" || statusLabel(status, { nowMs }))) return "";
   return ` — ${staleExplanation ?? "no recent updates"}`;
 }
 
@@ -96,45 +87,56 @@ function creditedProvider(status: TrackStatus): ProviderDisplay | null {
 const landingRunway = (status: TrackStatus): string =>
   status.landing ? [status.landing.airportIcao, status.landing.runway].filter(Boolean).join(" ") : "";
 
-function coverageLostLabel(status: TrackStatus, { longSilent }: LabelOptions): string {
-  // Hours on, the estimate has grown to thousands of km: the last report says more (see writeUpdatedLine).
-  if (longSilent) return "Coverage lost";
-  const estimate = status.estimate ? ` · est. ±${formatRadius(status.estimate.radiusM)}` : "";
-  const landing = status.landing ? ` · landing ~${formatClockTime(status.landing.touchdownAt)} ${landingRunway(status)}` : "";
-  return `Coverage lost${estimate}${landing}`;
-}
-
-function landedInferredLabel(status: TrackStatus): string {
-  const runway = landingRunway(status);
-  const confidence = status.confidence != null ? ` ${Math.round(status.confidence * 100)}%` : "";
-  return `Landed${confidence} (inferred)${runway ? ` · ${runway}` : ""}`;
-}
-
-function atGateLabel(status: TrackStatus, { approximate }: LabelOptions): string {
-  const credit = creditedProvider(status);
-  // A guess is not the gate: say so on the line that names it.
-  const approx = approximate ? " · approx. position" : "";
-  return `At gate${status.gate ? ` ${status.gate}` : ""} (confirmed${credit ? ` · ${credit.name}` : ""}${approx})`;
-}
-
 interface LabelOptions {
+  nowMs: number;
   /** The gate shown is a guess. */
   approximate?: boolean;
   /** Not heard from for hours (isLongSilent). */
   longSilent?: boolean;
 }
 
-const STATUS_LABELS: Partial<Record<TrackStatus["state"], (status: TrackStatus, options: LabelOptions) => string>> = {
-  COVERAGE_LOST: coverageLostLabel,
-  LANDED_INFERRED: landedInferredLabel,
-  ON_GROUND: () => "On ground (ADS-B)",
-  LANDED_CONFIRMED: (status) => `Landed (confirmed · ${providerName(status.source)})`,
-  AT_GATE: atGateLabel,
+/** What the tracker's estimate adds: where the plane may be by now and when it should land. */
+function estimateDetail(status: TrackStatus, { longSilent }: LabelOptions): string {
+  // Hours on, the estimate has grown to thousands of km: the last report says more (see writeUpdatedLine).
+  if (longSilent) return "";
+  const estimate = status.estimate ? ` · est. ±${formatRadius(status.estimate.radiusM)}` : "";
+  const landing = status.landing ? ` · landing ~${formatClockTime(status.landing.touchdownAt)} ${landingRunway(status)}` : "";
+  return `${estimate}${landing}`;
+}
+
+function inferredDetail(status: TrackStatus): string {
+  const runway = landingRunway(status);
+  const confidence = status.confidence != null ? ` ${Math.round(status.confidence * 100)}%` : "";
+  return `${confidence} (inferred)${runway ? ` · ${runway}` : ""}`;
+}
+
+function gateDetail(status: TrackStatus, { approximate }: LabelOptions): string {
+  const credit = creditedProvider(status);
+  // A guess is not the gate: say so on the line that names it.
+  const approx = approximate ? " · approx. position" : "";
+  return ` · at gate${status.gate ? ` ${status.gate}` : ""} (confirmed${credit ? ` · ${credit.name}` : ""}${approx})`;
+}
+
+/** What the panel adds to the shared words, by how the tracker knows. */
+const DETAILS: Record<TrackStatus["state"], (status: TrackStatus, options: LabelOptions) => string> = {
+  LIVE: () => "",
+  COVERAGE_LOST: estimateDetail,
+  LANDED_INFERRED: inferredDetail,
+  ON_GROUND: () => " (ADS-B)",
+  LANDED_CONFIRMED: (status) => ` (confirmed · ${providerName(status.source)})`,
+  AT_GATE: gateDetail,
 };
 
-/** The dossier's status line for an aircraft that is not live; null when there is nothing to say (LIVE). */
-export function statusLabel(status: TrackStatus, options: LabelOptions = {}): string | null {
-  return STATUS_LABELS[status.state]?.(status, options) ?? null;
+/**
+ * The dossier's status line: the words every place uses for this state, then what only the panel knows.
+ * Null for a plane in the air as usual (Phase says it) and for one lost from sight ("Last seen …" says it).
+ */
+export function statusLabel(status: TrackStatus, options: LabelOptions): string | null {
+  const detail = DETAILS[status.state](status, options);
+  const state = status.flightStatus?.state;
+  if (state === "UNKNOWN" || (state === "IN_AIR" && !detail)) return null;
+  const text = flightStateText(status.flightStatus, options.nowMs);
+  return text && text + detail;
 }
 
 /** The label's text with the credited provider's name turned into a link to its site. */
@@ -150,8 +152,8 @@ function creditedContent(text: string, status: TrackStatus): (string | HTMLEleme
   ];
 }
 
-/** The status line's element, or null when there is no status or the aircraft is live. */
-export function statusLine(status: TrackStatus | null, options: LabelOptions = {}): HTMLElement | null {
+/** The status line's element, or null when there is nothing to say. */
+export function statusLine(status: TrackStatus | null, options: LabelOptions): HTMLElement | null {
   const text = status && statusLabel(status, options);
   if (!status || !text) return null;
   return h(
@@ -187,7 +189,7 @@ export function writeUpdatedLine(el: HTMLElement, { observedAt, nowMs, staleExpl
   clear(el);
   const airport = status?.lastSeenAirport ? ` at ${status.lastSeenAirport}` : "";
   const what = isLongSilent(observedAt, nowMs) ? `Last seen${airport}` : "Last updated";
-  el.append(stale ? "⚠ " : "", `${what} ${formatAgo(observedAt, nowMs)}`, stale ? staleSuffix(staleExplanation, status) : "");
+  el.append(stale ? "⚠ " : "", `${what} ${formatAgo(observedAt, nowMs)}`, stale ? staleSuffix(staleExplanation, status, nowMs) : "");
 }
 
 const LANDED_STATES = new Set<TrackStatus["state"]>(["LANDED_INFERRED", "LANDED_CONFIRMED", "AT_GATE"]);
@@ -200,6 +202,8 @@ interface FieldContext {
   stale: boolean;
   longSilent: boolean;
   onGround: boolean;
+  /** By the estimate already at its airport: no ETA left to give. */
+  due: boolean;
   units: Units;
 }
 
@@ -213,7 +217,7 @@ export function fieldContext(pos: SelectedPosition, dossier: AircraftDossier | n
   const landed = status != null && LANDED_STATES.has(status.state);
   const over = landed || (stale && Boolean(pos.onGround));
   const onGround = over || Boolean(pos.onGround) || status?.state === "ON_GROUND";
-  return { pos, dossier, over, stale, longSilent: isLongSilent(pos.observedAt, nowMs), onGround, units };
+  return { pos, dossier, over, stale, longSilent: isLongSilent(pos.observedAt, nowMs), onGround, due: status?.flightStatus?.state === "SHOULD_BE_LANDING", units };
 }
 
 function motion(ctx: FieldContext, text: string | null): string {
@@ -258,7 +262,7 @@ const AIRCRAFT_FIELDS: FieldSpec[] = [
   // climbing vs. descending. Level flight reads "+0.0 m/s", not a bare 0.
   { label: "Vertical rate", value: (ctx) => motion(ctx, orNull(ctx.pos.verticalRateMs, (v) => formatVerticalRate(v, ctx.units))) },
   { label: "Flight time", value: ({ dossier }) => orDash(dossier?.flightMinutes, formatDurationMinutes) },
-  { label: "ETA", value: (ctx) => (ctx.onGround ? "—" : motion(ctx, orNull(ctx.dossier?.etaMinutes, formatDurationMinutes))) },
+  { label: "ETA", value: (ctx) => (ctx.onGround || ctx.due ? "—" : motion(ctx, orNull(ctx.dossier?.etaMinutes, formatDurationMinutes))) },
 ];
 
 function orNull<T>(value: T | null | undefined, format: (v: T) => string): string | null {

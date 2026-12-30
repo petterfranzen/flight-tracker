@@ -2,6 +2,7 @@ import { expect, type Locator, type Page, type Route } from "@playwright/test";
 import { OPENFREEMAP_TILEJSON } from "./fixtures/basemap";
 import type { FavoriteAircraft, FavoriteRoute } from "../src/favorites";
 import type { WatchedFlight } from "../src/watchlist";
+import type { FlightStatus } from "../src/types/flight";
 import type { FlightMap, RenderedAirport, RenderedPlane, RenderedUserLocation, RenderedWatchedAirport } from "../src/map/map";
 import liveFixture from "./fixtures/live.json" with { type: "json" };
 import history4aad15 from "./fixtures/history-4aad15.json" with { type: "json" };
@@ -101,15 +102,16 @@ export async function mockFlightApi(
   // can't be matched against this fixture (it carries no route/airport
   // data) so any non-empty value just returns a single fixed hit — enough
   // to exercise "type, get a result, select it" without needing that data.
+  const withStatus = (p: (typeof LIVE_FIXTURE)[number]) => ({ ...p, flightStatus: flightStatusOf(p.onGround ? "ON_GROUND" : "LIVE", p.observedAt) });
   await page.route("**/api/flights/search*", (route: Route) => {
     const url = new URL(route.request().url());
     const q = url.searchParams.get("q")?.trim();
     const airport = url.searchParams.get("airport")?.trim();
     if (airport) {
-      return route.fulfill({ json: LIVE_FIXTURE.filter((p) => p.icao24 === "4aad15") });
+      return route.fulfill({ json: LIVE_FIXTURE.filter((p) => p.icao24 === "4aad15").map(withStatus) });
     }
     if (q) {
-      return route.fulfill({ json: LIVE_FIXTURE.filter((p) => p.callsign?.startsWith(q)) });
+      return route.fulfill({ json: LIVE_FIXTURE.filter((p) => p.callsign?.startsWith(q)).map(withStatus) });
     }
     return route.fulfill({ json: [] });
   });
@@ -554,6 +556,12 @@ export async function waitForPlanes(page: Page, min = 1, timeout = 10_000): Prom
 async function clickAt(page: Page, x: number, y: number): Promise<void> {
   await page.locator(".boot-screen:not(.boot-screen--hidden)").waitFor({ state: "detached", timeout: 15_000 });
   await page.mouse.click(x, y);
+}
+
+/** What the server says a flight is doing in this tracking state (FlightStates.java decides it from more than that). */
+export function flightStatusOf(state: string, lastHeardAt: string, airport: string | null = null): FlightStatus {
+  const states: Record<string, FlightStatus["state"]> = { LIVE: "IN_AIR", COVERAGE_LOST: "QUIET", ON_GROUND: "ON_GROUND" };
+  return { state: states[state] ?? "LANDED", airport, lastHeardAt };
 }
 
 /** A drawn plane, looked up afresh on every call (it moves, and a selection flies the map to it). */

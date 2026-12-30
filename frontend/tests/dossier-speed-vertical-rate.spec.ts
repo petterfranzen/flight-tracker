@@ -1,5 +1,5 @@
 import { expect, test, type Page, type WebSocketRoute } from "@playwright/test";
-import { clockAtFixtures, findMarkerNear, LIVE_FIXTURE, mockFlightApi, setMapView, waitForMapReady, waitForPlanes } from "./helpers";
+import { flightStatusOf, clockAtFixtures, findMarkerNear, LIVE_FIXTURE, mockFlightApi, setMapView, waitForMapReady, waitForPlanes } from "./helpers";
 
 // The aircraft dossier's Speed and Vertical rate rows (dossierPanel.ts).
 // Selecting from a marker only gives a LiveMarker, which carries neither,
@@ -119,7 +119,7 @@ test.describe("dossier values once the flight is over or the data is stale", () 
     if (state) {
       await page.route("**/api/flights/4d00d9/status", (route) =>
         route.fulfill({
-          json: { icao24: "4d00d9", state, confidence: 0.9, source: "physics", sourceKind: "inferred", lastSeenAt: target.observedAt, lastSeenLat: target.latitude, lastSeenLon: target.longitude, estimate: null, landing: null, gate: null, terminal: null, confirmedAt: null },
+          json: { icao24: "4d00d9", state, confidence: 0.9, source: "physics", sourceKind: "inferred", lastSeenAt: target.observedAt, lastSeenLat: target.latitude, lastSeenLon: target.longitude, estimate: null, landing: null, gate: null, terminal: null, confirmedAt: null, flightStatus: flightStatusOf(state, target.observedAt) },
         }),
       );
     }
