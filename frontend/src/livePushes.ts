@@ -160,8 +160,9 @@ export function createLivePushes(deps: LivePushesDeps): LivePushes {
     }
     pendingWs.clear();
     if (overviewNext) traffic.overviewPlanes = overviewNext; // same ids and order, so overviewIndex still holds
-    if (changed) renderAircraftLayer();
+    // Before the render, which draws the selected plane from the store.
     if (selectedUpdate) applySelectedUpdate(selectedUpdate);
+    if (changed) renderAircraftLayer();
   }
 
   return { onLivePush, clearArrivals };

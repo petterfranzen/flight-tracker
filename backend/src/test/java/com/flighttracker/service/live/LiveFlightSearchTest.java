@@ -40,6 +40,7 @@ class LiveFlightSearchTest {
         when(store.liveAircraft(any(), any())).thenReturn(live);
         when(aircraftInfo.of(any())).thenReturn(info);
         when(enrichment.knownRoute(any(), any())).thenReturn(Optional.empty());
+        when(flightStates.positionOf(any())).thenAnswer(call -> LiveStateStore.toFlightPosition(call.getArgument(0)));
         plane("SAS1", "Airbus A320 251N", "SE-ROA", "Scandinavian Airlines Connect");
         plane("UAE160", "Airbus A380 861", "A6-EUV", "Emirates Airline");
         plane("ASA380", "Boeing 737 990ER", "N423AS", "Alaska Airlines");

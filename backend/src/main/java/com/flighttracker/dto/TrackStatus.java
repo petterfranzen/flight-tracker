@@ -52,6 +52,11 @@ public record TrackStatus(String icao24,
                 estimate, landing, gate, terminal, confirmedAt, status.airport(), status);
     }
 
+    public TrackStatus withoutEstimate() {
+        return new TrackStatus(icao24, state, confidence, source, sourceKind, lastSeenAt, lastSeenLat, lastSeenLon,
+                null, landing, gate, terminal, confirmedAt, lastSeenAirport, flightStatus);
+    }
+
     /** The estimated position; {@code radiusM} is the ~95% horizontal radius, {@code at} when it was computed. */
     public record Estimate(double lat, double lon, double radiusM, Instant at, double landingProbability) { }
 
