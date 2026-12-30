@@ -164,7 +164,13 @@ the bundled Chromium instead (see above).
   runs every suite: frontend `test:e2e`, `test:perf` and `test:scenarios`,
   the backend, and blackbox. `test:e2e` skips the `@perf` and `@scenario`
   tests, but the scenario journeys assert on what the map draws (e.g. cluster
-  icons), so a UI change can leave them red while `test:e2e` is green.
+  icons), so a UI change can leave them red while `test:e2e` is green. The
+  browser tests run in parallel jobs (`frontend-tests (…)`: `test:e2e` in four
+  shards, perf and journeys in a fifth); the `frontend` job is green only when
+  the build and all of them are. A failed shard's traces are its
+  `failed-tests-e2e-N` artifact; repeat it locally with
+  `npm run test:e2e -- --shard=N/4`. `blackbox`, the check `main` requires,
+  always runs and fails at once when an earlier job did not succeed.
 
 ## Pushing, CI and merging
 

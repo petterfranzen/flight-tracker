@@ -37,9 +37,23 @@ async function openMap(page: Page, plane: ReturnType<typeof parked>) {
   await page.locator(".boot-screen:not(.boot-screen--hidden)").waitFor({ state: "detached" });
 }
 
-/** Clicks the map `dx`, `dy` px from Arlanda's dot. */
+/** Clicks the map `dx`, `dy` px from Arlanda's dot, once the map answers there:
+ *  after a jump the dot has its new place a frame before a click can hit it. */
 async function clickNearArlanda(page: Page, dx: number, dy: number) {
-  const dot = (await renderedAirports(page)).find((a) => a.code === "ARN")!;
+  let dot = { x: 0, y: 0 };
+  await expect(async () => {
+    dot = (await renderedAirports(page)).find((a) => a.code === "ARN")!;
+    const hit = await withMap(
+      page,
+      (map, x: number, y: number) => {
+        const box = map.getContainer().getBoundingClientRect();
+        return map.hitAt({ x: x - box.x, y: y - box.y }) !== null;
+      },
+      dot.x,
+      dot.y,
+    );
+    expect(hit).toBe(true);
+  }).toPass({ timeout: 5_000 });
   await page.mouse.click(dot.x + dx, dot.y + dy);
 }
 
