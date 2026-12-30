@@ -220,6 +220,11 @@ flight uses it too, to tell whether the flight is still in the air:
 
 The timetable's status is shown alone only for `NOT_LEFT`; for the others it adds
 what the plane can't tell, such as "Boarding", "Cancelled" or the landing time.
+A landing time that comes while we still count the plane as in the air is given as
+the timetable's: "Should be landing, last heard 4m ago · timetable: landed 14:05".
+A watched flight's landing notice (`VITE_NOTIFY`, off by default) goes by the
+airport the plane is down at: its destination, or another one by name ("landed at
+GOT instead of ARN"), and never the airport it left from or one we can't tell.
 `FlightStatesTest` has the rules as a table, `frontend/tests/flight-state.spec.ts`
 the texts in every place.
 `/api/flights/search` returns the same route fields (null when the route isn't

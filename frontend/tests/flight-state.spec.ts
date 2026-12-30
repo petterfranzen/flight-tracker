@@ -1,6 +1,6 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Locator, type Page } from "@playwright/test";
 import { clickAirport, LIVE_FIXTURE, mockFlightApi, renderedAirports, renderedPlanes, searchFlight, seedWatched, setMapView, waitForMapReady } from "./helpers";
-import { flightStateText } from "../src/ui/flightStateText";
+import { flightStateText, scheduledFlightText } from "../src/ui/flightStateText";
 import type { FlightStatus, TrackState } from "../src/types/flight";
 
 /**
@@ -39,15 +39,21 @@ const TABLE: Case[] = [
 
 const NOT_LEFT: FlightStatus = { state: "NOT_LEFT", airport: null, lastHeardAt: null };
 
+/** With the board at "Landed", 15:31: said beside our own state, and as the timetable's while we have the plane in the air. */
+const BOARD_LANDED = { statusCode: "LAN", status: "Landed", actual: "2026-11-02T14:31:00Z" };
+const JUST_AFTER = Date.parse("2026-11-02T14:40:00Z");
+const landedOnBoard = (c: Case) =>
+  c.state === "LANDED" ? "Landed 15:31" : c.state === "ON_GROUND" ? `${c.text} · landed 15:31` : `${c.text} · timetable: landed 15:31`;
+
 const scheduleRow = (flightStatus: FlightStatus, icao24: string | null) => ({
   flightNumber: "SK527", callsign: "SAS527", direction: "arrivals", airport: "ARN", departureIata: "LHR", arrivalIata: "ARN",
   scheduled: "2026-11-02T14:20:00Z", estimated: null, actual: null, gate: null, terminal: null, statusCode: "SCH", status: "Scheduled",
-  icao24, airborne: flightStatus.state === "IN_AIR" || flightStatus.state === "QUIET" || flightStatus.state === "SHOULD_BE_LANDING", flightStatus,
+  icao24, airborne: flightStatus.state === "IN_AIR" || flightStatus.state === "QUIET" || flightStatus.state === "SHOULD_BE_LANDING" || flightStatus.state === "UNKNOWN", flightStatus,
 });
 
-async function open(page: Page, c: Case, planeKnown = true) {
+async function open(page: Page, c: Case, { planeKnown = true, board = {}, now = Date.now() } = {}) {
   // A few seconds past the whole minute, so the age reads the same all through the test.
-  const lastHeardAt = new Date(Date.now() - c.heard * MIN - 2_000).toISOString();
+  const lastHeardAt = new Date(now - c.heard * MIN - 2_000).toISOString();
   const flightStatus: FlightStatus = { state: c.state, airport: c.airport ?? null, lastHeardAt };
   const plane = {
     ...LIVE_FIXTURE[0], icao24: ICAO, callsign: "SAS527", observedAt: lastHeardAt, latitude: 59.8, longitude: 18.3, state: c.track, onGround: c.state === "ON_GROUND",
@@ -66,7 +72,7 @@ async function open(page: Page, c: Case, planeKnown = true) {
       },
     }),
   );
-  await page.route("**/api/schedule/search*", (r) => r.fulfill({ json: [planeKnown ? scheduleRow(flightStatus, ICAO) : scheduleRow(NOT_LEFT, null)] }));
+  await page.route("**/api/schedule/search*", (r) => r.fulfill({ json: [{ ...(planeKnown ? scheduleRow(flightStatus, ICAO) : scheduleRow(NOT_LEFT, null)), ...board }] }));
   await page.route("**/api/flights/search*", (r) => r.fulfill({ json: [{ ...plane, icao24: LIVE_HIT, callsign: "SAS5270" }] }));
   await page.route("**/api/airports/flights*", (r) =>
     r.fulfill({ json: { departures: [], departureCount: 0, arrivals: [{ ...plane, atAirport: false, landed: c.state === "LANDED", etaMinutes: null, due: c.state === "SHOULD_BE_LANDING" }], arrivalCount: 1 } }),
@@ -124,8 +130,34 @@ for (const c of TABLE) {
   });
 }
 
+test("the timetable's landing time shows beside every state", () => {
+  const now = JUST_AFTER;
+  for (const c of TABLE) {
+    const status: FlightStatus = { state: c.state, airport: c.airport ?? null, lastHeardAt: new Date(now - c.heard * MIN).toISOString() };
+    const row = { ...scheduleRow(status, ICAO), ...BOARD_LANDED, direction: "arrivals" as const };
+    expect(scheduledFlightText(row, row.status, now), c.text).toBe(landedOnBoard(c));
+  }
+});
+
+for (const c of TABLE.filter((x) => x.state === "SHOULD_BE_LANDING" || (x.state === "UNKNOWN" && x.airport))) {
+  test(`${c.state}, and the timetable says landed: the search and the watched list give its time, on a phone too`, async ({ page }) => {
+    await page.setViewportSize({ width: 360, height: 740 });
+    // On the day itself: a flight that landed longer ago has left the watched list.
+    await page.clock.setFixedTime(JUST_AFTER);
+    await open(page, c, { board: BOARD_LANDED, now: JUST_AFTER });
+    await page.locator(".flight-search-fab").click();
+    const says = async (detail: Locator) => {
+      await expect(detail).toHaveText(`arr 15:20 · ${landedOnBoard(c)}`);
+      const box = (await detail.boundingBox())!;
+      expect(box.x + box.width).toBeLessThanOrEqual(360);
+    };
+    await says(page.locator(".flight-search-item .flight-search-detail"));
+    await says((await searchFlight(page, "SK527", "SK527 LHR → ARN")).locator(".flight-search-detail"));
+  });
+}
+
 test("NOT_LEFT: no plane is known, so the timetable speaks", async ({ page }) => {
-  await open(page, TABLE[1], false);
+  await open(page, TABLE[1], { planeKnown: false });
   const hit = await searchFlight(page, "SK527", "SK527 LHR → ARN");
   await expect(hit.locator(".flight-search-detail")).toHaveText("arr 15:20 · Scheduled");
   await expect(hit.getByRole("button", { name: "Go to" })).toHaveCount(0);

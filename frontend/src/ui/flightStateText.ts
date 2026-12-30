@@ -26,12 +26,14 @@ export function flightStateText(status: FlightStatus | null | undefined, nowMs: 
 
 /**
  * A timetable row's status. The board can lag the plane, so once an aircraft is known its state is
- * shown, with what the board adds to it: "Boarding", "Cancelled", the time it landed.
+ * shown, with what the board adds to it: "Boarding", "Cancelled", the time it landed. While we still
+ * count the plane as in the air, that time is given as the timetable's.
  */
 export function scheduledFlightText(f: ScheduledFlight | null, boardStatus: string | null, nowMs: number): string | null {
   const state = flightStateText(f?.flightStatus, nowMs);
   if (state === null) return boardStatus;
-  const landed = f!.airborne ? null : landedText(f);
+  const landed = landedText(f);
+  if (landed && f!.airborne) return `${state} · timetable: ${landed}`;
   if (landed) return f!.flightStatus!.state === "LANDED" ? `L${landed.slice(1)}` : `${state} · ${landed}`;
   const remark = boardRemark(boardStatus);
   return remark ? `${state} · ${remark}` : state;

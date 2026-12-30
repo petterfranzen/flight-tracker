@@ -11,7 +11,7 @@ import { LIVE_FIXTURE, freezeClock, mockFlightApi, seedWatched, waitForMapReady 
 test.setTimeout(120_000);
 
 const plane = LIVE_FIXTURE.find((p) => p.callsign === "SAS2112")!;
-const row = (airborne: boolean) => ({
+const row = (airborne: boolean, onGround = false) => ({
   flightNumber: "SK2112",
   callsign: "SAS2112",
   direction: "arrivals",
@@ -27,6 +27,7 @@ const row = (airborne: boolean) => ({
   status: "Scheduled",
   icao24: plane.icao24,
   airborne,
+  flightStatus: { state: airborne ? "IN_AIR" : onGround ? "ON_GROUND" : "NOT_LEFT", airport: onGround ? "ARN" : null, lastHeardAt: airborne || onGround ? "2026-11-02T10:20:00Z" : null },
 });
 // The 72 h prune keys off the flight date; use today's Swedish date so the
 // test's own notification state survives long enough to assert against.
@@ -219,7 +220,7 @@ test("landing announces once and a reload never repeats it", async ({ page }) =>
   let schedulePolls = 0;
   await page.route("**/api/schedule/search*", (route) => {
     schedulePolls++;
-    return route.fulfill({ json: [row(airborne)] });
+    return route.fulfill({ json: [row(airborne, onGround)] });
   });
   await page.route(`**/api/flights/${plane.icao24}/live*`, (route) => route.fulfill({ json: { ...plane, onGround } }));
   await seedWatched(page, WATCHED);
@@ -268,7 +269,7 @@ test("a flight that landed while the page was closed announces landed once after
   let schedulePolls = 0;
   await page.route("**/api/schedule/search*", (route) => {
     schedulePolls++;
-    return route.fulfill({ json: [row(airborne)] });
+    return route.fulfill({ json: [row(airborne, onGround)] });
   });
   await page.route(`**/api/flights/${plane.icao24}/live*`, (route) => route.fulfill({ json: { ...plane, onGround } }));
   await seedWatched(page, WATCHED);
