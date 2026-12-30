@@ -48,7 +48,7 @@ for (const { name, viewport } of SIZES) {
   test.describe(name, () => {
     test.use({ viewport });
 
-    test("a flight open at the last visit is offered after a reload, and Resume opens it", async ({ page }) => {
+    test("a flight open at the last visit is offered at the next one, and Resume opens it", async ({ page }) => {
       await mockFlightApi(page);
       await mockPlaneNow(page);
       await page.goto("/");
@@ -60,7 +60,7 @@ for (const { name, viewport } of SIZES) {
       // Which plane, its callsign and when: no position.
       expect(Object.keys(JSON.parse((await stored(page, LAST_FLIGHT_KEY))!)).sort()).toEqual(["callsign", "icao24", "savedAt"]);
 
-      await page.reload();
+      await page.goto("/");
       await waitForMapReady(page);
       await expect(banner(page)).toContainText(CALLSIGN);
       await expect(page.locator(".details-panel")).toHaveCount(0); // offered, not opened
@@ -96,7 +96,7 @@ for (const { name, viewport } of SIZES) {
         await expect(value("Vertical rate")).toContainText("-980 ft/min");
       }
 
-      await page.reload();
+      await page.goto("/");
       await waitForMapReady(page);
       await page.getByRole("button", { name: `Resume ${CALLSIGN}` }).click();
       await expect(value("Altitude")).toContainText("32808 ft");
