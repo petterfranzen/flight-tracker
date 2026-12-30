@@ -51,6 +51,8 @@ class FlightStatesTest {
             quiet without a known route                   , false   , 30       , 2000 , 1640      , COVERAGE_LOST    , false, QUIET            , true
             silent for 3 hours over the ocean             , false   , 180      , 5000 , 2840      , COVERAGE_LOST    , true , QUIET            , true
             silent for 3 hours without an estimate        , false   , 180      , 5000 , -         , LIVE             , true , QUIET            , true
+            silent for nearly 12 hours and not due yet    , false   , 719      , 11000, 9000      , COVERAGE_LOST    , true , QUIET            , true
+            silent for 12 hours and not due yet           , false   , 720      , 11000, 9000      , COVERAGE_LOST    , true , QUIET            , false
             silent for 3 hours and due long ago           , false   , 180      , 600  , -         , LIVE             , true , UNKNOWN          , false
             silent for 3 hours without a known route      , false   , 180      , 5000 , -         , COVERAGE_LOST    , false, UNKNOWN          , false
             taxiing                                       , true    , 1        , 1    , -         , ON_GROUND        , true , ON_GROUND        , true

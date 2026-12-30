@@ -226,7 +226,9 @@ heard in the air stays only as `QUIET`: its route is known and it should not hav
 landed yet. 12 hours without a report is the limit for all of them (24 hours on
 the ground). When a plane leaves the map, the estimate of where it is goes too:
 the search still finds it ("Last seen 3h ago"), and it opens, like a favourite, a
-shared link or a panel left open, where it was last heard from. A watched
+shared link with the flight's time in it or a panel left open, where it was last
+heard from. (A link without a time says that an overdue flight isn't being tracked
+now.) A watched
 flight's plane is drawn there too. The next report puts it back, and the time
 without reports is a dashed line in its trail. Zoomed out, where planes are
 grouped, every plane silent for 2 hours is left out.
@@ -254,6 +256,15 @@ customer's code in them (`737 8JP`); those rules are in `AircraftTypes`. The ver
 flight or callsign typed comes first. Airline names and codes are in
 `backend/src/main/resources/airlines.tsv`: add a missing one there. Text that
 can't be a flight number doesn't read the schedule boards.
+
+## Where positions come from
+
+Aircraft positions come from [The OpenSky Network](https://opensky-network.org),
+whose terms ask to be named. Visitors see that, as a link, on the loading screen
+("Aircraft positions: The OpenSky Network") and under the counts at the top right
+("Data: OpenSky"). Both are part of the page itself (`ui/openSkyCredit.ts`), so
+they are there in the installed app and without a connection too. Keep them when
+changing either.
 
 ## Where routes come from
 

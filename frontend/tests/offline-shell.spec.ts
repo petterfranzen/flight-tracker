@@ -95,6 +95,8 @@ test("the app opens without its server, says so, and keeps no answer of the API"
   server.down = true;
   await page.reload();
   await expectAppOpen(page, releaseA);
+  await expect(page.locator(".boot-credit")).toHaveText("Aircraft positions: The OpenSky Network"); // named offline too
+  await expect(page.locator(".tracked-chip-credit")).toHaveText("Data: OpenSky");
   await expect(page.locator(".offline-banner")).toContainText("Can't reach the flight server", { timeout: 15_000 });
 
   await page.goto(`${url}/privacy`);

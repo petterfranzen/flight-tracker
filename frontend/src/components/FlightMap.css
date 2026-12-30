@@ -255,14 +255,34 @@ html.standalone .app-shell {
   top: var(--safe-top);
   right: max(16px, env(safe-area-inset-right, 0px));
   z-index: 500;
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 10px 18px;
+  padding: 5px 0 0;
   background: var(--color-panel);
   border: 1px solid var(--color-panel-border);
   clip-path: polygon(10px 0, 100% 0, 100% 100%, 0 100%, 0 10px);
   box-shadow: 0 4px 16px rgba(0, 0, 0, 0.45);
+}
+.tracked-chip-counts {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 0 18px;
+  line-height: 1.1;
+}
+/* Its own strip across the bottom of the chip, below the counts (five taps on
+   those show the viewport readout). The outline goes inside: the chip clips. */
+.tracked-chip-credit {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 24px;
+  font-size: var(--font-size-min);
+  line-height: 1;
+  white-space: nowrap;
+  color: var(--color-accent);
+}
+.tracked-chip-credit:focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: -3px;
 }
 .tracked-chip-dot {
   width: 8px;
@@ -281,7 +301,7 @@ html.standalone .app-shell {
 .tracked-chip-rows {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 1px;
 }
 .tracked-chip-row {
   display: flex;

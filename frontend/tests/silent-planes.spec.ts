@@ -14,7 +14,8 @@ test.setTimeout(120_000);
 const HOUR = 3_600_000;
 const plane = LIVE_FIXTURE.find((p) => p.icao24 === "4d00d9")!;
 const heardAt = Date.parse(plane.observedAt);
-const ESTIMATE = { latitude: plane.latitude + 0.05, longitude: plane.longitude + 0.03 };
+/** Ahead of it (it heads 220°), as a real guess is: one behind it would be dropped for the last report anyway. */
+const ESTIMATE = { latitude: plane.latitude - 0.05, longitude: plane.longitude - 0.08 };
 const HEARD_AGAIN = { latitude: plane.latitude + 0.12, longitude: plane.longitude + 0.12 };
 
 /** Its last minute as reported, ending at the fixture's position. */

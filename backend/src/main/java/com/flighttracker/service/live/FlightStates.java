@@ -53,8 +53,8 @@ public class FlightStates {
      * The one rule for which live aircraft are still shown as flying: the map and the airport lists
      * both use it. In the air and silent for longer than ACTIVE_TRAFFIC_WINDOW, one stays only while
      * its route is known and says that it is not there yet; most of the others have landed. One that
-     * last reported from the ground is not affected. It only decides among the live aircraft, so
-     * STALE_AIRBORNE_BOUND stays the outer limit. Search, the watched flights and a link still find the others.
+     * last reported from the ground is not affected. STALE_AIRBORNE_BOUND is the outer limit, here
+     * as for the live aircraft. Search, the watched flights and a link still find the others.
      */
     public boolean onMap(LiveAircraft a) {
         Instant now = clock.instant();
@@ -65,7 +65,8 @@ public class FlightStates {
 
     /** @param state its {@link #stateOf} at {@code now} */
     static boolean onMap(LiveAircraft a, State state, Instant now) {
-        return a.onGround() || !longSilent(a, now) || state == State.QUIET;
+        return a.onGround() || !longSilent(a, now)
+                || (state == State.QUIET && a.observedAt().isAfter(now.minus(LiveVisibilityWindows.STALE_AIRBORNE_BOUND)));
     }
 
     /**

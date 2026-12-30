@@ -1,5 +1,6 @@
 import type { AppStore } from "../state/appState";
 import { h } from "./h";
+import { openSkyLink } from "./openSkyCredit";
 import "../components/BootScreen.css";
 
 const STATUS_LINES = [
@@ -55,6 +56,7 @@ function runBootSequence(root: HTMLElement, store: AppStore): () => void {
       statusEl,
       h("div", { className: "boot-bar-track" }, barFill),
       pctEl,
+      h("div", { className: "boot-credit" }, "Aircraft positions: ", openSkyLink("boot-credit-link", "The OpenSky Network")),
     ),
   );
   root.appendChild(screen);

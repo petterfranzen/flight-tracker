@@ -1,0 +1,77 @@
+import { expect, test, type Locator, type Page } from "@playwright/test";
+import { mockFlightApi, waitForMapReady } from "./helpers";
+
+// The OpenSky Network's terms ask to be named: on the loading screen and in
+// the Active/Seen chip. offline-shell.spec.ts has the same without a server.
+
+const SIZES = [
+  { width: 390, height: 844 },
+  { width: 1280, height: 800 },
+];
+
+async function expectOpenSkyLink(link: Locator): Promise<void> {
+  await expect(link).toHaveAttribute("href", "https://opensky-network.org");
+  await expect(link).toHaveAttribute("target", "_blank");
+  await expect(link).toHaveAttribute("rel", "noopener noreferrer");
+}
+
+/** The link itself is what a tap in its middle and near its corners hits. */
+const isHit = (link: Locator) =>
+  link.evaluate((el) => {
+    const b = el.getBoundingClientRect();
+    return [[0.5, 0.5], [0.05, 0.1], [0.95, 0.9]].every(([x, y]) => document.elementFromPoint(b.x + b.width * x, b.y + b.height * y) === el);
+  });
+
+async function chipBox(page: Page) {
+  return (await page.locator(".tracked-chip").boundingBox())!;
+}
+
+for (const size of SIZES) {
+  test(`the loading screen credits The OpenSky Network at ${size.width}x${size.height}`, async ({ page }) => {
+    await page.setViewportSize(size);
+    await mockFlightApi(page);
+    await page.route("**/api/flights/live**", () => {}); // never answers: the screen stays
+    await page.goto("/");
+    await expect(page.locator(".boot-credit")).toHaveText("Aircraft positions: The OpenSky Network");
+    const link = page.locator(".boot-screen:not(.boot-screen--hidden)").getByRole("link", { name: "The OpenSky Network" });
+    await expect(link).toBeInViewport({ ratio: 1 });
+    await expectOpenSkyLink(link);
+    await expect.poll(() => isHit(link)).toBe(true);
+    expect((await link.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+  });
+
+  test(`the Active/Seen chip credits OpenSky, apart from the counts, at ${size.width}x${size.height}`, async ({ page }) => {
+    await page.setViewportSize(size);
+    await mockFlightApi(page, { activeCount: 128_400, seenCount: 312_000 });
+    await page.goto("/");
+    await waitForMapReady(page);
+    await expect(page.locator(".tracked-chip-row--active")).toContainText("128,400");
+    const link = page.locator(".tracked-chip").getByRole("link", { name: "Data: OpenSky" });
+    await expect(link).toBeInViewport({ ratio: 1 });
+    await expectOpenSkyLink(link);
+    await expect.poll(() => isHit(link)).toBe(true);
+    const [chip, credit, counts] = [await chipBox(page), (await link.boundingBox())!, (await page.locator(".tracked-chip-rows").boundingBox())!];
+    expect(credit.y).toBeGreaterThanOrEqual(counts.y + counts.height);
+    expect(credit.width).toBeGreaterThanOrEqual(chip.width - 2); // the whole strip, border aside
+    expect(credit.height).toBeGreaterThanOrEqual(24);
+    expect(chip.height).toBeLessThanOrEqual(66); // as before the credit: no more of the map covered
+  });
+}
+
+test("a new count neither moves the chip nor takes the focus from its link", async ({ page }) => {
+  let active = 12_840;
+  await mockFlightApi(page, { seenCount: 31_200 });
+  await page.route(/\/api\/flights\/live\/count\?active=true/, (route) => route.fulfill({ json: active }));
+  await page.clock.install();
+  await page.goto("/");
+  await waitForMapReady(page);
+  await expect(page.locator(".tracked-chip-row--active")).toContainText("12,840");
+  const link = page.locator(".tracked-chip-credit");
+  await link.focus();
+  const before = await chipBox(page);
+  active = 12_911;
+  await page.clock.runFor(80_000);
+  await expect(page.locator(".tracked-chip-row--active")).toContainText("12,911");
+  await expect(link).toBeFocused();
+  expect(await chipBox(page)).toEqual(before);
+});
