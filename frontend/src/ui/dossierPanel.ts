@@ -318,7 +318,7 @@ function favoriteToggles(store: AppStore, selectedPos: SelectedPosition, route: 
     },
     `${route.favorited ? "★" : "☆"} Favorite route`,
   );
-  const share = shareButton(store, flightLink(selectedPos.callsign, selectedPos.icao24, selectedPos.observedAt), flightName(selectedPos));
+  const share = shareButton(store, () => flightLink(selectedPos.callsign, selectedPos.icao24, Date.now()), flightName(selectedPos));
   return h("div", { className: "details-panel-favorite-toggles" }, aircraftToggle, routeToggle, share);
 }
 
@@ -368,7 +368,7 @@ function renderAirportPanel(store: AppStore): HTMLElement {
     field("Longitude", `${airportDossier.lon.toFixed(4)}°`),
   );
 
-  const share = shareButton(store, airportLink(airportDossier.code), airportDossier.name || airportDossier.code);
+  const share = shareButton(store, () => airportLink(airportDossier.code), airportDossier.name || airportDossier.code);
   return panelShell({
     store,
     kind: "airport",

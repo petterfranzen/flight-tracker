@@ -1,7 +1,7 @@
 import { fetchAircraftDossier, fetchAirportInfo } from "../api/flightApi";
 import { onReachabilityChange } from "../api/reachability";
-import type { FlightLink, Link } from "../selection/link";
-import { findLinkedFlight } from "../selection/linkedFlight";
+import { sharedAtMs, type FlightLink, type Link } from "../selection/link";
+import { findLinkedFlight, findOwnFlight } from "../selection/linkedFlight";
 import type { AppStore } from "../state/appState";
 import type { AirportSelection, LiveMarker } from "../types/flight";
 
@@ -13,10 +13,10 @@ async function findAirport(code: string): Promise<AirportSelection | null> {
 
 const nameOf = (link: Link): string => (link.kind === "airport" ? link.code : (link.flight ?? link.plane!.toUpperCase()));
 
-/** 2026-12-29 as "29 Dec". */
-const dayText = (day: string): string => new Date(day).toLocaleDateString("en-GB", { day: "numeric", month: "short", timeZone: "UTC" });
+/** "29 Dec", as the reader's own clock has it: the day they'd call it. */
+const dayText = (ms: number): string => new Date(ms).toLocaleDateString("en-GB", { day: "numeric", month: "short" });
 
-const overText = ({ flight, day }: FlightLink): string => `This link was for ${flight} on ${dayText(day!)}. It isn't flying any more.`;
+const overText = (link: FlightLink): string => `This link was for ${link.flight} on ${dayText(sharedAtMs(link)!)}. It isn't flying any more.`;
 
 /** Says who flies the linked flight now, by registration once that is known. */
 async function sayFlownBy(store: AppStore, flight: string, icao24: string): Promise<void> {
@@ -26,7 +26,8 @@ async function sayFlownBy(store: AppStore, flight: string, icao24: string): Prom
 }
 
 async function findFlight(store: AppStore, link: FlightLink): Promise<(() => void) | null> {
-  const found = await findLinkedFlight(link, Date.now());
+  const own = store.get("pendingLinkIsOwn") && link.plane !== null;
+  const found = await (own ? findOwnFlight(link) : findLinkedFlight(link, Date.now()));
   if (!found) return null;
   const select = (plane: LiveMarker) => (): void => store.get("selectAircraft")(plane);
   if (found.kind === "over") {
@@ -39,7 +40,7 @@ async function findFlight(store: AppStore, link: FlightLink): Promise<(() => voi
   return () => {
     select(found.plane)();
     // After the selection, which dismisses any notice before it.
-    if (found.landed && link.day) store.set("linkNotice", { text: overText(link) });
+    if (found.landed) store.set("linkNotice", { text: overText(link) });
     if (found.otherPlane) void sayFlownBy(store, link.flight!, found.plane.icao24);
   };
 }

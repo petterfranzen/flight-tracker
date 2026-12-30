@@ -1,5 +1,5 @@
 /**
- * A link to what is open: `/?flight=SAS123&plane=4aad15&day=2026-12-29`, or `/?airport=ARN`.
+ * A link to what is open: `/?flight=SAS123&plane=4aad15&at=2026-12-29T23`, or `/?airport=ARN`.
  * The address bar follows the open panel (ui/panelHistory.ts), opening such an
  * address shows the same (ui/openLink.ts), and the panel's Share button hands
  * it on (ui/share.ts). It names the flight or the airport and nothing else.
@@ -11,15 +11,15 @@ export type Link = FlightLink | AirportLink;
 
 /**
  * `flight`: the callsign, when it is known. `plane`: its ICAO24, which finds it
- * at once. At least one is set. `day`: the UTC day the flight was last heard on
- * when the link was made, as the same callsign flies again another day; null on
- * links from before it was added, and without a callsign.
+ * at once. At least one is set. `at`: the UTC hour the link was made in, as the
+ * same callsign flies again another day (./sharedFlight.ts); null without a
+ * callsign, or when a link doesn't say.
  */
 export interface FlightLink {
   kind: "flight";
   flight: string | null;
   plane: string | null;
-  day: string | null;
+  at: string | null;
 }
 
 export interface AirportLink {
@@ -27,26 +27,31 @@ export interface AirportLink {
   code: string;
 }
 
-const PARAMS = ["flight", "plane", "day", "airport"] as const;
+const PARAMS = ["flight", "plane", "at", "airport"] as const;
 const CALLSIGN = /^[A-Z0-9]{1,8}$/;
 const ICAO24 = /^[0-9a-f]{6}$/;
-const DAY = /^\d{4}-\d{2}-\d{2}$/;
 const AIRPORT_CODE = /^[A-Z0-9-]{2,8}$/;
 
 const matching = (value: string | null | undefined, pattern: RegExp): string | null => (value && pattern.test(value) ? value : null);
 
-/** The UTC day of an instant, as 2026-12-29; null when it isn't one. */
-export function utcDay(instant: string | number): string | null {
-  const ms = new Date(instant).getTime();
-  return Number.isNaN(ms) ? null : new Date(ms).toISOString().slice(0, 10);
+/** The UTC hour of an instant, as 2026-12-29T23. */
+const utcHour = (ms: number): string => new Date(ms).toISOString().slice(0, 13);
+
+/** The start of the hour a link was made in; null when it doesn't say. */
+export const sharedAtMs = ({ at }: FlightLink): number | null => (at ? Date.parse(`${at}:00:00Z`) : null);
+
+/** An hour as a link says it, or null: nonsense, or no such time (31 February). */
+function readHour(value: string | null): number | null {
+  const ms = Date.parse(`${value}:00:00Z`);
+  return !Number.isNaN(ms) && utcHour(ms) === value ? ms : null;
 }
 
-/** `at`: when the flight was last heard, or just its day. */
-export function flightLink(callsign: string | null | undefined, icao24: string | null | undefined, at: string | null | undefined): FlightLink | null {
+/** `sharedAt`: when the link is made. */
+export function flightLink(callsign: string | null | undefined, icao24: string | null | undefined, sharedAt: number | null): FlightLink | null {
   const flight = matching(callsign?.trim().toUpperCase(), CALLSIGN);
   const plane = matching(icao24?.trim().toLowerCase(), ICAO24);
-  const day = flight && at ? utcDay(at) : null;
-  return flight || plane ? { kind: "flight", flight, plane, day } : null;
+  const at = flight && sharedAt !== null ? utcHour(sharedAt) : null;
+  return flight || plane ? { kind: "flight", flight, plane, at } : null;
 }
 
 export function airportLink(airport: string | null | undefined): AirportLink | null {
@@ -57,14 +62,14 @@ export function airportLink(airport: string | null | undefined): AirportLink | n
 /** The link in an address's query, or null when there is none that makes sense. */
 export function readLink(search: string): Link | null {
   const params = new URLSearchParams(search);
-  return airportLink(params.get("airport")) ?? flightLink(params.get("flight"), params.get("plane"), matching(params.get("day"), DAY));
+  return airportLink(params.get("airport")) ?? flightLink(params.get("flight"), params.get("plane"), readHour(params.get("at")));
 }
 
 function linkParams(link: Link | null): Record<(typeof PARAMS)[number], string | null> {
   return {
     flight: link?.kind === "flight" ? link.flight : null,
     plane: link?.kind === "flight" ? link.plane : null,
-    day: link?.kind === "flight" ? link.day : null,
+    at: link?.kind === "flight" ? link.at : null,
     airport: link?.kind === "airport" ? link.code : null,
   };
 }

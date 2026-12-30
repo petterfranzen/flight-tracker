@@ -13,13 +13,14 @@ async function copy(store: AppStore, url: string): Promise<void> {
 
 /**
  * The panel's Share button: the phone's own share sheet, or on a computer a
- * copy of the link. Null where the browser offers neither.
+ * copy of the link. Null where the browser offers neither. `currentLink` is
+ * asked when it is pressed, as a flight's link says when it was shared.
  */
-export function shareButton(store: AppStore, link: Link | null, title: string): HTMLElement | null {
+export function shareButton(store: AppStore, currentLink: () => Link | null, title: string): HTMLElement | null {
   const sheet = isTouchDevice() && typeof navigator.share === "function";
-  if (!link || !(sheet || navigator.clipboard)) return null;
+  if (!currentLink() || !(sheet || navigator.clipboard)) return null;
   const share = (): void => {
-    const url = shareUrl(link);
+    const url = shareUrl(currentLink()!);
     // Asked for in the click itself: the browser refuses the sheet later. A closed sheet rejects too, and needs no word.
     if (sheet) navigator.share({ title, url }).catch(() => {});
     else void copy(store, url);

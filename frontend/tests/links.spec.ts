@@ -10,7 +10,9 @@ const PHONE = { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile:
 const DESKTOP = { viewport: { width: 1280, height: 800 } };
 const PLANE = LIVE_FIXTURE.find((p) => p.icao24 === "4aad15")!;
 const CALLSIGN = PLANE.callsign!.trim();
-const FLIGHT_QUERY = `?flight=${CALLSIGN}&plane=${PLANE.icao24}&day=${PLANE.observedAt.slice(0, 10)}`;
+/** The hour the page's clock stands at (clockAtFixtures), which a link made now carries. */
+const CLOCK_HOUR = "2026-08-30T15";
+const FLIGHT_QUERY = `?flight=${CALLSIGN}&plane=${PLANE.icao24}&at=${CLOCK_HOUR}`;
 const ARN = { icaoCode: "ESSA", iataCode: "ARN", name: "Stockholm Arlanda Airport", municipality: "Stockholm", country: "SE", latitude: 59.6519, longitude: 17.9186 };
 const BEFORE = "/before-the-app";
 
@@ -78,7 +80,7 @@ test.describe("the address follows what is open", () => {
     await expect(title(page)).toHaveText(PLANE.icao24.toUpperCase());
     await expect.poll(() => query(page)).toBe(`?plane=${PLANE.icao24}`);
     callsign = CALLSIGN;
-    await expect.poll(() => query(page), { timeout: 20_000 }).toBe(`?plane=${PLANE.icao24}&flight=${CALLSIGN}&day=${PLANE.observedAt.slice(0, 10)}`);
+    await expect.poll(() => query(page), { timeout: 20_000 }).toBe(`?plane=${PLANE.icao24}&flight=${CALLSIGN}&at=${CLOCK_HOUR}`);
   });
 });
 
@@ -183,15 +185,15 @@ interface Known {
   registration?: string;
   /** Take-off of the current or latest leg; none: never seen in the air. */
   tookOff?: string;
-  flightMinutes?: number | null;
 }
 
 test.describe("a flight's link opened later", () => {
   test.use(DESKTOP);
 
   const DAY = "2026-12-29";
-  const LINK = `/?flight=BAW784&plane=406abc&day=${DAY}`;
-  const OLD_LINK = "/?flight=BAW784&plane=406abc";
+  const LINK = `/?flight=BAW784&plane=406abc&at=${DAY}T14`;
+  const linkAt = (at: string) => `/?flight=BAW784&plane=406abc&at=${at}`;
+  const LINK_WITHOUT_TIME = "/?flight=BAW784&plane=406abc";
   const OVER = "This link was for BAW784 on 29 Dec. It isn't flying any more.";
   const today = (page: Page) => notice(page).getByRole("button", { name: "Show today's BAW784" });
 
@@ -201,6 +203,7 @@ test.describe("a flight's link opened later", () => {
     await page.clock.install({ time: new Date(now) });
     const reports = planes.map((p) => ({
       ...PLANE,
+      altitudeM: 10_000,
       icao24: p.icao24,
       callsign: p.callsign === undefined ? "BAW784" : p.callsign,
       onGround: p.onGround ?? false,
@@ -218,7 +221,7 @@ test.describe("a flight's link opened later", () => {
       );
       await page.route(`**/api/aircraft/${p.icao24}`, (route) =>
         route.fulfill({
-          json: { icao24: p.icao24, registration: p.registration ?? null, legStartAt: tookOff, flightMinutes: p.flightMinutes === undefined ? (tookOff ? 90 : null) : p.flightMinutes },
+          json: { icao24: p.icao24, registration: p.registration ?? null, legStartAt: tookOff, flightMinutes: tookOff ? 90 : null },
         }),
       );
     }
@@ -251,7 +254,7 @@ test.describe("a flight's link opened later", () => {
 
   test("shared at the gate and not yet away: it opens and isn't called over", async ({ page }) => {
     await world(page, `${DAY}T12:00:00Z`, [{ icao24: "406abc", onGround: true }]);
-    await open(page, LINK);
+    await open(page, linkAt(`${DAY}T11`));
     await opened(page, "406abc");
     await expect(notice(page)).toBeHidden();
   });
@@ -274,7 +277,7 @@ test.describe("a flight's link opened later", () => {
     await today(page).click();
     await opened(page, "407def");
     await expect(notice(page)).toBeHidden();
-    expect(new URL(page.url()).searchParams.get("day")).toBe("2026-12-30");
+    expect(new URL(page.url()).searchParams.get("at")).toBe("2026-12-30T10");
   });
 
   test("the next morning, the same plane flying it again: also over, not opened as the shared one", async ({ page }) => {
@@ -292,15 +295,15 @@ test.describe("a flight's link opened later", () => {
     await expect(today(page)).toHaveCount(0);
   });
 
-  test("past midnight and still in the air: the same flight, on the link's day", async ({ page }) => {
-    await world(page, "2026-12-30T02:00:00Z", [{ icao24: "406abc", tookOff: `${DAY}T22:00:00Z`, flightMinutes: 240 }]);
-    await open(page, LINK);
+  test("past midnight and still in the air: the same flight", async ({ page }) => {
+    await world(page, "2026-12-30T02:00:00Z", [{ icao24: "406abc", tookOff: `${DAY}T22:00:00Z`, }]);
+    await open(page, linkAt(`${DAY}T22`));
     await opened(page, "406abc");
     await expect(notice(page)).toBeHidden();
   });
 
   test("a take-off too long ago for one flight is not taken as the shared one", async ({ page }) => {
-    await world(page, "2026-12-31T10:00:00Z", [{ icao24: "406abc", tookOff: `${DAY}T10:00:00Z`, flightMinutes: null }]);
+    await world(page, "2026-12-31T10:00:00Z", [{ icao24: "406abc", tookOff: `${DAY}T10:00:00Z` }]);
     await open(page, LINK);
     await isOver(page);
   });
@@ -336,34 +339,105 @@ test.describe("a flight's link opened later", () => {
   });
 
   test("silent over an ocean for hours: it opens", async ({ page }) => {
-    await world(page, `${DAY}T20:00:00Z`, [{ icao24: "406abc", minutesAgo: 240, state: "COVERAGE_LOST", tookOff: `${DAY}T15:00:00Z` }]);
+    await world(page, `${DAY}T20:00:00Z`, [{ icao24: "406abc", minutesAgo: 240, state: "COVERAGE_LOST", tookOff: `${DAY}T14:00:00Z` }]);
     await open(page, LINK);
     await opened(page, "406abc");
     await expect(notice(page)).toBeHidden();
   });
 
-  test("an old link without a day: the plane flying it opens, named when it is another one", async ({ page }) => {
+  test("a link without a time: the plane flying it opens, named when it is another one", async ({ page }) => {
     await world(page, "2026-12-30T10:00:00Z", [
       { icao24: "406abc", onGround: true, minutesAgo: 1200, tookOff: `${DAY}T12:00:00Z` },
       { icao24: "407def", registration: "G-XWBA", tookOff: "2026-12-30T09:00:00Z" },
     ]);
-    await open(page, OLD_LINK);
+    await open(page, LINK_WITHOUT_TIME);
     await opened(page, "407def");
     await expect(notice(page)).toContainText("BAW784 is now flown by G-XWBA.");
   });
 
-  test("an old link without a day, nobody flying it: not tracked now, and no day is made up", async ({ page }) => {
+  test("a link without a time, nobody flying it: not tracked now, and no time is made up", async ({ page }) => {
     await world(page, "2026-12-30T10:00:00Z", [{ icao24: "406abc", onGround: true, minutesAgo: 1200, tookOff: `${DAY}T12:00:00Z` }]);
-    await open(page, OLD_LINK);
+    await open(page, LINK_WITHOUT_TIME);
     await expect(notice(page)).toContainText("BAW784 isn't being tracked now.");
     await expect(panel(page)).toHaveCount(0);
   });
 
-  test("an old link to a plane without a callsign opens by its address", async ({ page }) => {
+  test("a link without a time to a plane without a callsign opens by its address", async ({ page }) => {
     await world(page, "2026-12-30T10:00:00Z", [{ icao24: "406abc", callsign: null }]);
-    await open(page, OLD_LINK);
+    await open(page, LINK_WITHOUT_TIME);
     await opened(page, "406abc");
     await expect(notice(page)).toBeHidden();
+  });
+
+  test("shared at the gate before midnight, away after it: the same flight", async ({ page }) => {
+    await world(page, "2026-12-30T01:00:00Z", [{ icao24: "406abc", tookOff: "2026-12-30T00:20:00Z" }]);
+    await open(page, linkAt(`${DAY}T23`));
+    await opened(page, "406abc");
+    await expect(notice(page)).toBeHidden();
+  });
+
+  test("a time that doesn't exist is no time: the plane flying it opens", async ({ page }) => {
+    await world(page, "2026-12-30T10:00:00Z", [{ icao24: "406abc", tookOff: "2026-12-30T09:00:00Z" }]);
+    await open(page, linkAt("2026-02-31T10"));
+    await opened(page, "406abc");
+    await expect(notice(page)).toBeHidden();
+  });
+
+  test.describe("in Stockholm", () => {
+    test.use({ timezoneId: "Europe/Stockholm" });
+
+    test("the message names the day the reader would call it", async ({ page }) => {
+      await world(page, "2026-12-30T20:00:00Z", [{ icao24: "406abc", onGround: true, minutesAgo: 900, tookOff: "2026-12-30T00:20:00Z" }]);
+      await open(page, linkAt(`${DAY}T23`));
+      await expect(notice(page)).toContainText("This link was for BAW784 on 30 Dec. It isn't flying any more.");
+    });
+  });
+
+  test.describe("reloading your own page keeps what it had open, with nothing to say", () => {
+    const later: Record<string, { now: string; planes: Known[] }> = {
+      "landed three hours ago": { now: `${DAY}T18:00:00Z`, planes: [{ icao24: "406abc", onGround: true, minutesAgo: 180, tookOff: `${DAY}T13:30:00Z` }] },
+      "silent for 13 hours": { now: "2026-12-30T04:00:00Z", planes: [{ icao24: "406abc", state: "COVERAGE_LOST", minutesAgo: 780, tookOff: `${DAY}T13:30:00Z` }] },
+      "landed, with another plane flying it the next day": {
+        now: "2026-12-30T14:30:00Z",
+        planes: [
+          { icao24: "406abc", onGround: true, minutesAgo: 1200, tookOff: `${DAY}T13:30:00Z` },
+          { icao24: "407def", tookOff: "2026-12-30T13:30:00Z" },
+        ],
+      },
+    };
+    for (const [name, { now, planes }] of Object.entries(later)) {
+      test(name, async ({ page }) => {
+        await world(page, `${DAY}T14:30:00Z`, [{ icao24: "406abc", tookOff: `${DAY}T13:30:00Z` }]);
+        await open(page, LINK);
+        await opened(page, "406abc");
+
+        await world(page, now, planes);
+        // The browser forgets the page's history entry when the address changes
+        // just as a reload starts, so let it first follow the clock.
+        await expect.poll(() => new URL(page.url()).searchParams.get("at")).toBe(now.slice(0, 13));
+        // No answer the first time: the page still knows it is its own the second time.
+        let answers = false;
+        await page.route("**/api/flights/406abc/live*", (route) => (answers ? route.fallback() : route.fulfill({ status: 500 })));
+        await page.reload();
+        await waitForMapReady(page);
+        await expect(notice(page)).toContainText("BAW784 can't be looked up right now.");
+        page.once("framenavigated", () => (answers = true)); // the new page, not this one trying again
+        await page.reload();
+        await waitForMapReady(page);
+        await opened(page, "406abc");
+        await expect(notice(page)).toBeHidden();
+      });
+    }
+
+    test("the same address opened as a link, in a new tab, says it is over", async ({ page, context }) => {
+      await world(page, `${DAY}T14:30:00Z`, [{ icao24: "406abc", tookOff: `${DAY}T13:30:00Z` }]);
+      await open(page, LINK);
+      await opened(page, "406abc");
+      const other = await context.newPage();
+      await world(other, `${DAY}T18:00:00Z`, [{ icao24: "406abc", onGround: true, minutesAgo: 180, tookOff: `${DAY}T13:30:00Z` }]);
+      await open(other, page.url());
+      await isOver(other);
+    });
   });
 
   test.describe("on a phone", () => {
@@ -383,20 +457,34 @@ test.describe("a flight's link opened later", () => {
       expect(await today(page).evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
     });
 
-    test("landed: the message is above the panel, small and expanded", async ({ page }) => {
-      await world(page, `${DAY}T15:00:00Z`, [{ icao24: "406abc", onGround: true, minutesAgo: 5, tookOff: `${DAY}T13:30:00Z` }]);
-      await open(page, LINK);
-      await opened(page, "406abc");
-      await expect(notice(page)).toContainText(OVER);
-      const abovePanel = async (): Promise<void> => {
-        const message = await settledBox(notice(page));
-        expect(message.y).toBeGreaterThanOrEqual(0);
-        expect(message.y + message.height).toBeLessThanOrEqual((await settledBox(panel(page))).y);
-      };
-      await abovePanel();
-      await page.getByRole("button", { name: "Show more" }).click();
-      await abovePanel();
-    });
+    for (const viewport of [PHONE.viewport, { width: 360, height: 640 }]) {
+      test(`landed: the message is above the panel and nothing covers it, small and expanded, at ${viewport.width} px`, async ({ page }) => {
+        await page.setViewportSize(viewport);
+        await world(page, `${DAY}T15:00:00Z`, [{ icao24: "406abc", onGround: true, minutesAgo: 5, tookOff: `${DAY}T13:30:00Z` }]);
+        await open(page, LINK);
+        await opened(page, "406abc");
+        await expect(notice(page)).toContainText(OVER);
+        const abovePanel = async (): Promise<void> => {
+          const message = await settledBox(notice(page));
+          expect(message.y).toBeGreaterThanOrEqual(0);
+          expect(message.y + message.height).toBeLessThanOrEqual((await settledBox(panel(page))).y);
+          const covered = () => notice(page).evaluate((el) => {
+            const { left, top, width, height } = el.getBoundingClientRect();
+            const inset = 4; // the rounded corners aren't the message's
+            return [0, 0.25, 0.5, 0.75, 1].flatMap((x) =>
+              [0, 0.5, 1]
+                .map((y) => document.elementFromPoint(left + inset + x * (width - 2 * inset), top + inset + y * (height - 2 * inset)))
+                .filter((hit) => !el.contains(hit))
+                .map((hit) => hit?.className ?? "off the screen"),
+            );
+          });
+          await expect.poll(covered, "what lies over it, once the loading screen has gone").toEqual([]);
+        };
+        await abovePanel();
+        await page.getByRole("button", { name: "Show more" }).click();
+        await abovePanel();
+      });
+    }
   });
 });
 

@@ -1,14 +1,7 @@
 import type { AppStore } from "../state/appState";
+import { DEPTH, entryDepth, isOwnEntry, OWN } from "../state/historyEntry";
 import { airportLink, flightLink, withLink, type Link } from "../selection/link";
 import { closeTopModal, modalCount, onModalsChange } from "./a11y";
-
-/** On a history entry: how many layers were open above the map when it was made. */
-const DEPTH = "openLayers";
-
-function entryDepth(): number {
-  const depth = (history.state as Record<string, unknown> | null)?.[DEPTH];
-  return typeof depth === "number" ? depth : 0;
-}
 
 /**
  * The browser's (or phone's) Back closes what lies on top instead of leaving
@@ -37,13 +30,19 @@ export function mount(store: AppStore): void {
     const id = store.get("selectedId");
     if (id === null) return store.get("pendingLink");
     const pos = store.get("selectedPos");
-    return pos?.icao24 === id ? flightLink(pos.callsign, id, pos.observedAt) : flightLink(null, id, null);
+    return pos?.icao24 === id ? flightLink(pos.callsign, id, Date.now()) : flightLink(null, id, null);
   }
 
   /** Only when it changed: browsers limit how often a page may do this. */
   function syncAddress(): void {
     const address = withLink(new URL(location.href), openLink());
     if (address !== null) history.replaceState(history.state, "", address);
+  }
+
+  /** Not while a link someone sent is still being looked up, under a drawer: a reload must look it up again. */
+  function markOwn(): void {
+    if (isOwnEntry() || (store.get("pendingLink") !== null && !store.get("pendingLinkIsOwn"))) return;
+    history.replaceState({ ...history.state, [OWN]: true }, "");
   }
 
   /** Modals lie over the panel, so the panel is on top only once they are gone. */
@@ -67,6 +66,7 @@ export function mount(store: AppStore): void {
     queued = false;
     if (goingBack) return;
     const open = layers();
+    if (open > 0) markOwn(); // before the entries above it, which copy it
     for (let depth = entryDepth() + 1; depth <= open; depth++) {
       history.pushState({ ...history.state, [DEPTH]: depth }, "");
     }
