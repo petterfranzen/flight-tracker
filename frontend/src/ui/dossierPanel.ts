@@ -2,12 +2,17 @@ import type { AppStore } from "../state/appState";
 import type { AircraftDossier, AirportFlight, SelectedPosition } from "../types/flight";
 import { isAircraftFavorited, isRouteFavorited } from "../favorites";
 import { h, clear, type Child } from "./h";
+import { flightStateText } from "./flightStateText";
+import { airportLink, flightLink } from "../selection/link";
+import { shareButton } from "./share";
 import { routeCodes } from "./routeText";
 import { closeOnEscape, modalOpen } from "./a11y";
 import {
   aircraftFields,
   field,
   fieldContext,
+  formatDurationMinutes,
+  isLongSilent,
   isStale,
   statusLine,
   writeUpdatedLine,
@@ -18,7 +23,7 @@ export { statusLabel } from "./dossierFormat";
 
 /**
  * Both the aircraft dossier and the airport dossier — mutually exclusive
- * (see main.ts's selectAircraft/selectAirport), same `.details-panel`
+ * (see selection/actions.ts), same `.details-panel`
  * shell (desktop side panel / mobile bottom sheet).
  */
 export function mount(root: HTMLElement, store: AppStore): () => void {
@@ -29,6 +34,8 @@ export function mount(root: HTMLElement, store: AppStore): () => void {
   // every other change (a new selection, dossier arriving, favorites,
   // expand/collapse, …) rebuilds the panel outright.
   let updatedLineEl: HTMLElement | null = null;
+  let stateLineEl: HTMLElement | null = null;
+  let renderedAge = "";
 
   // A polite live region that exists from mount and only ever changes its
   // text (#421): one inserted together with its message is not reliably
@@ -48,11 +55,14 @@ export function mount(root: HTMLElement, store: AppStore): () => void {
     const scrollTop = scroller(host)?.scrollTop ?? 0;
     clear(host);
     updatedLineEl = null;
+    stateLineEl = null;
     const selectedPos = store.get("selectedPos");
     const airportDossier = store.get("airportDossier");
     if (selectedPos) {
       const built = renderAircraftPanel(store);
       updatedLineEl = built.updatedLine;
+      stateLineEl = built.stateLine;
+      renderedAge = ageClass(store.get("selectedPos")!, store.get("nowMs"));
       host.appendChild(built.panel);
     } else if (airportDossier) {
       host.appendChild(renderAirportPanel(store));
@@ -94,13 +104,17 @@ export function mount(root: HTMLElement, store: AppStore): () => void {
     const selectedPos = store.get("selectedPos");
     if (!selectedPos) return;
     const nowMs = store.get("nowMs");
-    const stale = isStale(selectedPos.observedAt, nowMs);
-    // Going stale changes how speed, climb and ETA read, not just this line.
-    if (stale !== updatedLineEl.classList.contains("details-panel-updated--stale")) {
+    // Going stale changes how speed, climb and ETA read, not just this line; hours of silence hides them.
+    if (ageClass(selectedPos, nowMs) !== renderedAge) {
       renderAll();
       return;
     }
     writeUpdatedLine(updatedLineEl, updatedLineInput(store, selectedPos));
+    const line = aircraftStatusLine(store, selectedPos);
+    if (stateLineEl && line && line.textContent !== stateLineEl.textContent) {
+      stateLineEl.replaceWith(line);
+      stateLineEl = line;
+    }
   }
 
   // Escape closes the open dossier. Skips while a modal overlay is open (the
@@ -113,7 +127,7 @@ export function mount(root: HTMLElement, store: AppStore): () => void {
 
   renderAll();
   const unsubscribeStructural = store.subscribeMany(
-    ["selectedPos", "airportDossier", "dossier", "trackStatus", "gateApproximate", "dossierExpanded", "planeOffScreen", "airportInfo", "airportFlights", "favoriteAircraft", "favoriteRoutes", "units"],
+    ["selectedPos", "airportDossier", "dossier", "trackStatus", "gateApproximate", "dossierExpanded", "planeOffScreen", "airportInfo", "airportFlights", "profileState", "favoriteAircraft", "favoriteRoutes", "units"],
     renderAll,
   );
   const unsubscribeNowMs = store.subscribe("nowMs", updateNowMs);
@@ -124,6 +138,12 @@ export function mount(root: HTMLElement, store: AppStore): () => void {
     detachEscape();
     clear(root);
   };
+}
+
+/** Which way the panel's values read for a report this old. */
+function ageClass({ observedAt }: SelectedPosition, nowMs: number): string {
+  if (isLongSilent(observedAt, nowMs)) return "long-silent";
+  return isStale(observedAt, nowMs) ? "stale" : "fresh";
 }
 
 /** The part of the panel that scrolls. */
@@ -197,6 +217,11 @@ function restoreFocus(container: HTMLElement, focus: PanelFocus): void {
   target?.focus({ preventScroll: true });
 }
 
+function aircraftStatusLine(store: AppStore, { observedAt }: SelectedPosition): HTMLElement | null {
+  const nowMs = store.get("nowMs");
+  return statusLine(store.get("trackStatus"), { approximate: store.get("gateApproximate") === true, longSilent: isLongSilent(observedAt, nowMs), nowMs });
+}
+
 function updatedLineInput(store: AppStore, selectedPos: SelectedPosition): UpdatedLineInput {
   return {
     observedAt: selectedPos.observedAt,
@@ -249,6 +274,8 @@ function heading(text: string): HTMLElement {
   return h("h2", { className: "details-panel-title", tabindex: "-1" }, text);
 }
 
+const flightName = (pos: SelectedPosition): string => pos.callsign?.trim() || pos.icao24.toUpperCase();
+
 interface RouteInfo {
   known: boolean;
   favorited: boolean;
@@ -268,8 +295,9 @@ function routeInfo(store: AppStore, dossier: AircraftDossier | null): RouteInfo 
 
 // Says what the two buttons do (and why "route" may be unavailable), since
 // a disabled button with only a hover title is a dead end on a phone.
-function favoriteHint(route: RouteInfo): string {
+function favoriteHint(route: RouteInfo, signedOut: boolean): string {
   if (!route.known) return "Route unknown for this flight, so it can't be favorited yet";
+  if (signedOut) return "Sign in to save favorites";
   return route.favorited
     ? `Saved: ${route.label} shows in Favorites when a flight is live`
     : `Favorite the route to see any live ${route.label} flight in Favorites`;
@@ -284,6 +312,7 @@ function routeLine(route: RouteInfo): HTMLElement | null {
   return h("p", { className: "details-panel-route" }, h("span", { className: "visually-hidden" }, "Route "), route.label);
 }
 
+/** The panel's row of buttons: both favourites, and Share. */
 function favoriteToggles(store: AppStore, selectedPos: SelectedPosition, route: RouteInfo): HTMLElement {
   const aircraftFavorited = isAircraftFavorited(store.get("favoriteAircraft"), selectedPos.icao24);
   const aircraftToggle = h(
@@ -310,19 +339,21 @@ function favoriteToggles(store: AppStore, selectedPos: SelectedPosition, route: 
     },
     `${route.favorited ? "★" : "☆"} Favorite route`,
   );
-  return h("div", { className: "details-panel-favorite-toggles" }, aircraftToggle, routeToggle);
+  const share = shareButton(store, () => flightLink(selectedPos.callsign, selectedPos.icao24, Date.now()), flightName(selectedPos));
+  return h("div", { className: "details-panel-favorite-toggles" }, aircraftToggle, routeToggle, share);
 }
 
-function renderAircraftPanel(store: AppStore): { panel: HTMLElement; updatedLine: HTMLElement } {
+function renderAircraftPanel(store: AppStore): { panel: HTMLElement; updatedLine: HTMLElement; stateLine: HTMLElement | null } {
   const selectedPos = store.get("selectedPos")!;
   const dossier = store.get("dossier");
   const status = store.get("trackStatus");
   const route = routeInfo(store, dossier);
-  const stale = isStale(selectedPos.observedAt, store.get("nowMs"));
+  const nowMs = store.get("nowMs");
 
   const focusButton = store.get("planeOffScreen")
     ? h("button", { type: "button", className: "details-panel-focus-toggle", onClick: () => store.get("requestFocusPlane")() }, "⌖ Focus Plane")
     : null;
+  const stateLine = aircraftStatusLine(store, selectedPos);
   const updatedLine = h("p");
   writeUpdatedLine(updatedLine, updatedLineInput(store, selectedPos));
 
@@ -332,18 +363,18 @@ function renderAircraftPanel(store: AppStore): { panel: HTMLElement; updatedLine
     headingId: "details-panel-heading",
     eyebrow: "Aircraft Details",
     body: [
-      heading(selectedPos.callsign?.trim() || selectedPos.icao24.toUpperCase()),
+      heading(flightName(selectedPos)),
       routeLine(route),
       focusButton,
       favoriteToggles(store, selectedPos, route),
-      h("p", { className: "details-panel-favorite-hint" }, favoriteHint(route)),
+      h("p", { className: "details-panel-favorite-hint" }, favoriteHint(route, store.get("profileState") === "signedOut")),
       h("p", { className: "details-panel-meta details-panel-meta--secondary" }, `ICAO24 ${selectedPos.icao24.toUpperCase()} · last leg traced above`),
       updatedLine,
-      statusLine(status, store.get("gateApproximate") === true),
-      aircraftFields(fieldContext(selectedPos, dossier, status, stale, store.get("units"))),
+      stateLine,
+      aircraftFields(fieldContext(selectedPos, dossier, status, nowMs, store.get("units"))),
     ],
   });
-  return { panel, updatedLine };
+  return { panel, updatedLine, stateLine };
 }
 
 function renderAirportPanel(store: AppStore): HTMLElement {
@@ -359,6 +390,7 @@ function renderAirportPanel(store: AppStore): HTMLElement {
     field("Longitude", `${airportDossier.lon.toFixed(4)}°`),
   );
 
+  const share = shareButton(store, () => airportLink(airportDossier.code), airportDossier.name || airportDossier.code);
   return panelShell({
     store,
     kind: "airport",
@@ -367,6 +399,7 @@ function renderAirportPanel(store: AppStore): HTMLElement {
     body: [
       heading(airportDossier.name || airportDossier.code),
       h("p", { className: "details-panel-meta" }, `${airportInfo?.iataCode || airportDossier.code}${airportInfo?.icaoCode ? ` / ${airportInfo.icaoCode}` : ""}`),
+      share && h("div", { className: "details-panel-favorite-toggles" }, share),
       ...airportFlightLists(store),
       fields,
     ],
@@ -379,9 +412,9 @@ function airportFlightLists(store: AppStore): Child[] {
   if (flights === null) return [h("p", { className: "details-panel-flights-note" }, "Loading flights…")];
   if (flights === "failed") return [h("p", { className: "details-panel-flights-note" }, "Flights can't be shown right now")];
   return [
-    airportFlightList(store, "Departures", flights.departures, flights.departureCount),
     airportFlightList(store, "Arrivals", flights.arrivals, flights.arrivalCount),
-    h("p", { className: "details-panel-flights-note" }, "Flights tracked now with a known route, nearest first. Not the airport's timetable."),
+    airportFlightList(store, "Departures", flights.departures, flights.departureCount),
+    h("p", { className: "details-panel-flights-note" }, "Flights tracked now with a known route. Not the airport's timetable."),
   ];
 }
 
@@ -395,8 +428,16 @@ function airportFlightList(store: AppStore, title: "Departures" | "Arrivals", fl
   );
 }
 
+/** The line under a flight; null for one in the air as usual, whose ETA says enough. */
+function flightNote(f: AirportFlight, nowMs: number): string | null {
+  if (f.flightStatus?.state === "IN_AIR") return null;
+  const state = flightStateText(f.flightStatus, nowMs);
+  return state && f.etaMinutes != null ? `${state} · ETA about ${formatDurationMinutes(f.etaMinutes)}` : state;
+}
+
 function airportFlightRow(store: AppStore, f: AirportFlight): HTMLElement {
-  const ground = f.onGround ? (f.atAirport ? "On the ground here" : "On the ground elsewhere") : null;
+  const note = flightNote(f, Date.now());
+  const eta = note === null && f.etaMinutes != null ? `ETA ${formatDurationMinutes(f.etaMinutes)}` : null;
   return h(
     "li",
     null,
@@ -406,8 +447,10 @@ function airportFlightRow(store: AppStore, f: AirportFlight): HTMLElement {
       h("span", { className: "details-panel-flight-callsign" }, f.callsign?.trim() || f.icao24.toUpperCase()),
       " ",
       h("span", { className: "details-panel-flight-route" }, routeCodes(f)),
-      ground && " ",
-      ground && h("span", { className: "details-panel-flight-ground" }, ground),
+      eta && " ",
+      eta && h("span", { className: "details-panel-flight-eta" }, eta),
+      note && " ",
+      note && h("span", { className: "details-panel-flight-note" }, note),
     ),
   );
 }

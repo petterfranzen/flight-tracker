@@ -107,6 +107,11 @@ export class World {
   }
 
   /** The API's FlightPosition for `a` at `atMs`. */
+  /** Mirrors FlightStates: every plane of this world is up and heard from. */
+  flightStatus(atMs: number) {
+    return { state: "IN_AIR", airport: null, lastHeardAt: new Date(atMs).toISOString() };
+  }
+
   flightPosition(a: SimAircraft, atMs = Date.now()) {
     const p = this.positionAt(a, atMs);
     return {
@@ -173,7 +178,7 @@ export class World {
     };
   }
 
-  /** Mirrors AirportFlightsService: the flights to and from one airport, nearest first, at most 20 of each. */
+  /** Mirrors AirportFlightsService: the flights to and from one airport, the nearest (at one speed, the soonest) first, at most 20 of each. */
   airportFlights(code: string, atMs = Date.now()) {
     const ap = AIRPORTS.find((x) => x.iata === code || x.icao === code);
     if (!ap) return null;
@@ -181,14 +186,14 @@ export class World {
       const p = this.positionAt(a, atMs);
       return Math.hypot(p.lat - ap.lat, (p.lon - ap.lon) * Math.cos((ap.lat * Math.PI) / 180));
     };
-    const list = (flights: SimAircraft[]) =>
+    const list = (flights: SimAircraft[], arriving: boolean) =>
       flights
         .sort((x, y) => distance(x) - distance(y))
         .slice(0, 20)
-        .map((a) => ({ ...this.flightPosition(a, atMs), atAirport: distance(a) < 0.09, ...this.route(a) }));
-    const departures = this.aircraft.filter((a) => a.origin === ap.icao);
-    const arrivals = this.aircraft.filter((a) => a.destination === ap.icao);
-    return { departures: list(departures), departureCount: departures.length, arrivals: list(arrivals), arrivalCount: arrivals.length };
+        .map((a) => ({ ...this.flightPosition(a, atMs), atAirport: distance(a) < 0.09, landed: false, etaMinutes: arriving ? Math.round((distance(a) * 111_195) / 245 / 60) : null, due: false, flightStatus: this.flightStatus(atMs), ...this.route(a) }));
+    const departures = this.aircraft.filter((a) => a.origin === ap.icao && a.destination !== ap.icao);
+    const arrivals = this.aircraft.filter((a) => a.destination === ap.icao && a.origin !== ap.icao);
+    return { departures: list(departures, false), departureCount: departures.length, arrivals: list(arrivals, true), arrivalCount: arrivals.length };
   }
 
   /** Mirrors FlightController.search's airport mode: codes/name/city, then routes. */

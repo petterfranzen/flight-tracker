@@ -12,6 +12,7 @@ import com.flighttracker.service.LiveVisibilityWindows;
 import com.flighttracker.service.ViewportService;
 import com.flighttracker.service.confirmation.ConfirmationStore;
 import com.flighttracker.service.live.ActiveTrafficQuery;
+import com.flighttracker.service.live.FlightStates;
 import com.flighttracker.service.live.LiveFlightSearch;
 import com.flighttracker.service.live.LiveStateStore;
 import com.flighttracker.service.live.PlaneAllowance;
@@ -36,17 +37,20 @@ public class FlightController {
     private final ViewportService viewportService;
     private final ConfirmationStore confirmationStore;
     private final LiveFlightSearch flightSearch;
+    private final FlightStates flightStates;
 
     public FlightController(LiveStateStore liveStateStore,
                              FlightPositionRepository positionRepository,
                              ViewportService viewportService,
                              ConfirmationStore confirmationStore,
-                             LiveFlightSearch flightSearch) {
+                             LiveFlightSearch flightSearch,
+                             FlightStates flightStates) {
         this.liveStateStore = liveStateStore;
         this.positionRepository = positionRepository;
         this.viewportService = viewportService;
         this.confirmationStore = confirmationStore;
         this.flightSearch = flightSearch;
+        this.flightStates = flightStates;
     }
 
     /**
@@ -141,7 +145,8 @@ public class FlightController {
     public ResponseEntity<TrackStatus> status(@PathVariable String icao24) {
         icao24 = normalizeIcao24(icao24);
         return liveStateStore.get(icao24)
-                .map(a -> ResponseEntity.ok(TrackStatus.from(a, confirmationStore.forAircraft(a))))
+                .map(a -> ResponseEntity.ok(TrackStatus.from(a, confirmationStore.forAircraft(a))
+                        .withFlightStatus(flightStates.of(a))))
                 .orElseGet(() -> ResponseEntity.notFound().build());
     }
 
@@ -215,16 +220,17 @@ public class FlightController {
     }
 
     /**
-     * Search-box autocomplete: live aircraft whose callsign matches `q`,
-     * for "type a flight number, zoom to the plane" (see FlightSearch.tsx).
+     * Search-box autocomplete: live aircraft that `q` names by callsign,
+     * flight number, registration, type or airline (see LiveTextQuery).
      * `airport` backs the separate "advanced search" panel's single
      * airport field instead — matches an aircraft whose origin OR
      * destination airport matches (name, IATA code, ICAO code, or city);
      * when given, it takes over from `q` entirely rather than combining
      * with it (the two are presented as distinct search modes in the UI,
-     * not one merged query). See LiveFlightSearch.byCallsign and
+     * not one merged query). See LiveFlightSearch.byText and
      * byAirport for ranking/matching details. Either way each result carries
-     * the route already known for its callsign, if any; nothing calls out.
+     * the route already known for its callsign and what is known of the
+     * aircraft, if anything; nothing calls out.
      *
      * No LIKE-pattern escaping needed any more (a literal `%`/`_`/`\`
      * typed by the user used to need escaping before this reached SQL) —
@@ -248,7 +254,7 @@ public class FlightController {
         // EstimatorAgent's current estimate for that, same as every other
         // reader, so it lands on the same best-current-estimate spot the
         // live view will show it at, not a possibly stale fix.
-        return flightSearch.byCallsign(trimmed, c.staleAirborne(), c.landed());
+        return flightSearch.byText(trimmed, c.staleAirborne(), c.landed());
     }
 
     /**

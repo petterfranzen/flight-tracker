@@ -1,10 +1,16 @@
 import type { AppState } from "./appState";
 import { loadFavoriteAircraft, loadFavoriteRoutes } from "../favorites";
+import { profileState } from "../profile";
+import { readLink } from "../selection/link";
+import { isOwnEntry } from "./historyEntry";
 import { loadUnits } from "../units";
 import { loadWatched } from "../watchlist";
 
 /** The initial shared AppState, before boot() replaces the placeholder actions. */
 export function createInitialState(): AppState {
+  // By what this browser last heard; ui/profileMenu.ts settles it once the server answers.
+  const state = profileState();
+  const lists = state !== "signedOut";
   return {
     zoom: 6,
     trackedCount: 0,
@@ -29,21 +35,25 @@ export function createInitialState(): AppState {
     airportInfo: null,
     airportFlights: null,
 
-    favoriteRoutes: loadFavoriteRoutes(),
-    favoriteAircraft: loadFavoriteAircraft(),
+    profileState: state,
+    favoriteRoutes: lists ? loadFavoriteRoutes() : [],
+    favoriteAircraft: lists ? loadFavoriteAircraft() : [],
 
-    watchedFlights: loadWatched(),
+    watchedFlights: lists ? loadWatched() : [],
     watchedStatus: {},
     watchedDetails: {},
     departureToast: null,
     watchNotice: null,
+    pendingLink: readLink(location.search),
+    pendingLinkIsOwn: isOwnEntry(),
+    linkNotice: null,
 
     // Placeholders — replaced with real closures below once every module
     // they need (map, layers) exists. Never called before that happens:
     // nothing synchronous between here and the store.set() calls below
     // reaches user interaction.
     selectAircraft: () => {},
-    selectAirport: () => {},
+    goToAirport: () => {},
     closeAircraftPanel: () => {},
     closeAirportPanel: () => {},
     toggleDossierExpanded: () => {},
@@ -52,6 +62,7 @@ export function createInitialState(): AppState {
     toggleRouteFavorite: () => {},
     removeFavoriteAircraft: () => {},
     removeFavoriteRoute: () => {},
+    requestSignIn: () => {},
     resumeTracking: () => {},
     dismissResumeDialog: () => {},
 

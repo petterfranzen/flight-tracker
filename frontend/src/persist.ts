@@ -1,7 +1,8 @@
 /**
  * Shared client-side storage for favorites (routes and aircraft, see
- * favorites.ts) and watched flights (watchlist.ts), and for the last map view
- * (ValueStore below). Nothing here reaches the server by itself.
+ * favorites.ts) and watched flights (watchlist.ts), the cache of the signed-in
+ * profile's lists, and for the last map view (ValueStore below). Nothing here
+ * reaches the server by itself; profile.ts does that, through setSaveListener.
  *
  * The lists live in localStorage only. Earlier versions also copied each one
  * into a cookie, but a cookie goes along on every request and lists have no
@@ -41,11 +42,13 @@ function readLocal<T>(key: string): T[] | null {
   }
 }
 
-function writeLocal<T>(key: string, list: T[]): void {
+function writeLocal<T>(key: string, list: T[]): boolean {
   try {
     localStorage.setItem(key, JSON.stringify(list));
+    return true;
   } catch {
     // best-effort — see module comment
+    return false;
   }
 }
 
@@ -102,9 +105,7 @@ export function loadList<T>(key: string): T[] {
 
 /**
  * Told about every saveList with the list's previous and next value. Only
- * profile.ts sets one, and only while signed in (its write-through); with no
- * listener, as for every signed-out visit, saveList does exactly what it did
- * before.
+ * profile.ts sets one, and only while signed in (its write-through).
  */
 export type SaveListener = (key: string, prev: unknown[], next: unknown[]) => void;
 let saveListener: SaveListener | null = null;
@@ -113,12 +114,13 @@ export function setSaveListener(listener: SaveListener | null): void {
   saveListener = listener;
 }
 
-/** Writes a list to localStorage. */
-export function saveList<T>(key: string, list: T[]): void {
+/** Writes a list to localStorage. False when the browser refused it; the old list is then still there. */
+export function saveList<T>(key: string, list: T[]): boolean {
   const listener = saveListener;
   const prev = listener ? (readLocal<T>(key) ?? []) : [];
-  writeLocal(key, list);
+  const stored = writeLocal(key, list);
   listener?.(key, prev, list);
+  return stored;
 }
 
 /**

@@ -41,6 +41,8 @@ export interface WatchFollow {
   startWatchPoll: () => void;
   goToWatched: (w: WatchedFlight) => void;
   goToFlight: (row: ScheduledFlight | null) => void;
+  /** Replace the whole list, when a profile's lists arrive or its session ends. Saves nothing. */
+  setWatched: (list: WatchedFlight[]) => void;
   watchFlight: (w: WatchedFlight) => void;
   unwatchFlight: (w: WatchedFlight) => void;
   dismissDepartureToast: () => void;
@@ -277,13 +279,13 @@ export function createWatchFollow({ store, positions, renderAircraftLayer, selec
     void pollWatched();
   }
 
-  /** Select the watched flight's plane and fly the map to it. No-op until it is airborne. */
+  /** Select the watched flight's plane and fly the map to it. No-op until its plane is known. */
   function goToWatched(w: WatchedFlight): void {
     goToFlight(store.get("watchedStatus")[watchKey(w)] ?? null);
   }
 
   function goToFlight(row: ScheduledFlight | null): void {
-    if (!row?.airborne || !row.icao24) return;
+    if (!row?.icao24) return;
     const icao24 = row.icao24;
     const known = watchedLive.get(icao24) ?? positions().get(icao24);
     if (known) {
@@ -304,7 +306,24 @@ export function createWatchFollow({ store, positions, renderAircraftLayer, selec
       .catch(() => {});
   }
 
+  function setWatched(list: WatchedFlight[]): void {
+    const keys = (l: WatchedFlight[]) => l.map(watchKey).sort().join();
+    const same = keys(list) === keys(store.get("watchedFlights"));
+    store.set("watchedFlights", list);
+    if (same) return;
+    ++watchGen; // an in-flight poll is for the old list
+    if (list.length > 0) return void pollWatched();
+    watchedAirborne.clear();
+    watchedLive.clear();
+    store.set("watchedStatus", {});
+    store.set("watchedDetails", {});
+    dismissDepartureToast();
+    dismissWatchNotice();
+    renderAircraftLayer();
+  }
+
   function watchFlight(w: WatchedFlight): void {
+    if (store.get("profileState") === "signedOut") return store.get("requestSignIn")();
     const list = store.get("watchedFlights");
     if (list.some((x) => watchKey(x) === watchKey(w))) return;
     const next = [...list, w];
@@ -340,6 +359,7 @@ export function createWatchFollow({ store, positions, renderAircraftLayer, selec
     startWatchPoll,
     goToWatched,
     goToFlight,
+    setWatched,
     watchFlight,
     unwatchFlight,
     dismissDepartureToast,

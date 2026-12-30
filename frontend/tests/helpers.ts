@@ -1,5 +1,8 @@
 import { expect, type Locator, type Page, type Route } from "@playwright/test";
 import { OPENFREEMAP_TILEJSON } from "./fixtures/basemap";
+import type { FavoriteAircraft, FavoriteRoute } from "../src/favorites";
+import type { WatchedFlight } from "../src/watchlist";
+import type { FlightStatus } from "../src/types/flight";
 import type { FlightMap, RenderedAirport, RenderedPlane, RenderedUserLocation, RenderedWatchedAirport } from "../src/map/map";
 import liveFixture from "./fixtures/live.json" with { type: "json" };
 import history4aad15 from "./fixtures/history-4aad15.json" with { type: "json" };
@@ -99,15 +102,16 @@ export async function mockFlightApi(
   // can't be matched against this fixture (it carries no route/airport
   // data) so any non-empty value just returns a single fixed hit — enough
   // to exercise "type, get a result, select it" without needing that data.
+  const withStatus = (p: (typeof LIVE_FIXTURE)[number]) => ({ ...p, flightStatus: flightStatusOf(p.onGround ? "ON_GROUND" : "LIVE", p.observedAt) });
   await page.route("**/api/flights/search*", (route: Route) => {
     const url = new URL(route.request().url());
     const q = url.searchParams.get("q")?.trim();
     const airport = url.searchParams.get("airport")?.trim();
     if (airport) {
-      return route.fulfill({ json: LIVE_FIXTURE.filter((p) => p.icao24 === "4aad15") });
+      return route.fulfill({ json: LIVE_FIXTURE.filter((p) => p.icao24 === "4aad15").map(withStatus) });
     }
     if (q) {
-      return route.fulfill({ json: LIVE_FIXTURE.filter((p) => p.callsign?.startsWith(q)) });
+      return route.fulfill({ json: LIVE_FIXTURE.filter((p) => p.callsign?.startsWith(q)).map(withStatus) });
     }
     return route.fulfill({ json: [] });
   });
@@ -131,9 +135,9 @@ export async function mockFlightApi(
   // The window is closed (above), so page load reopens it. Unmocked, this went
   // to the dev server's proxy and logged a connection error on every test.
   await page.route("**/api/agents/restart", (route: Route) => route.fulfill({ json: { active: true, secondsRemaining: 300 } }));
-  // Sign-in as production has it today: the profile flag is off, so no sign-in
-  // UI renders. profile-menu.spec.ts routes it again to turn it on.
-  await page.route("**/api/auth/providers", (route: Route) => route.fulfill({ json: { enabled: false } }));
+  // Sign-in is off: nothing about it shows, and favourites and watched flights
+  // are kept in the browser, unless the test calls mockSignIn (before or after this).
+  await routeProviders(page);
 
   // Accept the WebSocket connection so subscribeLiveFeed doesn't error, but
   // never send anything — these tests exercise the REST paths (initial
@@ -270,6 +274,16 @@ export async function freezeClock(page: Page): Promise<void> {
 }
 
 /**
+ * Starts the page's clock 20 minutes after LIVE_FIXTURE was captured: its
+ * reports are stale, but not from hours ago, when the dossier drops most of its
+ * values (dossierFormat.ts isLongSilent). Time flows as usual. Call it before goto.
+ */
+export async function clockAtFixtures(page: Page): Promise<void> {
+  const captured = Math.max(...LIVE_FIXTURE.map((p) => Date.parse(p.observedAt)));
+  await page.clock.install({ time: captured + 20 * 60_000 });
+}
+
+/**
  * An element's box once it has stopped changing: two reads 100 ms apart that
  * agree. A panel that is re-rendering reads null for a moment, and one that is
  * still animating reads a box that is about to change.
@@ -312,12 +326,10 @@ export type PagePlane = RenderedPlane;
  * in page pixels: what a user sees, not what the app holds in memory.
  */
 export async function renderedPlanes(page: Page): Promise<PagePlane[]> {
-  return retryMidUpdate(page, () =>
-    withMap(page, (map) => {
-      const rect = map.getContainer().getBoundingClientRect();
-      return map.renderedPlanes().map((p) => ({ ...p, x: p.x + rect.x, y: p.y + rect.y }));
-    }),
-  );
+  return readDrawn(page, (map) => {
+    const rect = map.getContainer().getBoundingClientRect();
+    return map.renderedPlanes().map((p) => ({ ...p, x: p.x + rect.x, y: p.y + rect.y }));
+  });
 }
 
 /**
@@ -331,17 +343,37 @@ export async function declutterSpacing(page: Page): Promise<{ box: number; key: 
 }
 
 /**
+ * Reads what the map drew (`fn` as for withMap), once the map has its
+ * container's size. On a phone the sheet opening or closing resizes it, and
+ * the map follows a moment late: a position read before that is out of date
+ * by the time it is clicked. Size and positions come from one call, because
+ * on a busy machine every extra one is slow. After 2 s it reads anyway: under
+ * freezeClock the map may never catch up.
+ *
  * MapLibre's feature query can throw while a source update is half applied
  * ("feature index out of bounds"): ask again a moment later.
  */
-async function retryMidUpdate<T>(page: Page, read: () => Promise<T>): Promise<T> {
-  for (let attempt = 1; ; attempt++) {
+async function readDrawn<T>(page: Page, fn: (map: FlightMap) => T): Promise<T> {
+  const giveUp = Date.now() + 2_000;
+  for (let throws = 0; ; ) {
     try {
-      return await read();
+      const read = await withMap(
+        page,
+        (map, fnStr, evenIfResizing) => {
+          const box = map.getContainer();
+          const canvas = map.gl.getCanvas();
+          const fits = Math.abs(canvas.clientHeight - box.clientHeight) <= 1 && Math.abs(canvas.clientWidth - box.clientWidth) <= 1;
+          // eslint-disable-next-line no-eval
+          return fits || evenIfResizing ? { drawn: eval(`(${fnStr})`)(map) as unknown } : null;
+        },
+        fn.toString(),
+        Date.now() >= giveUp,
+      );
+      if (read) return read.drawn as T;
     } catch (e) {
-      if (attempt >= 5 || !String(e).includes("feature index out of bounds")) throw e;
-      await page.waitForTimeout(50);
+      if (++throws >= 5 || !String(e).includes("feature index out of bounds")) throw e;
     }
+    await page.waitForTimeout(50);
   }
 }
 
@@ -379,33 +411,126 @@ export async function planeLayerPositions(page: Page): Promise<{ icao24: string;
 }
 
 export async function renderedAirports(page: Page): Promise<RenderedAirport[]> {
-  return retryMidUpdate(page, () =>
-    withMap(page, (map) => {
-      const rect = map.getContainer().getBoundingClientRect();
-      return map.renderedAirports().map((a) => ({ ...a, x: a.x + rect.x, y: a.y + rect.y }));
-    }),
-  );
+  return readDrawn(page, (map) => {
+    const rect = map.getContainer().getBoundingClientRect();
+    return map.renderedAirports().map((a) => ({ ...a, x: a.x + rect.x, y: a.y + rect.y }));
+  });
 }
 
 /** Every watched, not-yet-airborne flight's origin airport the map drew (ui/watchedAirports.ts), x/y in page pixels. */
 export async function renderedWatchedAirports(page: Page): Promise<RenderedWatchedAirport[]> {
-  return retryMidUpdate(page, () =>
-    withMap(page, (map) => {
-      const rect = map.getContainer().getBoundingClientRect();
-      return map.renderedWatchedAirports().map((a) => ({ ...a, x: a.x + rect.x, y: a.y + rect.y }));
-    }),
-  );
+  return readDrawn(page, (map) => {
+    const rect = map.getContainer().getBoundingClientRect();
+    return map.renderedWatchedAirports().map((a) => ({ ...a, x: a.x + rect.x, y: a.y + rect.y }));
+  });
 }
 
-/** Puts a watched list in localStorage before the app loads (tests/…: the watch list is browser-local, like favorites). */
-export async function seedWatched(page: Page, list: unknown[]): Promise<void> {
-  await page.addInitScript((l: unknown[]) => {
+/** What the mocked server knows about a page's profile (mockSignIn), keyed like the app's own item keys. */
+export interface MockProfile {
+  signedIn: boolean;
+  /** The account's tag. Another one, with other lists, is another person signing in. */
+  account: string;
+  /** The sign-in providers the server offers; none is sign-in switched off. */
+  offered: string[];
+  /** The server is failing: providers and profile answer 503. */
+  down: boolean;
+  favorites: Map<string, { kind: string; itemKey: string; data: unknown }>;
+  watched: Map<string, { flightNumber: string; flightDate: string; airport: string; label: string | null }>;
+}
+
+const profiles = new WeakMap<Page, MockProfile>();
+
+/** GET /api/auth/providers: off, unless mockSignIn has switched sign-in on for this page. */
+async function routeProviders(page: Page): Promise<void> {
+  await page.route("**/api/auth/providers", (route: Route) => {
+    const profile = profiles.get(page);
+    if (profile?.down) return route.fulfill({ status: 503 });
+    return route.fulfill({ json: profile?.offered.length ? { enabled: true, providers: profile.offered } : { enabled: false } });
+  });
+}
+
+/** Lists in the shape the app stores them (src/favorites.ts, src/watchlist.ts). */
+export interface ProfileLists {
+  aircraft?: FavoriteAircraft[];
+  routes?: FavoriteRoute[];
+  watched?: WatchedFlight[];
+}
+
+const watchedItem = (w: WatchedFlight) => ({ flightNumber: w.flightNumber, flightDate: w.date, airport: w.airport, label: w.label });
+
+/**
+ * Sign-in switched on, with the profile API mocked over lists it really keeps,
+ * so they survive a reload as they do on the server. By default the visitor is
+ * signed in and has been here before: the session is known and `lists` are
+ * cached in the browser. Signed out (`signedIn: false`), `lists` are what the
+ * browser saved while sign-in was off. Call before page.goto; calling it
+ * again adds lists.
+ */
+export async function mockSignIn(page: Page, lists: ProfileLists = {}, signedIn = true): Promise<MockProfile> {
+  const known = profiles.get(page);
+  const profile: MockProfile = known ?? { signedIn, account: "tag-a", offered: ["google", "github"], down: false, favorites: new Map(), watched: new Map() };
+  const addFavorite = (f: { kind: string; itemKey: string; data: unknown }) => profile.favorites.set(`${f.kind}|${f.itemKey}`, f);
+  const addWatched = (w: ReturnType<typeof watchedItem>) => profile.watched.set(`${w.flightNumber}|${w.flightDate}|${w.airport}`, w);
+  if (signedIn) {
+    for (const a of lists.aircraft ?? []) addFavorite({ kind: "aircraft", itemKey: a.icao24, data: a });
+    for (const r of lists.routes ?? []) addFavorite({ kind: "route", itemKey: [r.origin, r.destination].sort().join("|"), data: r });
+    for (const w of lists.watched ?? []) addWatched(watchedItem(w));
+  }
+  const stored: Record<string, string> = {};
+  if (signedIn) Object.assign(stored, { "flighttracker:profileSession": "google", "flighttracker:profileAccount": "tag-a", "flighttracker:signInOffered": "google,github" });
+  if (lists.aircraft) stored["flighttracker:favoriteAircraft"] = JSON.stringify(lists.aircraft);
+  if (lists.routes) stored["flighttracker:favoriteRoutes"] = JSON.stringify(lists.routes);
+  if (lists.watched) stored["flighttracker:watchedFlights"] = JSON.stringify(lists.watched);
+  await page.addInitScript((entries: Record<string, string>) => {
     try {
-      localStorage.setItem("flighttracker:watchedFlights", JSON.stringify(l));
+      for (const [key, value] of Object.entries(entries)) {
+        // The first load only: after it the app owns them.
+        if (sessionStorage.getItem(`seeded:${key}`)) continue;
+        sessionStorage.setItem(`seeded:${key}`, "1");
+        localStorage.setItem(key, value);
+      }
     } catch {
       // best-effort, like the app
     }
-  }, list);
+  }, stored);
+  if (known) return profile;
+
+  profiles.set(page, profile);
+  await routeProviders(page);
+  const snapshot = () => ({ provider: "google", account: profile.account, favorites: [...profile.favorites.values()], watched: [...profile.watched.values()] });
+  await page.route(/\/api\/(profile|auth\/logout)/, (route: Route) => {
+    if (profile.down) return route.fulfill({ status: 503 });
+    if (!profile.signedIn) return route.fulfill({ status: 401 });
+    const request = route.request();
+    const method = request.method();
+    const { pathname, searchParams: q } = new URL(request.url());
+    const meantFor = request.headers()["x-profile-account"];
+    if (meantFor && meantFor !== profile.account) return route.fulfill({ status: 412 });
+    if (pathname === "/api/auth/logout" || (pathname === "/api/profile" && method === "DELETE")) {
+      profile.signedIn = false;
+      return route.fulfill({ status: 204 });
+    }
+    if (pathname === "/api/profile/merge") {
+      const body = request.postDataJSON();
+      body.favorites.forEach(addFavorite);
+      body.watched.forEach(addWatched);
+    } else if (pathname === "/api/profile/favorite") {
+      if (method === "PUT") addFavorite(request.postDataJSON());
+      else profile.favorites.delete(`${q.get("kind")}|${q.get("itemKey")}`);
+      return route.fulfill({ status: method === "PUT" ? 200 : 204 });
+    } else if (pathname === "/api/profile/watched") {
+      if (method === "PUT") addWatched(request.postDataJSON());
+      else profile.watched.delete(`${q.get("flightNumber")}|${q.get("flightDate")}|${q.get("airport")}`);
+      return route.fulfill({ status: method === "PUT" ? 200 : 204 });
+    }
+    return route.fulfill({ json: snapshot() });
+  });
+  return profile;
+}
+
+/** Signed in, with these flights watched. Call before page.goto. */
+export async function seedWatched(page: Page, watched: WatchedFlight[]): Promise<void> {
+  await mockSignIn(page, { watched });
 }
 
 /**
@@ -431,6 +556,12 @@ export async function waitForPlanes(page: Page, min = 1, timeout = 10_000): Prom
 async function clickAt(page: Page, x: number, y: number): Promise<void> {
   await page.locator(".boot-screen:not(.boot-screen--hidden)").waitFor({ state: "detached", timeout: 15_000 });
   await page.mouse.click(x, y);
+}
+
+/** What the server says a flight is doing in this tracking state (FlightStates.java decides it from more than that). */
+export function flightStatusOf(state: string, lastHeardAt: string, airport: string | null = null): FlightStatus {
+  const states: Record<string, FlightStatus["state"]> = { LIVE: "IN_AIR", COVERAGE_LOST: "QUIET", ON_GROUND: "ON_GROUND" };
+  return { state: states[state] ?? "LANDED", airport, lastHeardAt };
 }
 
 /** A drawn plane, looked up afresh on every call (it moves, and a selection flies the map to it). */
@@ -554,14 +685,12 @@ export async function mapCentre(page: Page): Promise<{ lat: number; lon: number;
 
 /** The "you are here" dot the user-location layer drew (map/userLocation.ts), x/y in page pixels; null when no dot is drawn. */
 export async function renderedUserLocation(page: Page): Promise<RenderedUserLocation | null> {
-  return retryMidUpdate(page, () =>
-    withMap(page, (map) => {
-      const dot = map.renderedUserLocation();
-      if (!dot) return null;
-      const rect = map.getContainer().getBoundingClientRect();
-      return { ...dot, x: dot.x + rect.x, y: dot.y + rect.y };
-    }),
-  );
+  return readDrawn(page, (map) => {
+    const dot = map.renderedUserLocation();
+    if (!dot) return null;
+    const rect = map.getContainer().getBoundingClientRect();
+    return { ...dot, x: dot.x + rect.x, y: dot.y + rect.y };
+  });
 }
 
 /**

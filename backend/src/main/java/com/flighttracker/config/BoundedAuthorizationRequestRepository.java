@@ -15,9 +15,14 @@ import java.security.NoSuchAlgorithmException;
 import java.security.SecureRandom;
 import java.time.Clock;
 import java.time.Duration;
+import java.util.Arrays;
 import java.util.Base64;
+import java.util.Collections;
+import java.util.HexFormat;
+import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.function.Function;
 
 /**
  * Keeps a pending OAuth authorization request out of the HTTP session
@@ -31,9 +36,12 @@ import java.util.Map;
  * login creates no session at all — a session appears only once a login
  * actually succeeds.
  *
- * <p>Bounded on purpose: the map holds at most {@link #MAX_PENDING} entries and
- * an entry older than {@link #TTL} is dropped, so the store cannot grow without
- * limit however many starts arrive. An evicted or expired request costs the
+ * <p>Bounded on purpose: the map holds at most {@link #MAX_PENDING} entries, of which
+ * at most {@link #MAX_PENDING_PER_CLIENT} for one client, and an entry older than
+ * {@link #TTL} is dropped, so the store cannot grow without limit however many starts
+ * arrive. A client past its share replaces its own oldest entry; a full store drops
+ * what has expired and then the oldest entry of the client that holds the most.
+ * The client is kept only as a salted hash. An evicted or expired request costs the
  * client only a retry: the {@code state} it sends back no longer resolves, so
  * the login fails cleanly to the SPA's {@code /?error}. This is a single-process
  * app (one JVM behind the tunnel), so nothing needs the store to be shared.
@@ -50,8 +58,11 @@ import java.util.Map;
  */
 public class BoundedAuthorizationRequestRepository implements AuthorizationRequestRepository<OAuth2AuthorizationRequest> {
 
-    /** Cap on pending requests; the least-recently-used is evicted past this. */
+    /** Cap on pending requests, all clients together. */
     static final int MAX_PENDING = 1_000;
+
+    /** One client's share of the cap. Roomy, because people behind one shared address count as one. */
+    static final int MAX_PENDING_PER_CLIENT = 50;
 
     /** A pending request older than this is dead; the login it belongs to has long since failed. */
     static final Duration TTL = Duration.ofMinutes(10);
@@ -73,25 +84,28 @@ public class BoundedAuthorizationRequestRepository implements AuthorizationReque
 
     private final Clock clock;
     private final boolean secureCookie;
-    private final Map<String, Pending> pending = new LinkedHashMap<>(16, 0.75f, true) {
-        @Override
-        protected boolean removeEldestEntry(Map.Entry<String, Pending> eldest) {
-            return size() > MAX_PENDING;
-        }
-    };
+    private final Function<HttpServletRequest, String> clientKey;
+    private final String clientSalt = nonce();
+    /** By {@code state}, oldest first. */
+    private final Map<String, Pending> pending = new LinkedHashMap<>();
 
     public BoundedAuthorizationRequestRepository() {
-        this(true);
+        this(Clock.systemUTC(), true, HttpServletRequest::getRemoteAddr);
     }
 
-    /** @param secureCookie whether the binding cookie is {@code Secure}, as the session cookie is */
-    public BoundedAuthorizationRequestRepository(boolean secureCookie) {
-        this(Clock.systemUTC(), secureCookie);
+    /**
+     * @param secureCookie whether the binding cookie is {@code Secure}, as the session cookie is
+     * @param clientKey    the client a request comes from, as the rate limits key it
+     */
+    public BoundedAuthorizationRequestRepository(boolean secureCookie, Function<HttpServletRequest, String> clientKey) {
+        this(Clock.systemUTC(), secureCookie, clientKey);
     }
 
-    BoundedAuthorizationRequestRepository(Clock clock, boolean secureCookie) {
+    BoundedAuthorizationRequestRepository(Clock clock, boolean secureCookie,
+            Function<HttpServletRequest, String> clientKey) {
         this.clock = clock;
         this.secureCookie = secureCookie;
+        this.clientKey = clientKey;
     }
 
     /** The request this browser started with this {@code state}, without consuming it. */
@@ -130,11 +144,47 @@ public class BoundedAuthorizationRequestRepository implements AuthorizationReque
             }
             return;
         }
+        String nonce = nonce();
+        String client = HexFormat.of().formatHex(sha256(clientSalt + clientKey.apply(request)));
+        pending.remove(state);
+        makeRoom(client);
+        pending.put(state, new Pending(authorizationRequest, sha256(nonce), clock.millis(), client));
+        setCookie(response, nonce, TTL);
+    }
+
+    /** Leaves room for one more entry of this client, within its share and the total cap. */
+    private void makeRoom(String client) {
+        if (countFor(client) >= MAX_PENDING_PER_CLIENT) {
+            removeOldestOf(client);
+        }
+        if (pending.size() >= MAX_PENDING) {
+            pending.values().removeIf(this::isExpired);
+        }
+        if (pending.size() >= MAX_PENDING) {
+            Map<String, Integer> counts = new LinkedHashMap<>();
+            pending.values().forEach(entry -> counts.merge(entry.client(), 1, Integer::sum));
+            removeOldestOf(Collections.max(counts.entrySet(), Map.Entry.comparingByValue()).getKey());
+        }
+    }
+
+    private long countFor(String client) {
+        return pending.values().stream().filter(entry -> entry.client().equals(client)).count();
+    }
+
+    private void removeOldestOf(String client) {
+        Iterator<Pending> entries = pending.values().iterator();
+        while (entries.hasNext()) {
+            if (entries.next().client().equals(client)) {
+                entries.remove();
+                return;
+            }
+        }
+    }
+
+    private static String nonce() {
         byte[] bytes = new byte[32];
         RANDOM.nextBytes(bytes);
-        String nonce = Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);
-        pending.put(state, new Pending(authorizationRequest, sha256(nonce), clock.millis()));
-        setCookie(response, nonce, TTL);
+        return Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);
     }
 
     /**
@@ -153,6 +203,22 @@ public class BoundedAuthorizationRequestRepository implements AuthorizationReque
         pending.remove(state);
         setCookie(response, "", Duration.ZERO);
         return isExpired(entry) ? null : entry.request();
+    }
+
+    /**
+     * Whether this callback belongs to a pending request that another browser started:
+     * the request carries no binding cookie at all. A browser with a login of its own
+     * under way does not count.
+     */
+    synchronized boolean startedElsewhere(HttpServletRequest request) {
+        String state = state(request);
+        Pending entry = state == null ? null : pending.get(state);
+        return entry != null && !isExpired(entry) && !hasBindingCookie(request);
+    }
+
+    private boolean hasBindingCookie(HttpServletRequest request) {
+        Cookie[] cookies = request.getCookies();
+        return cookies != null && Arrays.stream(cookies).anyMatch(cookie -> cookieName().equals(cookie.getName()));
     }
 
     private static String state(HttpServletRequest request) {
@@ -204,7 +270,7 @@ public class BoundedAuthorizationRequestRepository implements AuthorizationReque
         return clock.millis() - entry.savedAtMillis() > TTL.toMillis();
     }
 
-    /** One stored authorization request, the hash of its binding nonce, and the instant it was saved. */
-    private record Pending(OAuth2AuthorizationRequest request, byte[] nonceHash, long savedAtMillis) {
+    /** One stored authorization request, the hash of its binding nonce, when it was saved and whose it is. */
+    private record Pending(OAuth2AuthorizationRequest request, byte[] nonceHash, long savedAtMillis, String client) {
     }
 }

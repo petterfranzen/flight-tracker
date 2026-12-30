@@ -172,15 +172,17 @@ function hasOpenList(field: EventTarget | null): boolean {
 
 /**
  * Escape closes a non-modal panel (a desktop side card). Returns a function
- * that detaches the listener. While the focused field has its list of options
- * open, the key is the field's: it closes the list first.
+ * that detaches the listener. A panel that can open over another one listens
+ * on `window`, which hears the key first and keeps it from the one below. While
+ * the focused field has its list of options open, the key is the field's: it
+ * closes the list first.
  */
-export function closeOnEscape(onEscape: () => void): () => void {
+export function closeOnEscape(onEscape: () => void, target: Document | Window = document): () => void {
   function onKeydown(e: KeyboardEvent): void {
     if (e.key !== "Escape" || hasOpenList(e.target)) return;
     consume(e);
     onEscape();
   }
-  document.addEventListener("keydown", onKeydown, true);
-  return () => document.removeEventListener("keydown", onKeydown, true);
+  target.addEventListener("keydown", onKeydown as EventListener, true);
+  return () => target.removeEventListener("keydown", onKeydown as EventListener, true);
 }

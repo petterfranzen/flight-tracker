@@ -20,6 +20,9 @@
 }
 .watch-toast[hidden] { display: none; }
 .watch-toast-text { font-weight: 600; white-space: nowrap; }
+/* A sentence, not a flight and an event: it wraps on a phone. */
+.link-notice { width: max-content; }
+.link-notice .watch-toast-text { white-space: normal; }
 .watch-toast-go, .watch-toast-close {
   background: none;
   color: var(--color-text);
@@ -33,8 +36,25 @@
   padding: 0 10px;
 }
 .watch-toast-go { border-color: var(--color-marker-watched); color: var(--color-marker-watched); font-weight: 600; white-space: nowrap; }
+.link-notice .watch-toast-go { white-space: normal; }
+.link-notice .watch-toast-close { flex: none; }
 .watch-toast-go:hover, .watch-toast-close:hover { background: var(--color-panel-border); }
 
 @media (max-width: 768px), (max-height: 500px) {
   .watch-toast { bottom: 16px; }
+  /* A place of no height just above the bottom sheet, however tall that is. */
+  .link-notice-anchor { position: relative; flex: none; height: 0; width: 100%; }
+  /* Above the expanded sheet there is only a low strip left: beside the column
+     of 48px buttons (.left-overlay-stack), and over its boxes, which are
+     wider than the buttons. */
+  .app-shell:has(.details-panel--expanded) .link-notice {
+    left: calc(max(16px, env(safe-area-inset-left, 0px)) + 56px);
+    right: 12px;
+    width: auto;
+    max-width: none;
+    transform: none;
+    z-index: 501;
+  }
+  /* An open drawer lies over it all. */
+  .app-shell:has(.control-panel--open) .link-notice { z-index: 30; }
 }

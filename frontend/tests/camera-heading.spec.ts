@@ -78,6 +78,82 @@ for (const [name, compass] of Object.entries(COMPASSES)) {
   }
 }
 
+/** A compass that reads `error`° wrong until `settledAt` (ms since it started), then right. */
+const settling = (compass: Compass, error: number, settledAt: number): Compass => {
+  let events = 0;
+  return (p, i) => compass(p, i) + (++events * STEP_MS < settledAt ? error : 0);
+};
+const READING: Phone = { azimuth: 250, elevation: -50 };
+const RAISED: Phone = { azimuth: 290, elevation: 6 };
+
+for (const name of ["follows the top edge", "follows the camera when upright"]) {
+  for (const error of [-130, -90, -60, 60, 90, 130]) {
+    test(`iOS: raised at once while the compass was still ${error}° off, value ${name}: the wrong heading is dropped, and right after levelling`, () => {
+      const cam = createCameraHeading();
+      // Settles only 5 s in, well after the phone went up.
+      const read = ios(settling(COMPASSES[name], error, 5_000));
+      let t = move(cam, READING, RAISED, 600, 0, read);
+      t = move(cam, RAISED, RAISED, 13_500, t, read);
+      expect(cam.heading()).toBeNull();
+      expect(cam.needsLevelling()).toBe(true);
+      const within = (p: Phone) => expect(off(cam.heading(), p.azimuth), `at elevation ${p.elevation.toFixed(0)}°`).toBeLessThan(10);
+      t = move(cam, RAISED, READING, 600, t, read);
+      t = move(cam, READING, RAISED, 600, t, read, within);
+      move(cam, RAISED, RAISED, 10_000, t, read, within);
+    });
+  }
+}
+
+test("iOS: raised only a little while the compass was still off, it corrects itself without asking", () => {
+  const cam = createCameraHeading();
+  const read = ios(settling(COMPASSES["follows the top edge"], 90, 2_000));
+  const low = { azimuth: 290, elevation: -15 };
+  let t = move(cam, READING, low, 600, 0, read);
+  t = move(cam, low, low, 10_500, t, read);
+  move(cam, low, low, 1_000, t, read, () => expect(off(cam.heading(), 290)).toBeLessThan(10));
+});
+
+test("iOS: a heading that had time to settle is kept when the compass goes wrong upright", () => {
+  const cam = createCameraHeading();
+  const read = ios((p) => (upright(p) ? p.azimuth + 80 : topEdgeHeading(p)));
+  let t = move(cam, READING, READING, 4_000, 0, read);
+  const within = (p: Phone) => expect(off(cam.heading(), p.azimuth)).toBeLessThan(10);
+  t = move(cam, READING, RAISED, 600, t, read, within);
+  move(cam, RAISED, RAISED, 10_000, t, read, within);
+});
+
+test("iOS: a compass that is always wrong upright asks for levelling once, not again and again", () => {
+  const cam = createCameraHeading();
+  const read = ios((p) => (upright(p) ? p.azimuth + 80 : topEdgeHeading(p)));
+  let t = move(cam, READING, RAISED, 600, 0, read);
+  t = move(cam, RAISED, RAISED, 10_000, t, read);
+  expect(cam.heading()).toBeNull();
+  t = move(cam, RAISED, READING, 600, t, read);
+  t = move(cam, READING, RAISED, 600, t, read);
+  move(cam, RAISED, RAISED, 20_000, t, read, (p) => expect(off(cam.heading(), p.azimuth)).toBeLessThan(10));
+});
+
+/** A compass that metal nearby bends by `error`° during the given spells (ms since the phone went up). */
+const bent = (compass: Compass, error: number, spells: [number, number][]) => {
+  let raisedTicks = 0;
+  return ios((p, i) => {
+    const at = upright(p) ? ++raisedTicks * STEP_MS : -1;
+    return compass(p, i) + (spells.some(([from, to]) => at >= from && at < to) ? error : 0);
+  });
+};
+for (const name of ["follows the top edge", "follows the camera when upright"]) {
+  for (const error of [-130, -90, -45, 45, 90, 130, 180]) {
+    test(`iOS: raised after 1 s, a right heading outlasts a compass bent by ${error}° for 7 s, again and again, value ${name}`, () => {
+      const cam = createCameraHeading();
+      const read = bent(COMPASSES[name], error, [[2_000, 9_000], [9_500, 16_500], [17_000, 24_000]]);
+      const within = (p: Phone) => expect(off(cam.heading(), p.azimuth)).toBeLessThan(10);
+      let t = move(cam, READING, READING, 1_000, 0, read, within);
+      t = move(cam, READING, RAISED, 600, t, read, within);
+      move(cam, RAISED, RAISED, 30_000, t, read, within);
+    });
+  }
+}
+
 test("iOS: turned to landscape while pointing", () => {
   const cam = createCameraHeading();
   const read = ios(COMPASSES["follows the top edge"]);

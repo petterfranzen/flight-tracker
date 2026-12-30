@@ -226,6 +226,10 @@
   .flight-search-panel .flight-search-date { grid-column: span 4; }
   .flight-search-panel .flight-search-submit { grid-column: span 2; }
 
+  /* Three suggestions and the top of the next; the rest scrolls, so the whole
+     form stays in view beside an open legend. */
+  .flight-search-form > .flight-search-results { max-height: 164px; }
+
   /* One height for every field and for Search (#553), and a 32px hit area
      for Search and the remove buttons (a pointer target, not the phone's 44px). */
   .flight-search-panel .flight-search-input,
@@ -311,6 +315,7 @@
 }
 .flight-search-message { margin: 6px 0 0; }
 .flight-search-message:empty { margin: 0; } /* the stable live region, between messages */
+.flight-search-signin { margin: 0; color: var(--color-text-muted); }
 .flight-search-heading { margin: 10px 0 4px; font-weight: 600; }
 
 .flight-search-hits, .flight-search-watchlist { list-style: none; margin: 6px 0 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }

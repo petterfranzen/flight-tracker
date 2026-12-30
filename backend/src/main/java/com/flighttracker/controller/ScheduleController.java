@@ -1,8 +1,6 @@
 package com.flighttracker.controller;
 
-import com.flighttracker.model.FlightPosition;
-import com.flighttracker.service.LiveVisibilityWindows;
-import com.flighttracker.service.live.LiveStateStore;
+import com.flighttracker.service.live.PlaneOfFlight;
 import com.flighttracker.service.schedule.DetailsRateLimiter;
 import com.flighttracker.service.schedule.FlightDetails;
 import com.flighttracker.service.schedule.FlightDetailsService;
@@ -18,7 +16,6 @@ import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.server.ResponseStatusException;
 
 import java.time.Duration;
-import java.time.Instant;
 import java.time.LocalDate;
 import java.time.format.DateTimeParseException;
 import java.util.List;
@@ -28,16 +25,13 @@ import java.util.regex.Pattern;
 
 /**
  * Find a flight before it is airborne: by flight number ({@code ?flight=BA778}) or by route
- * ({@code ?from=LHR,LGW,LCY&to=ARN}), on a date (default today, Swedish time). Each row carries the
- * live aircraft's icao24 once one with the flight's callsign is flying near its time, so a watched
- * flight polls this one endpoint and links to the plane when it appears.
+ * ({@code ?from=LHR,LGW,LCY&to=ARN}), on a date (default today, Swedish time). Each row says what
+ * the flight is doing, and carries the live aircraft's icao24 once one flies it (PlaneOfFlight), so a
+ * watched flight polls this one endpoint and links to the plane when it appears.
  */
 @RestController
 @RequestMapping("/api/schedule")
 public class ScheduleController {
-
-    /** A callsign repeats every day; only a flight within this window of now can be the one in the air. */
-    static final Duration MATCH_WINDOW = Duration.ofHours(12);
 
     /** "ok", "stale" (an older board stood in for one that failed) or "incomplete" (a board is missing). */
     public static final String STATUS_HEADER = "X-Schedule-Status";
@@ -50,14 +44,14 @@ public class ScheduleController {
 
     private final FlightScheduleService schedule;
     private final FlightDetailsService details;
-    private final LiveStateStore liveStateStore;
+    private final PlaneOfFlight planeOfFlight;
     private final DetailsRateLimiter detailsLimiter;
 
-    public ScheduleController(FlightScheduleService schedule, FlightDetailsService details, LiveStateStore liveStateStore,
+    public ScheduleController(FlightScheduleService schedule, FlightDetailsService details, PlaneOfFlight planeOfFlight,
                               DetailsRateLimiter detailsLimiter) {
         this.schedule = schedule;
         this.details = details;
-        this.liveStateStore = liveStateStore;
+        this.planeOfFlight = planeOfFlight;
         this.detailsLimiter = detailsLimiter;
     }
 
@@ -79,7 +73,7 @@ public class ScheduleController {
         FlightScheduleService.Outcome outcome = new FlightScheduleService.Outcome();
         List<ScheduledFlight> found = find(params, day, outcome);
         return ResponseEntity.ok().header(STATUS_HEADER, outcome.status())
-                .body(found.stream().map(this::withLive).toList());
+                .body(found.stream().map(planeOfFlight::addTo).toList());
     }
 
     /**
@@ -136,18 +130,5 @@ public class ScheduleController {
         if (q.byFlightNumber()) return schedule.byFlightNumber(q.flight(), day, q.airportCodes(), outcome);
         if (q.byRoute()) return schedule.byRoute(q.fromCodes(), q.toCodes(), day, outcome);
         throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "give flight, or from and to");
-    }
-
-    private ScheduledFlight withLive(ScheduledFlight f) {
-        if (f.callsign() == null || !withinMatchWindow(f.bestTime())) return f;
-        Instant now = Instant.now();
-        return liveStateStore.searchByCallsign(f.callsign(), now.minus(LiveVisibilityWindows.STALE_AIRBORNE_BOUND),
-                        now.minus(LiveVisibilityWindows.LANDED_VISIBILITY), 10).stream()
-                .filter(p -> f.callsign().equalsIgnoreCase(p.callsign()) && !p.onGround())
-                .findFirst().map(FlightPosition::icao24).map(f::withLive).orElse(f);
-    }
-
-    private static boolean withinMatchWindow(Instant when) {
-        return when != null && Duration.between(when, Instant.now()).abs().compareTo(MATCH_WINDOW) <= 0;
     }
 }

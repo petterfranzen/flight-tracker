@@ -317,7 +317,7 @@ public class LiveStateStore {
      * once selected) even though its last report is old. Without that layer an
      * on-ground aircraft reads {@code ON_GROUND}, which the rule hides.
      */
-    private TrackState stateOf(LiveAircraft a) {
+    TrackState stateOf(LiveAircraft a) {
         Optional<Confirmation> confirmation = confirmationStore.forAircraft(a);
         if (confirmation.isPresent()) {
             return confirmation.get().gateAt() != null ? TrackState.AT_GATE : TrackState.LANDED_CONFIRMED;
@@ -522,7 +522,12 @@ public class LiveStateStore {
         return Optional.ofNullable(byIcao24.get(icao24));
     }
 
-    private static FlightPosition toFlightPosition(LiveAircraft a) {
+    /** The aircraft's track state, as {@link #stateOf} stamps it on its marker; empty when it isn't live. */
+    public Optional<TrackState> trackState(String icao24) {
+        return get(icao24).map(this::stateOf);
+    }
+
+    static FlightPosition toFlightPosition(LiveAircraft a) {
         return new FlightPosition(a.id(), a.icao24(), a.callsign(), a.observedAt(),
                 a.displayLatitude(), a.displayLongitude(), a.altitudeM(), a.velocityMs(),
                 a.headingDeg(), a.verticalRateMs(), a.onGround(), a.agentSource());

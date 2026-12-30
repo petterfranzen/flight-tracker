@@ -1,5 +1,5 @@
 import type { AppStore } from "../state/appState";
-import type { AirportSelection, FlightPosition } from "../types/flight";
+import type { AirportSelection, LiveFlight } from "../types/flight";
 import { searchAirport, searchFlights, searchFlightsByAirport, searchSchedule, type ScheduledFlight, type ScheduleQuery } from "../api/flightApi";
 import { watchKey, type WatchedFlight } from "../watchlist";
 import { isFinished } from "../watchStatus";
@@ -33,7 +33,7 @@ async function searchByAirport(query: string): Promise<SearchResult[]> {
 
 /** What the airport box's rows open: a flight, or the airport itself. */
 interface AirportBoxChoice {
-  onChoose: (p: FlightPosition) => void;
+  onChoose: (p: LiveFlight) => void;
   onChooseAirport: (ap: AirportSelection) => void;
 }
 
@@ -105,9 +105,9 @@ function lookupNote(what: string, reason: unknown): string {
  */
 function searchError(
   schedule: PromiseSettledResult<ScheduledFlight[]>,
-  live: PromiseSettledResult<FlightPosition[]>,
+  live: PromiseSettledResult<LiveFlight[]>,
   rows: ScheduledFlight[],
-  hits: FlightPosition[],
+  hits: LiveFlight[],
 ): string {
   if (schedule.status === "rejected") {
     return hits.length ? lookupNote("Schedule lookup failed", schedule.reason) : reasonMessage(schedule.reason);
@@ -116,9 +116,40 @@ function searchError(
   return "";
 }
 
-/** Both lookups for one query: the schedule (Swedavia boards) and, for a flight number, live callsigns. */
-async function runSearch(query: ScheduleQuery): Promise<{ rows: ScheduledFlight[]; live: FlightPosition[]; error: string }> {
-  const [schedule, live] = await Promise.allSettled([searchSchedule(query), query.flight ? searchFlights(query.flight) : Promise.resolve([])]);
+/** Whether the text can be a flight number on the schedule boards ("SK528"), as the backend sees it; not "A380-800" or "Emirates". */
+const isFlightNumber = (text: string): boolean => /^(?=.*[A-Z])[A-Z0-9]{2,3}\d{1,4}[A-Z]?$/.test(text.replace(/\s+/g, "").toUpperCase());
+
+/** The status line when neither lookup found anything. */
+function nothingFound(query: ScheduleQuery): string {
+  const note = query.flight ? detailsNote(query.flight) : "";
+  return note ? `No matching flights.${note}` : "No matching flights";
+}
+
+/** Text that asks for an aircraft type: "A380-800", "747", "AT72", "Dreamliner". */
+const TYPE = new RegExp(
+  "^\\s*(?:" +
+    "A[ -]?(?:[23]\\d\\d|[12]\\dN|3\\d[A-Z])|(?:B[ -]?)?7[0-8]7|B[37]\\d[A-Z\\d]|(?:E|ERJ|EMB)[ -]?(?:1\\d\\d|7[05])|" +
+    "AT[47]\\d|DH8|DHC|Q[ -]?[1-4]00|CRJ|CS[13]00|BCS|MD[ -]?\\d\\d|" +
+    "(?:airbus|boeing|embraer|bombardier|atr|dash|fokker|saab|cessna|piper|pilatus|gulfstream|learjet|antonov|concorde|" +
+    "dreamliner|jumbo|super ?jumbo|triple ?seven|max)\\b)",
+  "i",
+);
+/** A registration: "SE-ROA", "9V-SKU", "N423AS". */
+const REGISTRATION = /^\s*(?:[A-Z0-9]{1,2}-[A-Z0-9]{1,5}|N\d{1,5}[A-Z]{0,2})\s*$/i;
+
+/**
+ * Said after an empty answer to a type or a registration, so that "no A380" isn't read as none in
+ * the air. Airlines and flights are found by the callsign, which every plane sends.
+ */
+const detailsNote = (text: string): string =>
+  TYPE.test(text) || REGISTRATION.test(text) ? " Type and registration are known only for planes looked up here before." : "";
+
+/** Both lookups for one query: the schedule (Swedavia boards) unless the text can't be on one, and live planes for the text. */
+async function runSearch(query: ScheduleQuery): Promise<{ rows: ScheduledFlight[]; live: LiveFlight[]; error: string }> {
+  const [schedule, live] = await Promise.allSettled([
+    query.flight && !isFlightNumber(query.flight) ? Promise.resolve([]) : searchSchedule(query),
+    query.flight ? searchFlights(query.flight) : Promise.resolve([]),
+  ]);
   const rows = schedule.status === "fulfilled" ? schedule.value : [];
   // A plane a schedule row already offers (Go to) is not listed twice.
   const listed = new Set(rows.map((r) => r.icao24).filter(Boolean));
@@ -131,13 +162,21 @@ const MAX_FLIGHT_QUERY = 64;
 /** Few enough that the Search button below stays in reach. */
 const MAX_SUGGESTIONS = 5;
 
+/** A simpler form of the backend's rules (LiveTextQuery), for the moment until its answer to the new text arrives. */
+function stillMatches(p: LiveFlight, query: string): boolean {
+  const compact = (s: string | null | undefined): string => (s ?? "").toUpperCase().replace(/[^A-Z0-9]/g, "");
+  const q = compact(query);
+  if ([p.callsign, p.registration, p.model, p.operator].some((s) => compact(s).includes(q))) return true;
+  return /^[A-Z0-9]{2}\d/.test(q) && compact(p.callsign).slice(3).startsWith(q.slice(2)); // "BA784" is BAW784
+}
+
 /**
- * The flight-number field, suggesting live planes whose callsign contains the
- * text. In-memory on the backend (/api/flights/search), debounced by the
+ * The flight-number field, suggesting live planes by callsign, flight number,
+ * registration, type or airline. In-memory on the backend (/api/flights/search), debounced by the
  * SearchBox; the schedule boards are asked only when the form is submitted.
  * It stays a plain text field to assistive tech, with a list it controls.
  */
-function flightSuggestBox(status: HTMLElement, attach: (list: HTMLElement) => void, onChoose: (p: FlightPosition) => void, onEscape: () => void): SearchBox {
+function flightSuggestBox(status: HTMLElement, attach: (list: HTMLElement) => void, onChoose: (p: LiveFlight) => void, onEscape: () => void): SearchBox {
   return new SearchBox({
     inputAttrs: {
       type: "text",
@@ -154,8 +193,9 @@ function flightSuggestBox(status: HTMLElement, attach: (list: HTMLElement) => vo
     optionIdPrefix: "flight-suggestion",
     suggestOnly: true,
     search: async (q) => (await searchFlights(q.toUpperCase())).slice(0, MAX_SUGGESTIONS),
-    // The backend's own rule (LiveStateStore.searchByCallsign).
-    matches: (p, q) => (p.callsign ?? "").toUpperCase().includes(q.toUpperCase()),
+    matches: stillMatches,
+    aircraft: true,
+    emptyText: (q) => `No live flight matches.${detailsNote(q)}${isFlightNumber(q) ? " Press Search to look in the schedule." : ""}`,
     status,
     attach,
     onChoose,
@@ -182,7 +222,7 @@ export function mount(root: HTMLElement, store: AppStore): () => void {
   // The phone overlay is modal: focus trapped, Escape closes, focus returns to the FAB (a11y.ts).
   let trap: ModalHandle | null = null;
   let rows: ScheduledFlight[] = [];
-  let live: FlightPosition[] = [];
+  let live: LiveFlight[] = [];
   let searchedDate = "";
   let message = "";
   let searchSeq = 0;
@@ -218,14 +258,14 @@ export function mount(root: HTMLElement, store: AppStore): () => void {
     closeOnPhone();
   }
 
-  function chooseLive(p: FlightPosition): void {
+  function chooseLive(p: LiveFlight): void {
     clearBoxes();
     store.get("selectAircraft")(p);
   }
 
   function chooseAirport(ap: AirportSelection): void {
     clearBoxes();
-    store.get("selectAirport")(ap);
+    store.get("goToAirport")(ap);
   }
 
   function watch(f: ScheduledFlight): void {
@@ -256,7 +296,7 @@ export function mount(root: HTMLElement, store: AppStore): () => void {
     if (seq !== searchSeq) return; // a newer search has been sent since
     ({ rows, live } = result);
     searchedDate = query.date;
-    message = result.error || (rows.length || live.length ? "" : "No matching flights");
+    message = result.error || (rows.length || live.length ? "" : nothingFound(query));
     renderHits();
   }
 
@@ -334,6 +374,10 @@ export function mount(root: HTMLElement, store: AppStore): () => void {
 
   function renderWatched(): void {
     clear(watchedEl);
+    if (store.get("profileState") === "signedOut") {
+      watchedEl.append(h("p", { className: "flight-search-signin" }, "Sign in to watch flights."));
+      return;
+    }
     if (!watched.length) return;
     const list = h("ul", { className: "flight-search-watchlist" });
     let scrollTarget: HTMLElement | null = null;
@@ -441,6 +485,7 @@ export function mount(root: HTMLElement, store: AppStore): () => void {
     renderHits();
     renderWatched();
   });
+  const unsubscribeProfile = store.subscribe("profileState", renderWatched);
   // A status refresh from the background poll (watchFollow.ts): only the list shows it.
   const unsubscribeStatus = store.subscribe("watchedStatus", (next) => {
     status = next;
@@ -463,6 +508,7 @@ export function mount(root: HTMLElement, store: AppStore): () => void {
   return () => {
     unregister();
     unsubscribeWatched();
+    unsubscribeProfile();
     unsubscribeStatus();
     unsubscribeDetails();
     compact.removeEventListener("change", placeWatched);

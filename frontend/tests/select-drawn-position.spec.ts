@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { mockFlightApi, planeTarget, renderedPlanes, setMapView, waitForMapReady, waitForPlanes, withMap } from "./helpers";
+import { flightStatusOf, mockFlightApi, planeTarget, renderedPlanes, setMapView, waitForMapReady, waitForPlanes, withMap } from "./helpers";
 import type { SelectedPosition, TrackStatus } from "../src/types/flight";
 
 // #301: selecting a plane whose gate a provider has since confirmed must centre on the
@@ -57,6 +57,7 @@ function atGate(observedAtMs: number, over: Partial<TrackStatus> = {}): TrackSta
     gate: "E5B",
     terminal: "5",
     confirmedAt: iso(observedAtMs + 3 * 60_000),
+    flightStatus: flightStatusOf("AT_GATE", iso(observedAtMs)),
     ...over,
   };
 }
@@ -77,6 +78,7 @@ function coverageLost(observedAtMs: number, at: { lat: number; lon: number }): T
     gate: null,
     terminal: null,
     confirmedAt: null,
+    flightStatus: flightStatusOf("COVERAGE_LOST", iso(observedAtMs)),
   };
 }
 
@@ -167,7 +169,7 @@ test.describe("selecting a plane centres on the drawn point", () => {
     release();
     await expect
       .poll(async () => await page.locator(".details-panel-status").textContent(), { timeout: 10_000 })
-      .toContain("At gate E5B");
+      .toContain("Landed · at gate E5B");
     await page.waitForTimeout(1_500); // asserting that nothing moves
     const after = await camera(page);
     expect(after.lat).toBeCloseTo(before.lat, 6);

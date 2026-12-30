@@ -1,11 +1,14 @@
 package com.flighttracker.controller;
 
 import com.flighttracker.config.SessionCookie;
+import com.flighttracker.model.Profile;
 import com.flighttracker.profile.ProfileSessions;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Component;
+
+import java.util.Optional;
 
 /**
  * Ends the caller's sign-in: deletes the stored session, which is its only copy,
@@ -29,6 +32,11 @@ public class SessionSignOut {
     public SessionSignOut(ProfileSessions sessions, SessionCookie cookie) {
         this.sessions = sessions;
         this.cookie = cookie;
+    }
+
+    /** The profile the caller is signed in to, if any. */
+    public Optional<Profile> profile(HttpServletRequest request) {
+        return sessions.find(cookie.read(request));
     }
 
     /** Ends the session, if there is one, and adds the cookie-clearing header. */

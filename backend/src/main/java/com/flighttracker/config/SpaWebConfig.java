@@ -13,6 +13,7 @@ import org.springframework.web.servlet.resource.PathResourceResolver;
 
 import java.io.IOException;
 import java.io.UncheckedIOException;
+import java.util.Set;
 import java.util.concurrent.TimeUnit;
 
 /**
@@ -84,13 +85,13 @@ public class SpaWebConfig implements WebMvcConfigurer {
 
     private static final class SpaFallbackResourceResolver extends PathResourceResolver {
 
-        private static final String PRIVACY_PATH = "privacy";
+        /** Documents of their own, so they read without the map or JavaScript. */
+        private static final Set<String> PAGES = Set.of("privacy", "sign-in-elsewhere");
 
         @Override
         protected Resource getResource(String resourcePath, Resource location) throws IOException {
-            // The privacy page is a document of its own, so it reads without the map or JavaScript.
             Resource requested = location.createRelative(
-                    PRIVACY_PATH.equals(resourcePath) ? PRIVACY_PATH + ".html" : resourcePath);
+                    PAGES.contains(resourcePath) ? resourcePath + ".html" : resourcePath);
             if (requested.exists() && requested.isReadable()) {
                 return requested;
             }

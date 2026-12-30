@@ -4,14 +4,18 @@ import com.flighttracker.model.Aircraft;
 import com.flighttracker.service.enrichment.AircraftInfo;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Repository;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.time.Clock;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
+import java.util.function.BiConsumer;
+import java.util.function.UnaryOperator;
 
 import static com.flighttracker.repository.Timestamps.fromEpochMilli;
 import static com.flighttracker.repository.Timestamps.toEpochMilli;
@@ -73,6 +77,16 @@ public class AircraftRepository {
                 .param("icao24s", icao24s)
                 .query(AircraftRepository::mapRow)
                 .list();
+    }
+
+    /** What each aircraft is (type, registration, operator), for every row that has any of it. */
+    public void forEachWithInfo(BiConsumer<String, AircraftInfo> consumer) {
+        jdbcClient.sql("""
+                SELECT icao24, model, registration, operator FROM aircraft
+                WHERE model IS NOT NULL OR registration IS NOT NULL OR operator IS NOT NULL
+                """)
+                .query((ResultSet rs) -> consumer.accept(rs.getString("icao24"),
+                        new AircraftInfo(rs.getString("model"), rs.getString("registration"), rs.getString("operator"))));
     }
 
     public boolean existsById(String icao24) {
@@ -149,6 +163,33 @@ public class AircraftRepository {
         update.param("metadataFetchedAt", toEpochMilli(metadataFetchedAt))
                 .param("icao24", icao24)
                 .update();
+    }
+
+    /** One aircraft's model name as it is saved, and what it should be. */
+    public record ModelChange(String icao24, String saved, String corrected) {
+    }
+
+    /** The aircraft whose model name {@code correct} would change. Reads the whole table: for one-off repairs. */
+    public List<ModelChange> findModelChanges(UnaryOperator<String> correct) {
+        List<ModelChange> changes = new ArrayList<>();
+        jdbcClient.sql("SELECT icao24, model FROM aircraft WHERE model IS NOT NULL").query(rs -> {
+            String saved = rs.getString("model");
+            String corrected = correct.apply(saved);
+            if (!corrected.equals(saved)) changes.add(new ModelChange(rs.getString("icao24"), saved, corrected));
+        });
+        return changes;
+    }
+
+    /** Saves the changes in one short transaction, skipping any aircraft whose name has changed since it was read. */
+    @Transactional
+    public int applyModelChanges(List<ModelChange> changes) {
+        int rows = 0;
+        for (ModelChange c : changes) {
+            rows += jdbcClient.sql("UPDATE aircraft SET model = :corrected WHERE icao24 = :icao24 AND model = :saved")
+                    .param("corrected", c.corrected()).param("icao24", c.icao24()).param("saved", c.saved())
+                    .update();
+        }
+        return rows;
     }
 
     public void updateLandingCheck(String icao24, Instant landingCheckObservedAt, Instant landingConfirmedAt) {

@@ -7,8 +7,9 @@ const KINDS = ["observed", "inferred", "confirmed"];
 const TOP_LEVEL_KEYS = [
   "icao24", "state", "confidence", "source", "sourceKind",
   "lastSeenAt", "lastSeenLat", "lastSeenLon",
-  "estimate", "landing", "gate", "terminal", "confirmedAt",
+  "estimate", "landing", "gate", "terminal", "confirmedAt", "lastSeenAirport", "flightStatus",
 ];
+const FLIGHT_STATES = ["ON_GROUND", "IN_AIR", "QUIET", "SHOULD_BE_LANDING", "LANDED", "UNKNOWN"];
 
 function assertIso(value, what) {
   assert.equal(typeof value, "string", `${what} must be an ISO-8601 string`);
@@ -41,6 +42,11 @@ function assertStatusShape(status, icao24) {
     assert.equal(typeof status.landing.airportIcao, "string");
     assertIso(status.landing.touchdownAt, "landing.touchdownAt");
   }
+  // What the flight is doing, for an aircraft we know: never "not left yet".
+  assert.deepEqual(Object.keys(status.flightStatus).sort(), ["airport", "lastHeardAt", "state"]);
+  assert.ok(FLIGHT_STATES.includes(status.flightStatus.state), `unknown flight state ${status.flightStatus.state}`);
+  assert.ok(status.flightStatus.airport === null || typeof status.flightStatus.airport === "string");
+  assertIso(status.flightStatus.lastHeardAt, "flightStatus.lastHeardAt");
   // Reserved for confirmation providers: present, and null in phase 1.
   assert.equal(status.gate, null);
   assert.equal(status.terminal, null);

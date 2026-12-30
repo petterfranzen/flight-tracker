@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { LIVE_FIXTURE, mockFlightApi, searchFlight, waitForMapReady } from "./helpers";
+import { LIVE_FIXTURE, mockFlightApi, mockSignIn, searchFlight, waitForMapReady } from "./helpers";
 import { cookieNameFor, loadList, parseList, retireListCookie, saveList } from "../src/persist";
 import type { FavoriteAircraft } from "../src/favorites";
 
@@ -147,6 +147,7 @@ test.describe("favorites storage (browser)", () => {
 
   test("favoriting an aircraft keeps it in localStorage, not in a cookie", async ({ page }) => {
     await mockFlightApi(page);
+    await mockSignIn(page);
     await page.goto("/");
     await waitForMapReady(page);
 
@@ -166,6 +167,8 @@ test.describe("favorites storage (browser)", () => {
     const routes = Array.from({ length: 60 }, (_, i) => ({ origin: `EA${i}`, originName: null, originIata: null, destination: "ESSA", destinationName: null, destinationIata: null }));
     const watched = [{ flightNumber: "BA778", date: "2026-11-05", airport: "ARN", label: "LHR → ARN" }];
     await mockFlightApi(page);
+    // Signed in, with the server not answering: the lists shown are the ones stored here.
+    (await mockSignIn(page)).down = true;
     await page.addInitScript(
       ([routesKey, watchedKey, r, w, cookies]) => {
         if (sessionStorage.getItem("seeded")) return;

@@ -1,9 +1,12 @@
 name: Build and deploy
 
 # One pipeline for the single-JVM app (docs/cloud-migration/PLAN.md):
-#   frontend  → Vite bundle + Playwright
+#   frontend-build → type check + Vite bundle
+#   frontend-tests → Playwright, split over parallel jobs
+#   frontend  → green only when the build and every test job are
 #   backend   → mvn verify with the bundle packed into the jar
-#   blackbox  → run that exact jar on the runner, black-box suite against it
+#   blackbox  → run that exact jar on the runner, black-box suite against it;
+#               the check main requires, red when any job above is not green
 #   deploy    → main only: SSH through Cloudflare Access (service token) and run
 #               deploy.sh on the Hetzner VM, which installs the jar, restarts,
 #               health-checks the new git SHA and rolls back if it isn't healthy.
@@ -37,7 +40,43 @@ jobs:
       - run: deploy/hetzner/build-cloud-init.sh
       - run: git diff --exit-code deploy/hetzner/cloud-init.yaml
 
-  frontend:
+  frontend-build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: npm ci
+      - run: npm run build # type check (tsc -b), then the bundle
+      - uses: actions/upload-artifact@v7
+        with:
+          name: frontend-dist
+          path: frontend/dist
+          if-no-files-found: error
+          retention-days: 7
+
+  frontend-tests:
+    # The whole browser suite, split so that it takes minutes and stays far from
+    # its time limit. Playwright deals the test:e2e tests over the shards; the
+    # perf budget and the journeys time things, so they have a job of their own.
+    # To change the number of shards, change every "n/4" below.
+    name: frontend-tests (${{ matrix.part }})
+    strategy:
+      fail-fast: false # one red part must not hide what the others find
+      matrix:
+        include:
+          - { part: e2e 1 of 4, shard: 1/4, report: e2e-1 }
+          - { part: e2e 2 of 4, shard: 2/4, report: e2e-2 }
+          - { part: e2e 3 of 4, shard: 3/4, report: e2e-3 }
+          - { part: e2e 4 of 4, shard: 4/4, report: e2e-4 }
+          - { part: perf and journeys }
     runs-on: ubuntu-latest
     timeout-minutes: 30
     defaults:
@@ -51,7 +90,6 @@ jobs:
           cache: npm
           cache-dependency-path: frontend/package-lock.json
       - run: npm ci
-      - run: npm run build
       # The browser comes from Playwright's CDN; its system packages come from
       # the runner's Ubuntu mirror. On 11 Nov that mirror was unresolvable for
       # hours ("Temporary failure resolving 'azure.archive.ubuntu.com'") and
@@ -66,14 +104,26 @@ jobs:
         continue-on-error: true
         timeout-minutes: 6
         run: npx playwright install-deps chromium
-      - run: npm run test:e2e
+      - name: Browser tests
+        if: ${{ matrix.shard }}
+        run: npm run test:e2e -- --shard=${{ matrix.shard }}
         env:
           CI: "true"
+      # The failed tests are annotated on the run; this has their traces.
+      - name: Upload traces of failed tests
+        if: ${{ failure() && matrix.shard }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: failed-tests-${{ matrix.report }}
+          path: frontend/test-results
+          if-no-files-found: ignore
+          retention-days: 14
       # 10,000-aircraft fixture; fails on any main-thread task over 200ms
       # while zooming/selecting (tests/perf.spec.ts). Its own step, one
       # worker: timing assertions shouldn't share the CPU with the rest of
       # the suite.
       - name: Frontend perf budget
+        if: ${{ !matrix.shard }}
         run: npm run test:perf
         env:
           CI: "true"
@@ -83,23 +133,37 @@ jobs:
       # Recordings (video, trace, step screenshots) are uploaded below,
       # pass or fail.
       - name: User journey scenarios
+        if: ${{ !matrix.shard }}
         run: npm run test:scenarios
         env:
           CI: "true"
       - name: Upload scenario recordings
-        if: always()
+        if: ${{ always() && !matrix.shard }}
         uses: actions/upload-artifact@v7
         with:
           name: scenario-recordings
           path: frontend/test-results
           if-no-files-found: ignore
           retention-days: 14
-      - uses: actions/upload-artifact@v7
-        with:
-          name: frontend-dist
-          path: frontend/dist
-          if-no-files-found: error
-          retention-days: 7
+  frontend:
+    # The one name the rest of the pipeline waits for. always(): it must run and
+    # go red when a part failed, was cancelled or ran out of time; without it the
+    # job would be skipped, which is not red.
+    if: always()
+    needs: [frontend-build, frontend-tests]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Every frontend job must have succeeded
+        env:
+          BUILD: ${{ needs.frontend-build.result }}
+          TESTS: ${{ needs.frontend-tests.result }}
+        run: |
+          echo "build: $BUILD, tests: $TESTS" | tee -a "$GITHUB_STEP_SUMMARY"
+          if [ "$BUILD" != success ] || [ "$TESTS" != success ]; then
+            echo "::error::Open the red frontend job in this run; its failed tests are annotated on the summary, and their traces are in the failed-tests-* or scenario-recordings artifact."
+            exit 1
+          fi
 
   backend:
     needs: frontend
@@ -128,10 +192,25 @@ jobs:
           retention-days: 30
 
   blackbox:
-    needs: backend
+    # The check main requires before a merge, so it always runs, and fails at its
+    # first step when an earlier job did not succeed.
+    if: always()
+    needs: [cloud-init, frontend, backend]
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
+      - name: Every earlier job must have succeeded
+        id: earlier
+        env:
+          CLOUD_INIT: ${{ needs.cloud-init.result }}
+          FRONTEND: ${{ needs.frontend.result }}
+          BACKEND: ${{ needs.backend.result }}
+        run: |
+          echo "cloud-init: $CLOUD_INIT, frontend: $FRONTEND, backend: $BACKEND" | tee -a "$GITHUB_STEP_SUMMARY"
+          if [ "$CLOUD_INIT" != success ] || [ "$FRONTEND" != success ] || [ "$BACKEND" != success ]; then
+            echo "::error::An earlier job did not succeed, so the black-box suite did not run. Open that job first."
+            exit 1
+          fi
       - uses: actions/checkout@v7
       - uses: actions/setup-java@v6
         with:
@@ -164,7 +243,7 @@ jobs:
           BASE_URL: http://127.0.0.1:8080
         run: node --test 'blackbox-tests/**/*.test.js'
       - name: App log
-        if: failure()
+        if: ${{ failure() && steps.earlier.outcome == 'success' }}
         run: cat "$RUNNER_TEMP/ft/app.log"
 
   deploy:

@@ -10,7 +10,9 @@ import "../components/Locate.css";
  * (navigator.geolocation, high accuracy) and flies the map there through
  * the FlightMap adapter — which honours prefers-reduced-motion — then marks
  * it with a GL dot (map/userLocation.ts). A second tap follows the position
- * (watchPosition) until a third tap or any pan of the map stops it.
+ * (watchPosition) until a third tap, any pan of the map or a chosen plane or
+ * airport stops it. When the position is lost for a while the dot is drawn as
+ * an old one.
  *
  * The position stays in the browser: it is never sent to the backend,
  * logged or stored, and the map view around it is not saved either
@@ -21,6 +23,9 @@ import "../components/Locate.css";
 const LOCATE_ZOOM = 8;
 const GEO_TIMEOUT_MS = 10_000;
 const TOAST_MS = 6_000;
+/** This long after the watch lost the position without a new one, the dot is old. A short tunnel is not worth a word. */
+const LOST_MS = 30_000;
+const DENIED_TEXT = "Location permission was denied. Turn it on in your browser settings to use this.";
 
 type Phase = "idle" | "locating" | "centred" | "error";
 
@@ -44,9 +49,13 @@ export function mount(root: HTMLElement, map: FlightMap): () => void {
   let phase: Phase = "idle";
   let following = false;
   let denied = false;
+  /** The map went somewhere else while the position was being looked up. */
+  let leftWhileLocating = false;
   let watchId: number | null = null;
   let position: { lat: number; lon: number } | null = null;
   let toastTimer: ReturnType<typeof setTimeout> | null = null;
+  /** Runs from the first error after a fix. Silence alone is not a loss: a phone that lies still may report nothing. */
+  let lostTimer: ReturnType<typeof setTimeout> | null = null;
 
   const label = h("span", { className: "map-locate-label" }, "My location");
   const button = h(
@@ -103,7 +112,21 @@ export function mount(root: HTMLElement, map: FlightMap): () => void {
     );
   }
 
+  function clearLost(): void {
+    if (lostTimer) clearTimeout(lostTimer);
+    lostTimer = null;
+  }
+
+  function positionLost(): void {
+    lostTimer ??= setTimeout(() => {
+      if (!position) return;
+      layer.set({ ...position, old: true });
+      if (following) showToast("Your location is not updating. The map shows the last known one.");
+    }, LOST_MS);
+  }
+
   function applyPosition(lat: number, lon: number, move: boolean): void {
+    clearLost();
     position = { lat, lon };
     noteDeviceFix(position); // so the view around it is never saved
     layer.set(position);
@@ -123,10 +146,11 @@ export function mount(root: HTMLElement, map: FlightMap): () => void {
       return;
     }
     phase = "locating";
+    leftWhileLocating = false;
     render();
     geo.getCurrentPosition(
       (pos) => {
-        applyPosition(pos.coords.latitude, pos.coords.longitude, true);
+        applyPosition(pos.coords.latitude, pos.coords.longitude, !leftWhileLocating);
         phase = "centred";
         render();
       },
@@ -137,7 +161,7 @@ export function mount(root: HTMLElement, map: FlightMap): () => void {
         phase = "error";
         showToast(
           denied
-            ? "Location permission was denied. Turn it on in your browser settings to use this."
+            ? DENIED_TEXT
             : err.code === err.TIMEOUT
               ? "Getting your location took too long. Try again."
               : "Your location could not be determined.",
@@ -155,9 +179,22 @@ export function mount(root: HTMLElement, map: FlightMap): () => void {
     following = true;
     watchId = geo.watchPosition(
       (pos) => applyPosition(pos.coords.latitude, pos.coords.longitude, true),
-      () => {
-        // Follow dropping out is not fatal: stay centred on the last fix.
+      (err) => {
+        // A lost fix (a tunnel, a moment without signal) is not the end: the
+        // browser keeps watching and reports the next one, so keep following,
+        // centred on the last. Only a withdrawn permission ends it.
+        if (err.code !== err.PERMISSION_DENIED) {
+          positionLost();
+          return;
+        }
         stopFollowing();
+        clearLost();
+        position = null;
+        layer.set(null);
+        // Not `denied`: the button stays on, so a tap asks again and either
+        // works (permission given back) or settles into the denied state.
+        phase = "error";
+        showToast(DENIED_TEXT);
         render();
       },
       { enableHighAccuracy: true, maximumAge: 5_000 },
@@ -182,17 +219,24 @@ export function mount(root: HTMLElement, map: FlightMap): () => void {
   }
 
   // Any pan of the map ends following — the user is looking somewhere else.
-  map.onUserMoveStart(() => {
+  // So does a chosen plane or airport, which the map flies to.
+  function lookElsewhere(): void {
     if (following) {
       stopFollowing();
       render();
     }
+  }
+  map.onUserMoveStart(lookElsewhere);
+  map.onFlyTo(() => {
+    leftWhileLocating = true;
+    lookElsewhere();
   });
 
   render();
 
   return () => {
     stopFollowing();
+    clearLost();
     if (toastTimer) clearTimeout(toastTimer);
     layer.destroy();
     container.remove();

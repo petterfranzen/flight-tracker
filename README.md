@@ -77,18 +77,66 @@ away (`coarseFix` in `map/openingView.ts`). It stays in the browser.
 
 ## Favorites and watched flights
 
-Favorites (routes and aircraft) and the Watch list are stored in the browser
-only — nothing about them reaches the server. Each list is kept in
-`localStorage` (`frontend/src/persist.ts`), which browsers may clear: Safari
-does after seven days without a visit. Earlier versions also copied each list
+What favorites (routes and aircraft) and the Watch list are depends on whether
+the server offers sign-in (see "Optional sign-in"):
+
+- **Sign-in off:** they work for everyone and are stored in the browser only;
+  nothing about them reaches the server.
+- **Sign-in on, signed in:** they belong to the profile on the server, and each
+  change is sent there. A change that cannot be sent waits in the browser and
+  goes later; a failing server never hides a list.
+- **Sign-in on, signed out:** there are none. The favorite and Watch buttons
+  stay, but open the sign-in menu and save nothing.
+
+```mermaid
+flowchart TD
+  L[Page load] --> P{Server offers sign-in?}
+  P -- "no answer" --> K[Go by its last answer here;<br/>never one: as off] --> P2{Offered?}
+  P -- no --> OFF[Browser-only lists, for everyone]
+  P -- yes --> S{Signed in?}
+  P2 -- no --> OFF
+  P2 -- yes --> S
+  S -- no --> ASK[No lists; the buttons ask to sign in]
+  S -- yes --> ACC[The account's lists]
+  ACC --> Q{Lists here that<br/>no account has?}
+  Q -- yes --> ADD[Ask: add to this account, or remove?]
+```
+
+If sign-in is switched off while somebody is signed in, their lists stay in the
+browser and changes wait there until it is on again. What was set aside (next
+paragraph) is shown again meanwhile: nobody can be asked about it. A page can lag a switch by
+the five minutes `/api/auth/providers` is cached.
+
+Lists that no account has are never added to one unasked. They are what a browser
+saved while sign-in was off, and what an account never got when its session
+ended (additions still unsent when it expired, or was ended elsewhere). They are
+set aside, unseen, and whoever signs in there is told how many there are and
+asked whether to add them to their account or remove them. Closing the question
+changes nothing, and it is asked again at the next visit. An account without room
+for all of them takes the newest that fit (routes and aircraft in turn: the lists
+hold no times), and the rest stays set aside until it is removed. So does
+everything when the server does not answer.
+
+Nothing in the browser is replaced before it is set aside. If the browser refuses
+to store that (its storage is full), the account is not opened: the lists stay as
+they are, the menu says so, and it is tried again later.
+
+Signing out (or deleting the account) removes the account's lists from the
+browser, after sending what was still waiting. If some of it could not be sent, a
+confirm view replaces the menu, with staying signed in first; only its button
+named for the loss drops anything. Deleting the account asks in the same view.
+
+Signed in, the browser's lists are a cache in `localStorage`
+(`frontend/src/persist.ts`); with sign-in off they are the only copy. Browsers may
+clear it: Safari does after seven days without a visit.
+Earlier versions also copied each list
 into a cookie (`ft_…`). Cookies go along on every request, so the page now
 removes those at start, after saving a list only the cookie still holds.
 `server.max-http-request-header-size` is 24 KB so that a browser with three
 full ones can still load the page that removes them.
 
-The optional login API (see the comment above the `profile` table in
-`schema.sql`) keeps the same lists server-side once it ships, and caps what a
-signed-in profile may store. These are the caps in
+The login API (see the comment above the `profile` table in `schema.sql`) caps
+what a profile may store. These are the caps in
 `backend/.../profile/ProfileLimits.java`, checked in the repositories before
 anything is written (nothing is truncated):
 
@@ -101,10 +149,8 @@ anything is written (nothing is truncated):
   count **UTF-16 chars** (`String.length()`, so one emoji counts as two),
   unlike `data`'s byte count.
 
-To clear them: remove the site's cookies and site data in the browser
-(a "clear browsing data" for the origin, or DevTools > Application > Storage
-> Clear site data). Favorites have their own ✕ controls in the Favorites
-panel; watched flights, in the search panel's "Watched flights" list.
+Favorites have their own ✕ controls in the Favorites panel; watched flights, in
+the search panel's "Watched flights" list.
 
 ## Flights at an airport
 
@@ -114,26 +160,87 @@ phone the target is at least 44 px where no plane is in the way. "Search by
 airport", from two characters, also lists the airport itself first
 (`GET /api/airports/search?q=`: an exact code, else the best match on name or
 city, busiest first; own data, no provider call; 600 lookups an hour per
-client, then a 429). The sheet has **Departures** and **Arrivals**: the
+client, then a 429). Letters match without their accents ("Malmo"), and other
+common names of a city ("Gothenburg", "München") come from our own short list,
+`backend/src/main/resources/airport-other-names.tsv`; add a missing name there.
+A well-known city's name ("Lima", "London", "Paris") is always its main airport,
+from `airport-main-cities.tsv` beside it, however busy another place of that name is.
+A text that is both an ICAO code and another airport's city ("Kobe", "Palu") is
+the city. Choosing the airport from the search also moves the map there and, like
+choosing a plane, ends following your own location; clicking an airport on the
+map leaves the map where it is. The sheet has **Arrivals**, then **Departures**: the
 flights the tracker sees right now whose route it knows, not the airport's
 timetable. `GET /api/airports/flights?code=<IATA or ICAO>` serves them
 (`AirportFlightsService`) from the in-memory live state and the routes already
 known per callsign, so it never calls a provider:
 
-- `departures` and `arrivals` hold at most 20 flights each, nearest the airport
-  first; `departureCount` and `arrivalCount` count them all. Each flight has its
-  position, `onGround`, `atAirport` (within 10 km of the airport) and the ICAO
-  code, IATA code and name of both ends.
+- `departures` and `arrivals` hold at most 20 flights each; `departureCount` and
+  `arrivalCount` count them all. Arrivals come soonest to land first, by
+  `etaMinutes`: the ETA the plane's own panel shows (`EtaEstimate`), null when it
+  isn't known, and those come next. Departures come nearest first. In both lists
+  what is on the ground comes last.
+- A plane not heard from for 10 minutes keeps its place by the estimate, but the
+  sheet says "In the air, last heard 30m ago · ETA about 9m" instead of an ETA. One nothing has
+  been heard from lately, and that by the estimate has reached the airport, is
+  `due`: "Should be landing, last heard 4m ago". It comes first of all, and after
+  10 minutes below those with an ETA. At most 5 of them
+  are listed, the last heard from first, so that lost reception around an airport
+  doesn't push out the flights still heard. The limit of 20 never cuts those five
+  (up to 30 minutes, when the app takes a silent flight to be over) but the far end.
+- The rows don't change places while a finger, the mouse or the keyboard's focus
+  is on the lists, nor for 2 seconds after.
+- Each flight has its position, `onGround`, `atAirport` (within 10 km of the
+  airport), `landed` (down according to a provider or our estimate, though last
+  heard from in the air) and the ICAO code, IATA code and name of both ends.
 - Only aircraft heard from in the last 2 hours count, and a departure that is on
-  the ground somewhere else has landed and is left out. A flight back to the
-  airport it left is listed once, as an arrival.
+  the ground somewhere else has landed and is left out. So is a flight
+  back to the airport it left.
 - One airport's answer is reused for 15 s, and a client gets 300 requests an
   hour (429 with `Retry-After` above that). An unknown code is 404, one longer
   than 8 characters 400.
 
 An open sheet asks again once a minute while the page is visible.
+
+**What a flight is doing** is decided in one place, `FlightStates`, and sent as
+`flightStatus` (`state`, `airport`, `lastHeardAt`) with the schedule search, the
+live search, the airport's flights and a plane's `/status`. The words for it are
+in one place too, `frontend/src/ui/flightStateText.ts`, so the search, the
+watched flights, the airport sheet and the plane's panel always agree. A link to a
+flight uses it too, to tell whether the flight is still in the air:
+
+| `state` | Text | When |
+|---|---|---|
+| `NOT_LEFT` | the timetable's own status ("not airborne yet" in the watched list) | no plane is known for the flight |
+| `ON_GROUND` | On the ground at ARN | reporting from the ground, before or after the flight |
+| `IN_AIR` | In the air now | heard from in the last 10 minutes |
+| `QUIET` | In the air, last heard 3h ago | silent, and not yet due at its destination |
+| `SHOULD_BE_LANDING` | Should be landing, last heard 4m ago | silent, and by the estimate at its destination |
+| `LANDED` | Landed | a provider or our estimate says it is down |
+| `UNKNOWN` | Last seen at ARN 4h ago | silent for over 2 hours, and due or with no ETA |
+
+The timetable's status is shown alone only for `NOT_LEFT`; for the others it adds
+what the plane can't tell, such as "Boarding", "Cancelled" or the landing time.
+A landing time that comes while we still count the plane as in the air is given as
+the timetable's: "Should be landing, last heard 4m ago · timetable: landed 14:05".
+A watched flight's landing notice (`VITE_NOTIFY`, off by default) goes by the
+airport the plane is down at: its destination, or another one by name ("landed at
+GOT instead of ARN"), and never the airport it left from or one we can't tell.
+`FlightStatesTest` has the rules as a table, `frontend/tests/flight-state.spec.ts`
+the texts in every place.
 `/api/flights/search` returns the same route fields (null when the route isn't
 known), which the search results show.
+
+`/api/flights/search?q=` finds live planes by callsign (`BAW784`), flight
+number (`BA784`), registration (`SE-ROA`), type as people say it (`A380`,
+`747`, `Dreamliner`) and airline (`Emirates`), and returns `registration`,
+`model` and `operator` too, each null when it isn't known. It answers from
+memory and our own tables and never calls out. Type and registration are known
+only for planes whose details have been looked up before, so a type finds those
+and not every one in the air. A variant (`737-800`) also finds the names with a
+customer's code in them (`737 8JP`); those rules are in `AircraftTypes`. The very
+flight or callsign typed comes first. Airline names and codes are in
+`backend/src/main/resources/airlines.tsv`: add a missing one there. Text that
+can't be a flight number doesn't read the schedule boards.
 
 ## Where routes come from
 
@@ -179,9 +286,10 @@ flowchart LR
 ## Optional sign-in
 
 Off by default. With `FLIGHTTRACKER_PROFILE_ENABLED` unset or `false` no
-profile endpoint is wired and the app behaves exactly as before. Turned on, a
-visitor can sign in with Google or GitHub to keep favorites and watched
-flights across devices. Anonymous use is unchanged.
+profile endpoint is wired, and favorites and watched flights are kept in the
+browser. Turned on, they need an account: a visitor signs in with Google or
+GitHub and has them on every device.
+Everything else works without signing in.
 
 **What is stored:** the provider, a keyed hash (HMAC-SHA256 with
 `FLIGHTTRACKER_SUBJECT_PEPPER`) of the provider's subject id, and the two
@@ -204,14 +312,14 @@ a restart has to be started again. To sign everyone out, delete every row of
 | Endpoint | Does |
 |---|---|
 | `GET /api/auth/providers` | `{"enabled":false}` when the flag is off, else `{"enabled":true,"providers":["google","github"]}` (only configured ones); always 200, public, cached 5 min |
-| `GET /oauth2/authorization/{google,github}` | start sign-in (302 to the provider); the provider returns to `/login/oauth2/code/{google,github}`, which redirects to `/` (`/?error` on failure) |
-| `GET /api/profile` | provider, favorites, watched (503 when the flag is off, 401 when signed out) |
+| `GET /oauth2/authorization/{google,github}` | start sign-in (302 to the provider); the provider returns to `/login/oauth2/code/{google,github}`, which redirects to `/` (`/?error` on failure, `/sign-in-elsewhere` in a browser that did not start it) |
+| `GET /api/profile` | provider, account (an opaque tag, the same for one account always), favorites, watched (503 when the flag is off, 401 when signed out) |
 | `PUT`/`DELETE /api/profile/favorite` | add or remove a favorite (PUT 200, DELETE 204) |
 | `PUT`/`DELETE /api/profile/watched` | add or remove a watched flight (PUT 200, DELETE 204) |
 | `POST /api/profile/merge` | first-sign-in union of the browser lists and the server lists |
 | `GET /api/profile/export` | download everything stored, as JSON |
 | `DELETE /api/profile` | delete the profile and end the session (204) |
-| `POST /api/auth/logout` | sign out (204) |
+| `POST /api/auth/logout` | sign out (204; 412 when `X-Profile-Account` names another account than the session's) |
 
 With the flag off only `GET /api/auth/providers` and `GET /api/profile` (503)
 exist; every other path above is absent.
@@ -223,16 +331,29 @@ SameSite=Lax, 10 min; plain `FT_OAUTH_BIND`, only on the callback path, with
 that started it, and is cleared when the callback is consumed). Writes under
 `/api/profile` and `POST /api/auth/logout` need the CSRF token (403 without
 it); a signed-out call is 401.
+They also say which account they are for (`X-Profile-Account`, the `account` tag
+from `GET /api/profile`): in another account's session, as when somebody else has
+signed in from a second tab, they are 412 and change nothing. Without the header
+they apply to the session's own account. Changes waiting in
+the browser are sent only to the account they were made in.
 
 **Limits:** 200 favorites, 50 watched flights, 2048 bytes per favorite (see
-above); 120 writes per minute per profile (every PUT, DELETE of a favorite or
-watched flight, and merge; `DELETE /api/profile` and the export are exempt);
-sign-in paths (start and callback together) 20 per minute and 300 per day per
-client IP, and 16 callbacks at a time in all. Each call to a provider gives up
+above); 120 requests per minute per profile (reading the profile, the export,
+every PUT, DELETE of a favorite or watched flight, and merge); sign-out and
+`DELETE /api/profile` together 120 per minute per client IP, in an allowance no
+other request uses; sign-in paths (start and callback together) 20 per minute and 300 per day per
+client IP, 50 sign-ins under way per client IP (a new one replaces the oldest)
+and 1,000 in all, and 16 callbacks at a time in all. Each call to a provider gives up
 after 3 s without a connection or 5 s without a whole answer; the login then
 fails as `/?error`. Request bodies: 16 KiB, merge 512 KiB (413 above). Over a cap, or a
 merge whose union is over one, the API answers 409; a bad row 400; over a rate
 limit 429.
+
+**Start-up check:** with sign-in on, the app refuses to start unless
+`FLIGHTTRACKER_SUBJECT_PEPPER` and `FLIGHTTRACKER_RATE_LIMIT_PEPPER` are both set
+(32 bytes or more) and, once a provider is configured, `FLIGHTTRACKER_PUBLIC_BASE_URL`
+is an https address. A provider with only one of its two values set is not offered,
+and the log says which value is missing.
 
 Operators: the one-time setup is in `deploy/hetzner/README.md`.
 
@@ -511,7 +632,7 @@ these are ordinary, fairly useful log lines.
 - `backend/.../service/live/LiveStateStore.java` — in-memory live aircraft state (upserts, landed-streak logic, estimate clearing).
 - `backend/.../service/UsageService.java` — turns historic positions into distance/airtime figures.
 - `backend/.../service/enrichment/CallsignRouteService.java` — origin/destination per *callsign* (what a flight is), given only when it fits the aircraft's position (`RouteFit`); backs the dossier's route and the airport search. `RouteFileUpdater` keeps its data current. See [Where routes come from](#where-routes-come-from).
-- `frontend/src/main.ts` — boot/wiring; `frontend/src/map/` — the MapLibre map and its adapter (`map.ts`, app zoom units, click hit-testing), planes as symbol layers (`planes.ts`), overlap hiding (`declutter.ts`: where planes overlap, only the first discovered is drawn; there are no clusters), route; `frontend/src/ui/` — one module per UI component (`panelHistory.ts` makes the browser's Back close the topmost dialog, drawer or panel; `offlineBanner.ts` says when the server can't be reached; `bootScreen.ts` lifts the loading screen as soon as the first data and the basemap are in; `flightResume.ts` offers the flight that was open at the last visit, remembered by `selection/lastFlight.ts`); `frontend/src/units.ts` — metric or aviation units, chosen in the legend; design tokens are at the top of each component's adjacent `.css`.
+- `frontend/src/main.ts` — boot/wiring; `frontend/src/map/` — the MapLibre map and its adapter (`map.ts`, app zoom units, click hit-testing), planes as symbol layers (`planes.ts`), overlap hiding (`declutter.ts`: where planes overlap, only the first discovered is drawn; there are no clusters), route; `frontend/src/ui/` — one module per UI component (`panelHistory.ts` makes the browser's Back close the topmost dialog, drawer or panel; and keeps the address naming the open flight or airport; `openLink.ts` opens such an address, `share.ts` hands it on, `selection/link.ts` is its format, `selection/sharedFlight.ts` decides which flight a link means, from the hour it was shared in, and `selection/linkedFlight.ts` what became of that flight; `offlineBanner.ts` says when the server can't be reached; `bootScreen.ts` lifts the loading screen as soon as the first data and the basemap are in; `flightResume.ts` offers the flight that was open at the last visit, remembered by `selection/lastFlight.ts`); `frontend/src/units.ts` — metric or aviation units, chosen in the legend; design tokens are at the top of each component's adjacent `.css`.
 - `frontend/public/sw.js` — the service worker: keeps the built app files (never API answers) so the app opens without a network; how it is updated and switched off is in [`docs/agents/pwa-install.md`](docs/agents/pwa-install.md).
 - `frontend/src/map/gateIndex.ts` + `gateIndexData.ts` — the build-time OSM airport layout index (gates and remote/cargo stands per airport, generated by `scripts/build-gate-index.mjs` and fetched as its own chunk), so a provider-confirmed gate is placed at any zoom; the data is ODbL, © OpenStreetMap contributors.
 - `backend/.../service/training/` — training data for a future landing model. `EstimatorAgent` hands each new coverage gap (an aircraft near the ground or near a landing candidate that went silent) to `TrainingDataService`, which writes one compact `track_end_feature` row, and a `track_end_label` row (landed or airborne) when the aircraft reports again or a provider confirms. `LandingModel` is the hook for the learned model (the default `NoLandingModel` changes nothing).

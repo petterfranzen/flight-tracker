@@ -4,19 +4,22 @@ import com.flighttracker.dto.LiveFlight;
 import com.flighttracker.model.FlightPosition;
 import com.flighttracker.repository.AirportRepository;
 import com.flighttracker.service.enrichment.AircraftEnrichmentService;
+import com.flighttracker.service.enrichment.AircraftInfo;
 import com.flighttracker.service.enrichment.Route;
 import org.springframework.stereotype.Service;
 
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 
 /**
- * The search box's two modes over the in-memory live set: by callsign
- * (autocomplete) or by airport (the "advanced search" panel). Backs
+ * The search box's two modes over the in-memory live set: by text (the
+ * autocomplete: callsign, flight number, registration, type or airline) or by airport (the "advanced search" panel). Backs
  * FlightController's /api/flights/search; see that endpoint's javadoc for
  * how the two modes are chosen.
  */
@@ -26,28 +29,52 @@ public class LiveFlightSearch {
     /** At most this many results per search, in either mode. */
     public static final int RESULT_LIMIT = 8;
 
+    private static final Route NO_ROUTE = new Route(null, null, null, null, null, null, null, null);
+    private static final AircraftInfo NO_INFO = new AircraftInfo(null, null, null);
+
     private static final Comparator<LiveAircraft> BY_CALLSIGN_NULLS_LAST =
             Comparator.comparing(LiveAircraft::callsign, Comparator.nullsLast(Comparator.naturalOrder()));
+
+    private record Ranked(LiveAircraft aircraft, int rank) { }
 
     private final LiveStateStore liveStateStore;
     private final AircraftEnrichmentService enrichmentService;
     private final AirportRepository airportRepository;
+    private final LiveAircraftInfo aircraftInfo;
+    private final FlightStates flightStates;
 
     public LiveFlightSearch(LiveStateStore liveStateStore,
                             AircraftEnrichmentService enrichmentService,
-                            AirportRepository airportRepository) {
+                            AirportRepository airportRepository,
+                            LiveAircraftInfo aircraftInfo,
+                            FlightStates flightStates) {
         this.liveStateStore = liveStateStore;
         this.enrichmentService = enrichmentService;
         this.airportRepository = airportRepository;
+        this.aircraftInfo = aircraftInfo;
+        this.flightStates = flightStates;
     }
 
     /**
-     * Live aircraft whose callsign matches {@code callsign} (already trimmed,
-     * non-empty), ranked by LiveStateStore.searchByCallsign. Positions are
-     * EstimatorAgent's current estimate, like every other LiveStateStore read.
+     * Live aircraft the text (already trimmed, non-empty) names, best reading first: a callsign that
+     * starts with it, a registration, an aircraft type, a flight number, an airline, and last a
+     * callsign that has it anywhere (see {@link LiveTextQuery}). Positions are EstimatorAgent's
+     * current estimate, like every other LiveStateStore read; nothing here calls out.
      */
-    public List<LiveFlight> byCallsign(String callsign, Instant staleAirborneCutoff, Instant landedCutoff) {
-        return withRoutes(liveStateStore.searchByCallsign(callsign, staleAirborneCutoff, landedCutoff, RESULT_LIMIT));
+    public List<LiveFlight> byText(String text, Instant staleAirborneCutoff, Instant landedCutoff) {
+        List<LiveAircraft> live = liveStateStore.liveAircraft(staleAirborneCutoff, landedCutoff);
+        if (live.isEmpty()) return List.of();
+        Map<String, AircraftInfo> info = aircraftInfo.of(live);
+        LiveTextQuery query = new LiveTextQuery(text);
+        List<Ranked> found = new ArrayList<>();
+        for (LiveAircraft a : live) {
+            query.rank(a.callsign(), info.get(a.icao24())).ifPresent(rank -> found.add(new Ranked(a, rank)));
+        }
+        return withRoutes(found.stream()
+                .sorted(Comparator.comparingInt(Ranked::rank).thenComparing(Ranked::aircraft, BY_CALLSIGN_NULLS_LAST))
+                .limit(RESULT_LIMIT)
+                .map(Ranked::aircraft)
+                .toList(), info);
     }
 
     /**
@@ -59,7 +86,7 @@ public class LiveFlightSearch {
      * *current* flight's route (AircraftEnrichmentService.knownRoute: by
      * callsign, from CallsignRouteService's cache, which a background job
      * keeps filled for every live callsign). Ordered by callsign ascending,
-     * nulls last (no prefix-match ranking here, unlike byCallsign).
+     * nulls last (no ranking here, unlike byText).
      */
     public List<LiveFlight> byAirport(String pattern, Instant staleAirborneCutoff, Instant landedCutoff) {
         String trimmed = pattern.trim();
@@ -79,8 +106,7 @@ public class LiveFlightSearch {
                                 .isPresent())
                         .sorted(BY_CALLSIGN_NULLS_LAST)
                         .limit(RESULT_LIMIT)
-                        .map(LiveFlightSearch::toFlightPosition)
-                        .toList());
+                        .toList(), aircraftInfo.of(candidates));
             }
         }
 
@@ -93,18 +119,22 @@ public class LiveFlightSearch {
                 .filter(live -> flies(live, needle, matchingCodes))
                 .sorted(BY_CALLSIGN_NULLS_LAST)
                 .limit(RESULT_LIMIT)
-                .map(LiveFlightSearch::toFlightPosition)
-                .toList());
+                .toList(), aircraftInfo.of(candidates));
     }
 
-    /** Each result with the route already known for its flight; nothing here calls out. */
-    private List<LiveFlight> withRoutes(List<FlightPosition> positions) {
+    /** Each result with what is already known of its flight and its aircraft; nothing here calls out. */
+    private List<LiveFlight> withRoutes(List<LiveAircraft> aircraft, Map<String, AircraftInfo> info) {
         AirportNames names = new AirportNames(airportRepository);
-        return positions.stream().map(p -> enrichmentService.knownRoute(p.icao24(), p.callsign())
-                .map(r -> new LiveFlight(p,
-                        r.originAirport(), names.iata(r.originAirport()), names.name(r.originAirport(), r.originAirportName()),
-                        r.destinationAirport(), names.iata(r.destinationAirport()), names.name(r.destinationAirport(), r.destinationAirportName())))
-                .orElseGet(() -> new LiveFlight(p, null, null, null, null, null, null))).toList();
+        return aircraft.stream().map(live -> {
+            FlightPosition p = toFlightPosition(live);
+            Route r = enrichmentService.knownRoute(p.icao24(), p.callsign()).orElse(NO_ROUTE);
+            AircraftInfo a = info.getOrDefault(p.icao24(), NO_INFO);
+            return new LiveFlight(p,
+                    r.originAirport(), names.iata(r.originAirport()), names.name(r.originAirport(), r.originAirportName()),
+                    r.destinationAirport(), names.iata(r.destinationAirport()), names.name(r.destinationAirport(), r.destinationAirportName()),
+                    a.registration(), a.model(), LiveTextQuery.airlineOf(p.callsign()).orElse(a.operator()),
+                    flightStates.of(live));
+        }).toList();
     }
 
     private static boolean isExactCode(String s) {

@@ -424,6 +424,8 @@ html.standalone .app-shell {
   text-align: center;
   text-transform: uppercase;
 }
+/* Share beside the favourites takes only its word's width, so theirs still fit two lines. */
+[data-theme="cyberpunk"] .details-panel-favorite-toggle + .details-panel-share { flex: none; padding-inline: 8px; }
 [data-theme="cyberpunk"] .details-panel-favorite-toggle:hover:not(:disabled) {
   background: rgba(60, 224, 255, 0.08);
   border-color: var(--color-accent);
@@ -587,6 +589,8 @@ html.standalone .app-shell {
   .left-overlay-stack .map-legend:has(.control-panel--open) {
     min-height: 90px;
   }
+  /* No sign-in on this server: no favourites card (favoritesPanel.ts). */
+  .left-overlay-stack .favorites-panel[hidden] { display: none; }
   .left-overlay-stack .favorites-panel-toggle,
   .left-overlay-stack .map-legend-toggle { flex-shrink: 0; }
   .left-overlay-stack .favorites-panel-content,
@@ -595,6 +599,13 @@ html.standalone .app-shell {
     overflow-y: auto;
     overscroll-behavior: contain;
   }
+}
+
+/* In lower windows the account button takes the subtitle's place: with a list
+   open the column has no room there for one more row. The same height as the
+   open account menu's (ProfileMenu.css). */
+@media (min-width: 769px) and (min-height: 501px) and (max-height: 859px) {
+  .app-header:has(.profile-header-button) .app-header-subtitle { display: none; }
 }
 
 .left-overlay-stack:has(.control-panel--open) {
@@ -961,7 +972,9 @@ html.standalone .app-shell {
 }
 .details-panel-flight:hover { background: var(--color-panel-border); }
 .details-panel-flight-callsign { font-weight: 700; }
-.details-panel-flight-ground {
+.details-panel-flight-route { margin-left: auto; }
+.details-panel-flight-eta { min-width: 10ch; text-align: right; }
+.details-panel-flight-note {
   flex-basis: 100%;
   font-size: 11px;
   color: var(--color-text-muted);
@@ -1197,6 +1210,9 @@ html.standalone .app-shell {
   .details-panel-flight {
     min-height: 44px;
   }
+
+  /* Three buttons in the row: two lines of text still fit the 44px. */
+  [data-theme="cyberpunk"] .details-panel-favorite-toggle { padding-block: 4px; }
 
   /* The collapsed peek: the expand handle, the callsign, the route when it is
      known and how fresh the position is (plus "Focus plane" when it's off screen). The rest —

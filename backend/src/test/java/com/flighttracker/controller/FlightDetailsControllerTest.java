@@ -2,7 +2,7 @@ package com.flighttracker.controller;
 
 import com.flighttracker.config.AgentRequestGuard;
 import com.flighttracker.service.ClientIpResolver;
-import com.flighttracker.service.live.LiveStateStore;
+import com.flighttracker.service.live.PlaneOfFlight;
 import com.flighttracker.service.schedule.DetailsRateLimiter;
 import com.flighttracker.service.schedule.FlightDetails;
 import com.flighttracker.service.schedule.FlightDetailsService;
@@ -49,7 +49,7 @@ class FlightDetailsControllerTest {
         DetailsRateLimiter limiter = new DetailsRateLimiter(clock, new ClientIpResolver("127.0.0.1,::1"),
                 new AgentRequestGuard("https://flight.example", false));
         mvc = MockMvcBuilders.standaloneSetup(
-                new ScheduleController(schedule, details, mock(LiveStateStore.class), limiter)).build();
+                new ScheduleController(schedule, details, mock(PlaneOfFlight.class), limiter)).build();
     }
 
     private static RequestPostProcessor from(String ip) {
