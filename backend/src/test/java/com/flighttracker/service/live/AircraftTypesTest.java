@@ -140,6 +140,11 @@ class AircraftTypesTest {
             CS100,        Bombardier BD-500-1A10
             737-80,       Boeing 737 8JP
             737-10,       Boeing 737-10
+            Boeing 737-8, Boeing 737-8
+            Boeing 737-8, Boeing 737 MAX 8
+            737-8,        Boeing 737-8200
+            737-7,        Boeing 737-7
+            737-9,        Boeing 737 9 MAX
             737 MAX 8,    Boeing 737 8
             737 MAX,      Boeing 737-9
             737-8200,     Boeing 737 MAX 8-200
@@ -168,6 +173,12 @@ class AircraftTypesTest {
             737-800,    Boeing 737 MAX 8
             737-800,    Boeing 737 7H4
             737 MAX,    Boeing 737 8JP
+            Boeing 737-8, Boeing 737 8JP
+            737-8,      Boeing 737-800
+            737-8,      Boeing 737NG 8AS/W
+            737-8,      Boeing 737-9
+            737-7,      Boeing 737 7H4
+            737-9,      Boeing 737NG 924/ER/W
             747-400,    Boeing 747 8F
             747-400F,   Boeing 747 4H6
             747-8i,     Boeing 747 87UF

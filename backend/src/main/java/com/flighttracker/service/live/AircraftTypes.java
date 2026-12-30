@@ -53,7 +53,8 @@ final class AircraftTypes {
             new Rule("BCS([13])", m -> bd500(m.group(1))),
             new Rule("B?737MAX|MAX", m -> "737 ?(?:(?:\\d+ ?)?(?:MAX|8200)|(?:[789]|10)(?![A-Z0-9]))"),
             new Rule("B?737(?:MAX)?8200|MAX8200", m -> "737 ?(?:MAX ?)?8 ?200"),
-            new Rule("B?73710", m -> maxOf("10")),
+            // The MAX's own name: a "737-8" is a MAX 8, and only the "737-800" is the generation before it.
+            new Rule("B?737(7|8|9|10)", m -> maxOf(m.group(1))),
             new Rule("B?737MAX(7|8|9|10)|B3([789])M|MAX(7|8|9|10)", m -> maxOf(firstGroup(m))),
             new Rule("B?737NG", m -> "737 ?[6-9]\\w\\w(?:ER|\\b)"),
             // "737 86N": a customer's two characters after the variant; "737 8200" is a MAX. B737 is any 737.
