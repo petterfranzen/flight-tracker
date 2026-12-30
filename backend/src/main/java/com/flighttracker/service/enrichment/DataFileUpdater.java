@@ -4,10 +4,12 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
 import java.io.EOFException;
 import java.io.IOException;
 import java.io.InputStream;
 import java.net.HttpURLConnection;
+import java.net.SocketTimeoutException;
 import java.net.URI;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -16,6 +18,8 @@ import java.nio.file.attribute.FileTime;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.TimeUnit;
 
 /**
  * Keeps a copy of a public data file next to the database and hands what it
@@ -34,6 +38,8 @@ abstract class DataFileUpdater<B> {
     static final Duration FIRST_RETRY_WITH_NOTHING = Duration.ofMinutes(2);
     /** The packed files are under 5 MB. */
     static final int MAX_DOWNLOAD_BYTES = 20_000_000;
+    /** For the whole answer, however steadily it trickles in: the wait holds a scheduler thread. */
+    static final Duration DOWNLOAD_LIMIT = Duration.ofMinutes(5);
     /** A new file with fewer than this share of the current entries is taken for a broken one. */
     static final double MIN_SHARE_OF_CURRENT = 0.8;
     /** More unreadable entries than this and the format has changed. */
@@ -141,10 +147,11 @@ abstract class DataFileUpdater<B> {
         try {
             HttpURLConnection connection = open();
             try {
-                int status = connection.getResponseCode();
+                long deadline = System.nanoTime() + downloadLimit().toNanos();
+                int status = responseCode(connection, deadline);
                 if (status == HttpURLConnection.HTTP_NOT_MODIFIED) return checkEvery;
                 if (status != HttpURLConnection.HTTP_OK) throw new IOException("HTTP " + status);
-                byte[] data = download(connection);
+                byte[] data = download(connection, deadline);
                 B book = readNew(data);
                 if (size(book) < currentSize() * MIN_SHARE_OF_CURRENT) {
                     throw new UnusableFileException(size(book) + " " + contents + ", where the current file has " + currentSize());
@@ -190,12 +197,43 @@ abstract class DataFileUpdater<B> {
         return connection;
     }
 
-    private static byte[] download(HttpURLConnection connection) throws IOException {
+    /** The read timeout starts over with every byte, so a slow answer needs a limit of its own. */
+    Duration downloadLimit() {
+        return DOWNLOAD_LIMIT;
+    }
+
+    private SocketTimeoutException tooSlow() {
+        return new SocketTimeoutException("not finished after " + downloadLimit());
+    }
+
+    private int responseCode(HttpURLConnection connection, long deadline) throws IOException {
+        // The headers are read inside one call, so only closing the connection ends it early.
+        CompletableFuture<Void> tooLate = CompletableFuture.runAsync(connection::disconnect,
+                CompletableFuture.delayedExecutor(deadline - System.nanoTime(), TimeUnit.NANOSECONDS));
+        try {
+            return connection.getResponseCode();
+        } catch (IOException e) {
+            throw System.nanoTime() >= deadline ? tooSlow() : e;
+        } finally {
+            tooLate.cancel(false);
+        }
+    }
+
+    private byte[] download(HttpURLConnection connection, long deadline) throws IOException {
         try (InputStream body = connection.getInputStream()) {
-            byte[] data = body.readNBytes(MAX_DOWNLOAD_BYTES + 1);
-            if (data.length > MAX_DOWNLOAD_BYTES) {
-                throw new UnusableFileException("larger than " + MAX_DOWNLOAD_BYTES + " bytes");
+            ByteArrayOutputStream received = new ByteArrayOutputStream();
+            byte[] part = new byte[16_384];
+            for (int n; (n = body.read(part)) >= 0; ) {
+                if (System.nanoTime() >= deadline) {
+                    connection.disconnect();
+                    throw tooSlow();
+                }
+                received.write(part, 0, n);
+                if (received.size() > MAX_DOWNLOAD_BYTES) {
+                    throw new UnusableFileException("larger than " + MAX_DOWNLOAD_BYTES + " bytes");
+                }
             }
+            byte[] data = received.toByteArray();
             // The stream just ends when the connection is lost halfway.
             long announced = connection.getContentLengthLong();
             if (announced >= 0 && data.length < announced) {

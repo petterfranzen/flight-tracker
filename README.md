@@ -337,7 +337,8 @@ flowchart LR
   characters; otherwise the current one stays. The files are read one at a time,
   to keep the memory peak down. If the app stopped while reading a new file
   (`mictronics-aircraft.zip.reading` is there), it asks again three days after
-  that, or an hour when it has no file.
+  that, or an hour when it has no file. A download, of either file, that isn't
+  finished after 5 minutes is given up and tried again like any failed one.
 - **Names** (`AircraftTypeNames`). Our name for the ICAO code, from
   `backend/src/main/resources/aircraft-type-names.tsv` ("A20N" is "Airbus
   A320neo"), so a type always reads the same. For a code without one: the file's

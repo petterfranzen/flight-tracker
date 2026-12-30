@@ -39,6 +39,7 @@ class AircraftFileUpdaterTest {
     private HttpServer server;
     private volatile String tag = "\"one\"";
     private volatile byte[] body = TEN;
+    private volatile boolean dripping;
 
     @BeforeEach
     void setUp() throws IOException {
@@ -50,6 +51,9 @@ class AircraftFileUpdaterTest {
             exchange.getResponseHeaders().set("ETag", tag);
             if (tag.equals(known)) {
                 exchange.sendResponseHeaders(304, -1);
+            } else if (dripping) {
+                exchange.sendResponseHeaders(200, body.length);
+                RouteFileUpdaterTest.drip(body, exchange.getResponseBody());
             } else {
                 exchange.sendResponseHeaders(200, body.length);
                 exchange.getResponseBody().write(body);
@@ -77,7 +81,12 @@ class AircraftFileUpdaterTest {
     private final class Run {
         final AircraftDirectory directory = new AircraftDirectory();
         final AircraftFileUpdater updater = new AircraftFileUpdater(directory, clock, dir.resolve("ft.db").toString(),
-                "http://127.0.0.1:" + server.getAddress().getPort() + "/aircraft.zip", 5);
+                "http://127.0.0.1:" + server.getAddress().getPort() + "/aircraft.zip", 5) {
+            @Override
+            Duration downloadLimit() {
+                return dripping ? Duration.ofMillis(300) : super.downloadLimit();
+            }
+        };
 
         Run tickAt(Duration sinceStart) {
             now(sinceStart);
@@ -137,5 +146,18 @@ class AircraftFileUpdaterTest {
             assertThat(Files.readAllBytes(saved())).isEqualTo(TEN);
         }
         assertThat(new Run().tickAt(Duration.ofDays(13)).directory.size()).isEqualTo(10);
+    }
+
+    @Test
+    void aDownloadThatDrips_isGivenUp_andTheSavedCopyStays() throws IOException {
+        Run run = new Run().tickAt(Duration.ZERO);
+        tag = "\"two\"";
+        body = file(12);
+        dripping = true;
+
+        run.tickAt(Duration.ofDays(3));
+        assertThat(requests).hasSize(2);
+        assertThat(run.directory.size()).isEqualTo(10);
+        assertThat(Files.readAllBytes(saved())).isEqualTo(TEN);
     }
 }
