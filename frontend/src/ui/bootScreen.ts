@@ -38,6 +38,10 @@ function runBootSequence(root: HTMLElement, store: AppStore): () => void {
   const statusEl = h("div", { className: "boot-status" }, STATUS_LINES[0]);
   const barFill = h("div", { className: "boot-bar-fill", style: { width: "0%" } });
   const pctEl = h("div", { className: "boot-pct" }, "0%");
+  // Not a Tab stop: focus on it would be lost when the screen leaves. The chip has the same link.
+  const creditLink = openSkyLink("boot-credit-link", "The OpenSky Network");
+  creditLink.tabIndex = -1;
+  const creditEl = h("div", { className: "boot-credit" }, "Aircraft positions: ", creditLink);
   const screen = h(
     "div",
     { className: "boot-screen", role: "status", "aria-live": "polite" },
@@ -56,7 +60,7 @@ function runBootSequence(root: HTMLElement, store: AppStore): () => void {
       statusEl,
       h("div", { className: "boot-bar-track" }, barFill),
       pctEl,
-      h("div", { className: "boot-credit" }, "Aircraft positions: ", openSkyLink("boot-credit-link", "The OpenSky Network")),
+      creditEl,
     ),
   );
   root.appendChild(screen);

@@ -1,5 +1,5 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
-import { mockFlightApi, waitForMapReady } from "./helpers";
+import { mockFlightApi, mockSignIn, waitForMapReady } from "./helpers";
 
 // The OpenSky Network's terms ask to be named: on the loading screen and in
 // the Active/Seen chip. offline-shell.spec.ts has the same without a server.
@@ -74,4 +74,24 @@ test("a new count neither moves the chip nor takes the focus from its link", asy
   await expect(page.locator(".tracked-chip-row--active")).toContainText("12,911");
   await expect(link).toBeFocused();
   expect(await chipBox(page)).toEqual(before);
+});
+
+test("Tab during loading goes to the app, not to the loading screen's link, which is about to go", async ({ page }) => {
+  await mockFlightApi(page);
+  await mockSignIn(page);
+  let answer = () => {};
+  const held = new Promise<void>((resolve) => (answer = resolve));
+  await page.route("**/api/flights/live**", async (route) => {
+    await held;
+    await route.fallback();
+  });
+  await page.goto("/");
+  const account = page.locator(".profile-header-button");
+  await expect(page.locator(".boot-credit-link")).toBeVisible();
+  await expect(account).toBeAttached();
+  await page.keyboard.press("Tab");
+  await expect(account).toBeFocused();
+  answer();
+  await expect(page.locator(".boot-screen")).toHaveCount(0);
+  await expect(account).toBeFocused();
 });
