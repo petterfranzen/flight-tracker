@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { LIVE_FIXTURE, mockFlightApi, mockSignIn, renderedPlanes, seedWatched, waitForMapReady } from "./helpers";
+import { flightStatusOf, LIVE_FIXTURE, mockFlightApi, mockSignIn, renderedPlanes, seedWatched, waitForMapReady } from "./helpers";
 
 // The app boots MapLibre under software WebGL: a couple of map views and a
 // background poll per test need more than the default test budget on a busy box.
@@ -26,6 +26,7 @@ const row = (airborne: boolean) => ({
   status: "Scheduled",
   icao24: airborne ? plane.icao24 : null,
   airborne,
+  flightStatus: airborne ? flightStatusOf("LIVE", plane.observedAt) : { state: "NOT_LEFT", airport: null, lastHeardAt: null },
 });
 const WATCHED = [{ flightNumber: "SK2112", date: "2026-11-02", airport: "ARN", label: "LHR → ARN" }];
 

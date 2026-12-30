@@ -22,6 +22,7 @@ public record AirportFlights(
      *                   and null when it isn't known or the aircraft is due
      * @param due        nothing heard lately (since {@code observedAt}) from an arrival that by the
      *                   estimate has reached the airport: it should be landing, or have landed
+     * @param flightStatus what the flight is doing, in the words every other place uses
      */
     public record Flight(
             String icao24,
@@ -35,6 +36,7 @@ public record AirportFlights(
             boolean landed,
             Long etaMinutes,
             boolean due,
+            FlightStatus flightStatus,
             String originAirport,
             String originAirportIata,
             String originAirportName,

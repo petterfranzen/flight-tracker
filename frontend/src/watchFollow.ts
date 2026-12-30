@@ -279,13 +279,13 @@ export function createWatchFollow({ store, positions, renderAircraftLayer, selec
     void pollWatched();
   }
 
-  /** Select the watched flight's plane and fly the map to it. No-op until it is airborne. */
+  /** Select the watched flight's plane and fly the map to it. No-op until its plane is known. */
   function goToWatched(w: WatchedFlight): void {
     goToFlight(store.get("watchedStatus")[watchKey(w)] ?? null);
   }
 
   function goToFlight(row: ScheduledFlight | null): void {
-    if (!row?.airborne || !row.icao24) return;
+    if (!row?.icao24) return;
     const icao24 = row.icao24;
     const known = watchedLive.get(icao24) ?? positions().get(icao24);
     if (known) {

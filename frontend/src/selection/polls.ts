@@ -152,7 +152,10 @@ export function createSelectionPolls(deps: SelectionPollsDeps): SelectionPolls {
           const best = newerOf(existing, { ...p, asOf: Date.now() });
           positions.set(best.icao24, best);
           const prev = store.get("selectedPos");
-          store.set("selectedPos", prev && prev.icao24 === best.icao24 ? { ...prev, ...best } : { ...best, altitudeM: null, velocityMs: null, verticalRateMs: null });
+          // A push moves the marker but carries no altitude, speed or climb:
+          // those come from this response even when the push's position wins.
+          const { altitudeM, velocityMs, verticalRateMs } = p;
+          store.set("selectedPos", { ...(prev?.icao24 === best.icao24 ? prev : {}), altitudeM, velocityMs, verticalRateMs, ...best });
           store.set("selectedPosFresh", true);
           appendTrail(best);
           renderAircraftLayer();

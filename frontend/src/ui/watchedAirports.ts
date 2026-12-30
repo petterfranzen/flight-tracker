@@ -48,6 +48,12 @@ function originOf(w: WatchedFlight, row: ScheduledFlight | null): Origin | null 
   return { code, lat: ap.pos[1], lon: ap.pos[0], flightNumber: w.flightNumber, text: `${w.flightNumber} · dep ${timeOf(row?.scheduled ?? null)}${est}` };
 }
 
+/** Its plane is known and not standing at the departure airport. */
+function hasLeft(row: ScheduledFlight | null): boolean {
+  if (!row?.icao24) return false;
+  return row.airborne || row.flightStatus?.airport !== row.departureIata;
+}
+
 export function mount(map: FlightMap, store: AppStore): () => void {
   const gl = map.gl;
   let added = false;
@@ -106,14 +112,14 @@ export function mount(map: FlightMap, store: AppStore): () => void {
     added = true;
   });
 
-  /** Rebuilds the drawn set from the store: the origin of every watched flight that has not gone airborne yet. */
+  /** Rebuilds the drawn set from the store: the origin of every watched flight that has not left yet. */
   function update(): void {
     const status = store.get("watchedStatus");
     const watched = store.get("watchedFlights");
     const origins: Origin[] = [];
     for (const w of watched) {
       const row = status[watchKey(w)] ?? null;
-      if (row?.airborne) continue; // airborne: its plane is the marker now
+      if (hasLeft(row)) continue; // its plane is the marker now
       const o = originOf(w, row);
       if (o) origins.push(o);
     }

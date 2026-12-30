@@ -115,9 +115,9 @@ class AirportControllerTest {
 
     @Test
     void flights_answersTheListsAndTheirCounts() throws Exception {
-        AirportFlights.Flight flight = new AirportFlights.Flight("abc123", "SAS100", clock.instant(), 59.6, 17.9, null, true, true, false, null, false,
+        AirportFlights.Flight flight = new AirportFlights.Flight("abc123", "SAS100", clock.instant(), 59.6, 17.9, null, true, true, false, null, false, null,
                 "ESSA", "ARN", "Stockholm Arlanda", "EGLL", "LHR", "London Heathrow");
-        AirportFlights.Flight landing = new AirportFlights.Flight("abc124", "SAS200", clock.instant(), 59.0, 17.9, null, false, false, false, 7L, false,
+        AirportFlights.Flight landing = new AirportFlights.Flight("abc124", "SAS200", clock.instant(), 59.0, 17.9, null, false, false, false, 7L, false, null,
                 "EGLL", "LHR", "London Heathrow", "ESSA", "ARN", "Stockholm Arlanda");
         when(flights.forAirport("ARN")).thenReturn(Optional.of(new AirportFlights(List.of(flight), 21, List.of(landing), 1)));
 

@@ -180,13 +180,15 @@ known per callsign, so it never calls a provider:
   isn't known, and those come next. Departures come nearest first. In both lists
   what is on the ground comes last.
 - A plane not heard from for 10 minutes keeps its place by the estimate, but the
-  sheet says "about 9m, last heard 30m ago" instead of an ETA. One nothing has
+  sheet says "In the air, last heard 30m ago · ETA about 9m" instead of an ETA. One nothing has
   been heard from lately, and that by the estimate has reached the airport, is
   `due`: "Should be landing, last heard 4m ago". It comes first of all, and after
-  10 minutes below those with an ETA. The limit of 20 never cuts it (up to 30
-  minutes, when the app takes a silent flight to be over) but the far end.
-- The rows don't change places while a finger or the mouse is on the lists, nor
-  for 2 seconds after.
+  10 minutes below those with an ETA. At most 5 of them
+  are listed, the last heard from first, so that lost reception around an airport
+  doesn't push out the flights still heard. The limit of 20 never cuts those five
+  (up to 30 minutes, when the app takes a silent flight to be over) but the far end.
+- The rows don't change places while a finger, the mouse or the keyboard's focus
+  is on the lists, nor for 2 seconds after.
 - Each flight has its position, `onGround`, `atAirport` (within 10 km of the
   airport), `landed` (down according to a provider or our estimate, though last
   heard from in the air) and the ICAO code, IATA code and name of both ends.
@@ -198,6 +200,33 @@ known per callsign, so it never calls a provider:
   than 8 characters 400.
 
 An open sheet asks again once a minute while the page is visible.
+
+**What a flight is doing** is decided in one place, `FlightStates`, and sent as
+`flightStatus` (`state`, `airport`, `lastHeardAt`) with the schedule search, the
+live search, the airport's flights and a plane's `/status`. The words for it are
+in one place too, `frontend/src/ui/flightStateText.ts`, so the search, the
+watched flights, the airport sheet and the plane's panel always agree. A link to a
+flight uses it too, to tell whether the flight is still in the air:
+
+| `state` | Text | When |
+|---|---|---|
+| `NOT_LEFT` | the timetable's own status ("not airborne yet" in the watched list) | no plane is known for the flight |
+| `ON_GROUND` | On the ground at ARN | reporting from the ground, before or after the flight |
+| `IN_AIR` | In the air now | heard from in the last 10 minutes |
+| `QUIET` | In the air, last heard 3h ago | silent, and not yet due at its destination |
+| `SHOULD_BE_LANDING` | Should be landing, last heard 4m ago | silent, and by the estimate at its destination |
+| `LANDED` | Landed | a provider or our estimate says it is down |
+| `UNKNOWN` | Last seen at ARN 4h ago | silent for over 2 hours, and due or with no ETA |
+
+The timetable's status is shown alone only for `NOT_LEFT`; for the others it adds
+what the plane can't tell, such as "Boarding", "Cancelled" or the landing time.
+A landing time that comes while we still count the plane as in the air is given as
+the timetable's: "Should be landing, last heard 4m ago · timetable: landed 14:05".
+A watched flight's landing notice (`VITE_NOTIFY`, off by default) goes by the
+airport the plane is down at: its destination, or another one by name ("landed at
+GOT instead of ARN"), and never the airport it left from or one we can't tell.
+`FlightStatesTest` has the rules as a table, `frontend/tests/flight-state.spec.ts`
+the texts in every place.
 `/api/flights/search` returns the same route fields (null when the route isn't
 known), which the search results show.
 

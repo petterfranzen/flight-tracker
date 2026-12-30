@@ -9,6 +9,7 @@ import tools.jackson.databind.ObjectMapper;
 import com.flighttracker.dto.TrackStatus;
 import com.flighttracker.model.Airport;
 import com.flighttracker.model.FlightPosition;
+import com.flighttracker.service.coverage.LastSeenAirport;
 import com.flighttracker.service.coverage.GapEstimate;
 import com.flighttracker.service.coverage.TrackState;
 import org.springframework.http.ResponseEntity;
@@ -21,6 +22,7 @@ import com.flighttracker.service.enrichment.Route;
 import com.flighttracker.service.confirmation.ArrivalInfo;
 import com.flighttracker.service.confirmation.Confirmation;
 import com.flighttracker.service.confirmation.ConfirmationStore;
+import com.flighttracker.service.live.FlightStates;
 import com.flighttracker.service.live.LiveAircraft;
 import com.flighttracker.service.live.LiveAircraftInfo;
 import com.flighttracker.service.live.LiveFlightSearch;
@@ -31,6 +33,7 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
+import java.time.Clock;
 import java.time.Instant;
 import java.util.Arrays;
 import java.util.List;
@@ -74,12 +77,19 @@ class FlightControllerTest {
     @Mock
     private AirportRepository airportRepository;
     @Mock
+    private LastSeenAirport lastSeenAirport;
+    @Mock
     private LiveAircraftInfo aircraftInfo;
     private final ConfirmationStore confirmationStore = new ConfirmationStore(120, 100);
 
     private FlightController controller() {
         return new FlightController(liveStateStore, positionRepository, viewportService, confirmationStore,
-                new LiveFlightSearch(liveStateStore, enrichmentService, airportRepository, aircraftInfo));
+                new LiveFlightSearch(liveStateStore, enrichmentService, airportRepository, aircraftInfo, flightStates()),
+                flightStates());
+    }
+
+    private FlightStates flightStates() {
+        return new FlightStates(liveStateStore, enrichmentService, lastSeenAirport, Clock.systemUTC());
     }
 
     // LiveAircraft has no public constructor test helper of its own (it's a
@@ -336,6 +346,16 @@ class FlightControllerTest {
     }
 
     @Test
+    void status_namesTheAirportTheLastReportWasAt() throws Exception {
+        LiveAircraft a = withGap(false, null);
+        when(lastSeenAirport.codeFor(a)).thenReturn("ARN");
+
+        JsonNode json = statusJson(a);
+        assertThat(json.get("lastSeenAirport").asText()).isEqualTo("ARN");
+        assertThat(json.at("/flightStatus/airport").asText()).isEqualTo("ARN");
+    }
+
+    @Test
     void status_unknownAircraft_is404() {
         when(liveStateStore.get("000000")).thenReturn(Optional.empty());
 
@@ -349,7 +369,7 @@ class FlightControllerTest {
         assertThat(values(json, JsonNode::asText, "state", "source", "sourceKind", "lastSeenAt"))
                 .containsExactly("LIVE", "adsb", "observed", "2026-10-12T11:00:00Z");
         assertThat(json.get("confidence").isNull()).isTrue();
-        for (String k : List.of("estimate", "landing", "gate", "terminal", "confirmedAt")) {
+        for (String k : List.of("estimate", "landing", "gate", "terminal", "confirmedAt", "lastSeenAirport")) {
             assertThat(json.has(k)).as(k).isTrue();
             assertThat(json.get(k).isNull()).as(k).isTrue();
         }

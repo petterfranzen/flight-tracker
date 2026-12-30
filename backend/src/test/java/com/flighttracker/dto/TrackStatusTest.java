@@ -52,7 +52,8 @@ class TrackStatusTest {
     }
 
     private static final List<String> STATUS_FIELDS = List.of("icao24", "state", "confidence", "source", "sourceKind",
-            "lastSeenAt", "lastSeenLat", "lastSeenLon", "estimate", "landing", "gate", "terminal", "confirmedAt");
+            "lastSeenAt", "lastSeenLat", "lastSeenLon", "estimate", "landing", "gate", "terminal", "confirmedAt",
+            "lastSeenAirport", "flightStatus");
 
     @Test
     void liveAircraft_isLive_observed_withNoConfidenceEstimateOrLanding() throws Exception {

@@ -12,6 +12,7 @@ import com.flighttracker.service.LiveVisibilityWindows;
 import com.flighttracker.service.ViewportService;
 import com.flighttracker.service.confirmation.ConfirmationStore;
 import com.flighttracker.service.live.ActiveTrafficQuery;
+import com.flighttracker.service.live.FlightStates;
 import com.flighttracker.service.live.LiveFlightSearch;
 import com.flighttracker.service.live.LiveStateStore;
 import com.flighttracker.service.live.PlaneAllowance;
@@ -36,17 +37,20 @@ public class FlightController {
     private final ViewportService viewportService;
     private final ConfirmationStore confirmationStore;
     private final LiveFlightSearch flightSearch;
+    private final FlightStates flightStates;
 
     public FlightController(LiveStateStore liveStateStore,
                              FlightPositionRepository positionRepository,
                              ViewportService viewportService,
                              ConfirmationStore confirmationStore,
-                             LiveFlightSearch flightSearch) {
+                             LiveFlightSearch flightSearch,
+                             FlightStates flightStates) {
         this.liveStateStore = liveStateStore;
         this.positionRepository = positionRepository;
         this.viewportService = viewportService;
         this.confirmationStore = confirmationStore;
         this.flightSearch = flightSearch;
+        this.flightStates = flightStates;
     }
 
     /**
@@ -141,7 +145,8 @@ public class FlightController {
     public ResponseEntity<TrackStatus> status(@PathVariable String icao24) {
         icao24 = normalizeIcao24(icao24);
         return liveStateStore.get(icao24)
-                .map(a -> ResponseEntity.ok(TrackStatus.from(a, confirmationStore.forAircraft(a))))
+                .map(a -> ResponseEntity.ok(TrackStatus.from(a, confirmationStore.forAircraft(a))
+                        .withFlightStatus(flightStates.of(a))))
                 .orElseGet(() -> ResponseEntity.notFound().build());
     }
 

@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { LIVE_FIXTURE, mockFlightApi, waitForMapReady } from "./helpers";
+import { flightStatusOf, LIVE_FIXTURE, mockFlightApi, waitForMapReady } from "./helpers";
 
 /**
  * The flight-number field finds planes by more than their callsign: flight
@@ -13,7 +13,7 @@ const list = (page: Page) => page.locator("#flight-suggestions");
 const suggestions = (page: Page) => list(page).getByRole("option");
 const message = (page: Page) => page.locator(".flight-search-message");
 
-const plane = (icao24: string, callsign: string, more: Record<string, unknown>) => ({ ...LIVE_FIXTURE[0], icao24, callsign, onGround: false, ...more });
+const plane = (icao24: string, callsign: string, more: Record<string, unknown>) => ({ ...LIVE_FIXTURE[0], icao24, callsign, onGround: false, flightStatus: flightStatusOf(more.onGround ? "ON_GROUND" : "LIVE", LIVE_FIXTURE[0].observedAt), ...more });
 const EMIRATES = plane("896457", "UAE160", { originAirport: "OMDB", originAirportIata: "DXB", destinationAirport: "ESSA", destinationAirportIata: "ARN", operator: "Emirates", model: "Airbus A380 861", registration: "A6-EUV" });
 const BRITISH = plane("406a01", "BAW784", { operator: "British Airways", model: null, registration: null });
 const PARKED = plane("4ac9e1", "SAS1", { operator: "SAS", model: "Airbus A320 251N", registration: "SE-ROA", onGround: true });
@@ -84,10 +84,10 @@ test("Search lists the planes with their type and registration, and asks the sch
   const hit = page.locator(".flight-search-hit");
   await field(page).fill("Emirates");
   await field(page).press("Enter");
-  await expect(hit.locator(".flight-search-detail")).toHaveText("in the air now · Airbus A380 861 · A6-EUV");
+  await expect(hit.locator(".flight-search-detail")).toHaveText("In the air now · Airbus A380 861 · A6-EUV");
   await field(page).fill("SE-ROA");
   await field(page).press("Enter");
-  await expect(hit.locator(".flight-search-detail")).toHaveText("on the ground now · Airbus A320 251N · SE-ROA");
+  await expect(hit.locator(".flight-search-detail")).toHaveText("On the ground · Airbus A320 251N · SE-ROA");
   await field(page).fill("Concorde");
   await field(page).press("Enter");
   await expect(message(page)).toHaveText(`No matching flights. ${KNOWN_ONLY}`);

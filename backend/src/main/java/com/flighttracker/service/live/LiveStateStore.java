@@ -522,6 +522,11 @@ public class LiveStateStore {
         return Optional.ofNullable(byIcao24.get(icao24));
     }
 
+    /** The aircraft's track state, as {@link #stateOf} stamps it on its marker; empty when it isn't live. */
+    public Optional<TrackState> trackState(String icao24) {
+        return get(icao24).map(this::stateOf);
+    }
+
     static FlightPosition toFlightPosition(LiveAircraft a) {
         return new FlightPosition(a.id(), a.icao24(), a.callsign(), a.observedAt(),
                 a.displayLatitude(), a.displayLongitude(), a.altitudeM(), a.velocityMs(),

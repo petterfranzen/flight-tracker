@@ -28,6 +28,19 @@ export const REMOVE_AFTER_MS = DAY_MS;
 /** A watch with no status at all is dropped once it is this many days old. */
 export const STALE_NO_STATUS_DAYS = 2;
 
+/** What the board's status adds once the plane itself is known: nothing when it only says where the plane is. */
+export function boardRemark(status: string | null): string | null {
+  const s = norm(status);
+  return s === "" || BEFORE_DEPARTURE.has(s) || DEPARTED.has(s) || LANDED.has(s) ? null : status;
+}
+
+/** "landed 12:04" when the board says so, "landed" without a time; null when it doesn't. */
+export function landedText(row: ScheduledFlight | null): string | null {
+  if (!LANDED.has(norm(row?.status))) return null;
+  const time = timeOf(bestKnownTime(row));
+  return time ? `landed ${time}` : "landed";
+}
+
 const norm = (status: string | null | undefined): string => (status ?? "").trim().toLowerCase();
 
 /** The instant a watched flight's row is best known to be (actual, else estimated, else scheduled). */
@@ -56,7 +69,7 @@ export function daysPast(date: string, today: string): number {
 }
 
 /**
- * The line under a not-airborne watched flight (#535 rule 1). "not airborne
+ * The line under a watched flight without a known plane (#535 rule 1). "not airborne
  * yet" only before departure; a departed/active flight with no live aircraft
  * says so; a landed one gives its time; cancelled/deleted/diverted show the
  * status alone. An unknown status also shows just its own text.
@@ -65,10 +78,8 @@ export function watchDetail(row: ScheduledFlight | null): string {
   const status = norm(row?.status);
   const text = (row?.status ?? "").trim();
   if (status === "") return "not airborne yet";
-  if (LANDED.has(status)) {
-    const time = timeOf(bestKnownTime(row));
-    return time ? `landed ${time}` : "landed";
-  }
+  const landed = landedText(row);
+  if (landed) return landed;
   if (DEPARTED.has(status)) return "no live position";
   if (CLOSED.has(status)) return text;
   if (BEFORE_DEPARTURE.has(status)) return "not airborne yet";

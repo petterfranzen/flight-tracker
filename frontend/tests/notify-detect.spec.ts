@@ -3,6 +3,7 @@ import { chooseChannel, observeFlight } from "../src/notify/detect";
 import { emptyState, pruneNotifyState } from "../src/notify/state";
 import type { FlightNotifyState, FlightSample } from "../src/notify/types";
 import type { ScheduledFlight } from "../src/api/flightApi";
+import type { FlightStatus } from "../src/types/flight";
 
 // Pure detector rules (#82 design §3): no page, no map, no network. The
 // two-tick guards, the "never from a failed board" guard, dedup and the 72 h
@@ -27,10 +28,13 @@ const row = (airborne: boolean, overrides: Partial<ScheduledFlight> = {}): Sched
   ...overrides,
 });
 
+/** Where the server says the plane is: on the ground at ARN, the destination, unless a test says otherwise. */
+const at = (airport: string | null, state: FlightStatus["state"] = "ON_GROUND"): FlightStatus => ({ state, airport, lastHeardAt: "2026-11-02T10:20:00Z" });
+
 const sample = (state: FlightNotifyState, opts: Partial<FlightSample> & { airborne?: boolean; onGround?: boolean | null; boardStatus?: FlightSample["boardStatus"]; nowMs?: number } = {}) =>
   observeFlight(state, {
     key: "SK528|2026-11-02|ARN",
-    row: opts.row === undefined ? row(opts.airborne ?? false) : opts.row,
+    row: opts.row === undefined ? row(opts.airborne ?? false, { flightStatus: opts.onGround ? at("ARN") : at(null, "IN_AIR") }) : opts.row,
     position: opts.onGround === null ? null : { onGround: opts.onGround ?? false },
     nowMs: opts.nowMs ?? 1_762_000_000_000,
     boardStatus: opts.boardStatus,
@@ -82,6 +86,42 @@ test("landing needs two on-ground polls after being airborne", () => {
   step = sample(state, { airborne: false, onGround: true });
   expect(step.event?.kind).toBe("landed");
   expect(step.event?.text).toContain("SK528 landed at ARN");
+});
+
+const FROM_ARN = { direction: "departures", airport: "ARN", departureIata: "ARN", arrivalIata: "LHR", actual: "2026-11-02T08:05:00Z" } as const;
+
+/** Two polls on the ground after a flight, and what they announce. */
+function down(overrides: Partial<ScheduledFlight>): (string | null)[] {
+  let state: FlightNotifyState = { ...emptyState(), airborne: true, everAirborne: true, airborneStreak: 2, lastEventKeys: ["takeoff"] };
+  return [1, 2].map(() => {
+    const step = sample(state, { row: row(false, overrides), onGround: true, nowMs: Date.parse("2026-11-02T10:30:00Z") });
+    state = step.state;
+    return step.event?.text ?? null;
+  });
+}
+
+test("a departure lands at its destination, not where it left, and not at the time it left", () => {
+  expect(down({ ...FROM_ARN, flightStatus: at("LHR") })).toEqual([null, "SK528 landed at LHR, 11:30."]);
+});
+
+test("an arrival lands at the time the board gives", () => {
+  expect(down({ actual: "2026-11-02T10:22:00Z", flightStatus: at("ARN") })).toEqual([null, "SK528 landed at ARN, 11:22."]);
+});
+
+test("down at another airport, that one is named", () => {
+  expect(down({ ...FROM_ARN, flightStatus: at("LGW") })).toEqual([null, "SK528 landed at LGW instead of LHR, 11:30."]);
+  expect(down({ actual: "2026-11-02T10:22:00Z", flightStatus: at("GOT") })).toEqual([null, "SK528 landed at GOT instead of ARN, 11:30."]);
+});
+
+test("no landing is announced at the origin, at an unknown place or while the server still has it in the air", () => {
+  const silent = [null, null];
+  expect(down({ ...FROM_ARN, flightStatus: at("ARN") })).toEqual(silent);
+  expect(down({ flightStatus: at("LHR") })).toEqual(silent);
+  expect(down({ ...FROM_ARN, flightStatus: at(null) })).toEqual(silent);
+  expect(down({ ...FROM_ARN, flightStatus: at("LHR", "IN_AIR") })).toEqual(silent);
+  expect(down({ ...FROM_ARN, flightStatus: undefined })).toEqual(silent);
+  // An origin the board doesn't give can't be told from another airport.
+  expect(down({ departureIata: null, flightStatus: at("LHR") })).toEqual(silent);
 });
 
 test("a touch-and-go resets the on-ground streak and does not announce a landing", () => {

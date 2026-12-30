@@ -1,5 +1,5 @@
 import { expect, test, type Page, type WebSocketRoute } from "@playwright/test";
-import { findMarkerNear, LIVE_FIXTURE, mockFlightApi, setMapView, waitForMapReady, waitForPlanes } from "./helpers";
+import { flightStatusOf, clockAtFixtures, findMarkerNear, LIVE_FIXTURE, mockFlightApi, setMapView, waitForMapReady, waitForPlanes } from "./helpers";
 
 // The aircraft dossier's Speed and Vertical rate rows (dossierPanel.ts).
 // Selecting from a marker only gives a LiveMarker, which carries neither,
@@ -70,21 +70,56 @@ test.describe("dossier speed and vertical rate", () => {
     push(3, 231.4, -0.04);
     await expect(verticalRate).toHaveText("+0.0 m/s");
   });
+
+  // A push carries no altitude or speed (LiveFeedBroadcaster). One that beat the
+  // poll's response used to leave the plane without either until the next poll.
+  test("a push that arrives before the poll's response doesn't cost the panel its altitude and speed", async ({ page }) => {
+    const target = LIVE_FIXTURE.find((p) => p.icao24 === "4aad15")!;
+    const at = (offsetMs: number) => new Date(Date.now() + offsetMs).toISOString();
+    await mockFlightApi(page);
+    let answer = () => {};
+    const pushed = new Promise<void>((resolve) => (answer = resolve));
+    await page.route("**/api/flights/4aad15/live*", async (route) => {
+      await pushed;
+      await route.fulfill({ json: { ...target, observedAt: at(-60_000), altitudeM: 914, velocityMs: 100, verticalRateMs: -4 } });
+    });
+    let feed: WebSocketRoute | null = null;
+    await page.routeWebSocket("**/ws/live", (ws) => {
+      feed = ws;
+    });
+    await page.goto("/");
+    await waitForMapReady(page);
+    await setMapView(page, target.latitude, target.longitude, 11);
+    await waitForPlanes(page);
+    await (await findMarkerNear(page, target.latitude, target.longitude)).click();
+    const value = (name: string) => page.locator(".details-panel dt", { hasText: new RegExp(`^${name}$`) }).locator("+ dd");
+    const updated = page.locator(".details-panel-updated");
+    await expect(updated).toContainText("⚠");
+
+    const { icao24, callsign, latitude, longitude, headingDeg, onGround } = target;
+    feed!.send(JSON.stringify({ icao24, callsign, observedAt: at(-1_000), latitude, longitude, headingDeg, onGround }));
+    await expect(updated).not.toContainText("⚠"); // the push is in
+    answer();
+    await expect(value("Altitude")).toHaveText("914 m");
+    await expect(value("Speed")).toHaveText("360 km/h");
+    await expect(value("Vertical rate")).toHaveText("-4.0 m/s");
+  });
 });
 
 // AFR88HJ at ARN: "Landed 90% (inferred)", last updated 1 h ago, yet the panel
 // still read 230 km/h, -2.9 m/s and ETA 1m from its last airborne report.
 test.describe("dossier values once the flight is over or the data is stale", () => {
-  // The fixture's reports are months old: every one is stale.
+  // The page's clock runs 20 min after the fixture's reports: every one is stale.
   const target = LIVE_FIXTURE.find((p) => p.icao24 === "4d00d9")!; // airborne, 128.84 m/s, +6.5 m/s
 
   async function open(page: Page, state: string | null, dossier: Record<string, unknown> = {}) {
+    await clockAtFixtures(page);
     await mockFlightApi(page);
     await page.route("**/api/aircraft/4d00d9", (route) => route.fulfill({ json: { icao24: "4d00d9", etaMinutes: 1, flightMinutes: 40, ...dossier } }));
     if (state) {
       await page.route("**/api/flights/4d00d9/status", (route) =>
         route.fulfill({
-          json: { icao24: "4d00d9", state, confidence: 0.9, source: "physics", sourceKind: "inferred", lastSeenAt: target.observedAt, lastSeenLat: target.latitude, lastSeenLon: target.longitude, estimate: null, landing: null, gate: null, terminal: null, confirmedAt: null },
+          json: { icao24: "4d00d9", state, confidence: 0.9, source: "physics", sourceKind: "inferred", lastSeenAt: target.observedAt, lastSeenLat: target.latitude, lastSeenLon: target.longitude, estimate: null, landing: null, gate: null, terminal: null, confirmedAt: null, flightStatus: flightStatusOf(state, target.observedAt) },
         }),
       );
     }
@@ -130,6 +165,7 @@ test.describe("dossier field layout", () => {
   const target = LIVE_FIXTURE.find((p) => p.icao24 === "4aad15")!;
 
   async function openDossier(page: Page, dossier: Record<string, unknown>) {
+    await clockAtFixtures(page);
     await mockFlightApi(page);
     await page.route("**/api/aircraft/4aad15", (route) =>
       route.fulfill({ json: { icao24: "4aad15", ...dossier } }),

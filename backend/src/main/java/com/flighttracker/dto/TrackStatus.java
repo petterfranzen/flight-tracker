@@ -20,6 +20,9 @@ import java.util.Optional;
  * @param sourceKind observed, inferred or confirmed
  * @param estimate   only for COVERAGE_LOST and LANDED_INFERRED
  * @param landing    only when the estimator found a landing airport
+ * @param lastSeenAirport code (IATA, else ICAO) of the airport the last report was at, null when
+ *                   it was at none; filled by /status only (see LastSeenAirport)
+ * @param flightStatus what the flight is doing, in the words every other place uses; filled by /status only
  */
 public record TrackStatus(String icao24,
                           TrackState state,
@@ -33,7 +36,21 @@ public record TrackStatus(String icao24,
                           Landing landing,
                           String gate,
                           String terminal,
-                          Instant confirmedAt) {
+                          Instant confirmedAt,
+                          String lastSeenAirport,
+                          FlightStatus flightStatus) {
+
+    public TrackStatus(String icao24, TrackState state, Double confidence, String source, String sourceKind,
+                       Instant lastSeenAt, double lastSeenLat, double lastSeenLon, Estimate estimate,
+                       Landing landing, String gate, String terminal, Instant confirmedAt) {
+        this(icao24, state, confidence, source, sourceKind, lastSeenAt, lastSeenLat, lastSeenLon, estimate,
+                landing, gate, terminal, confirmedAt, null, null);
+    }
+
+    public TrackStatus withFlightStatus(FlightStatus status) {
+        return new TrackStatus(icao24, state, confidence, source, sourceKind, lastSeenAt, lastSeenLat, lastSeenLon,
+                estimate, landing, gate, terminal, confirmedAt, status.airport(), status);
+    }
 
     /** The estimated position; {@code radiusM} is the ~95% horizontal radius, {@code at} when it was computed. */
     public record Estimate(double lat, double lon, double radiusM, Instant at, double landingProbability) { }

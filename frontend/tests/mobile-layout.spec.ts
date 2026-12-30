@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { findMarkerNear, LIVE_FIXTURE, mockFlightApi, mockSignIn, planeTarget, searchFlight, setMapView, settledBox, waitForMapReady, waitForPlanes } from "./helpers";
+import { clockAtFixtures, findMarkerNear, LIVE_FIXTURE, mockFlightApi, mockSignIn, planeTarget, searchFlight, setMapView, settledBox, waitForMapReady, waitForPlanes } from "./helpers";
 
 /** Clicks 4aad15 itself once it is drawn (it can drop out for a moment after a view change). */
 async function selectDrawn(page: Page, icao24: string): Promise<void> {
@@ -515,6 +515,7 @@ test.describe("mobile layout", () => {
 
   test("expanding the sheet keeps the attribution clear of the FAB column, and the buttons the sheet covers are gone rather than half-tappable (#421)", async ({ page }) => {
     await page.setViewportSize(MOBILE_VIEWPORT);
+    await clockAtFixtures(page); // hours later the sheet has fewer rows
     await mockFlightApi(page);
     await mockSignIn(page); // the whole column: favourites and the account button too
     // A known route, so the sheet is content-sized and genuinely tall: that is

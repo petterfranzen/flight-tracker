@@ -29,7 +29,8 @@ function routeOf(row: FlightSample["row"]): string {
  *
  * Landing: the live position's `onGround` is true for two consecutive polls
  * after the flight has been seen airborne. A row's `airborne` merely dropping
- * is not a landing — that also happens when coverage is lost.
+ * is not a landing — that also happens when coverage is lost. Nor is a plane on
+ * the ground where it started: see landingText.
  *
  * A row is never read when the board answered `stale`/`incomplete`, and a
  * missing row leaves the state untouched: a failed board never notifies.
@@ -50,12 +51,8 @@ export function observeFlight(state: FlightNotifyState, sample: FlightSample): {
   if (takeoffDue(next)) {
     return announce(next, sample, row, { kind: "takeoff", text: `${row.flightNumber} ${routeOf(row)} is airborne.` });
   }
-  if (landingDue(next)) {
-    return announce(next, sample, row, {
-      kind: "landed",
-      text: `${row.flightNumber} landed at ${row.airport}, ${timeLabel(row.actual, sample.nowMs)}.`,
-    });
-  }
+  const landing = landingDue(next) ? landingText(row, sample.nowMs) : null;
+  if (landing) return announce(next, sample, row, { kind: "landed", text: landing });
   return { state: next, event: null };
 }
 
@@ -92,6 +89,27 @@ function takeoffDue(next: FlightNotifyState): boolean {
 function landingDue(next: FlightNotifyState): boolean {
   const confirmed = next.everAirborne && next.onGroundStreak >= 2;
   return confirmed && !next.lastEventKeys.includes("landed");
+}
+
+/**
+ * What to say of a flight that is down, by the airport its plane is at: its
+ * destination, or another one, named as such. Null, so nothing is said, at the
+ * airport it left from or where the airport isn't known. `actual` is the board's
+ * landing time only on an arrivals board; on a departures board it is when the
+ * flight left.
+ */
+function landingText(row: Row, nowMs: number): string | null {
+  const status = row.flightStatus;
+  if (status?.state !== "ON_GROUND" && status?.state !== "LANDED") return null;
+  const at = status.airport;
+  if (!at) return null;
+  if (at === row.arrivalIata) {
+    const boardTime = row.direction === "arrivals" ? row.actual : null;
+    return `${row.flightNumber} landed at ${at}, ${timeLabel(boardTime, nowMs)}.`;
+  }
+  if (!row.departureIata || at === row.departureIata) return null;
+  const instead = row.arrivalIata ? ` instead of ${row.arrivalIata}` : "";
+  return `${row.flightNumber} landed at ${at}${instead}, ${timeLabel(null, nowMs)}.`;
 }
 
 function announce(

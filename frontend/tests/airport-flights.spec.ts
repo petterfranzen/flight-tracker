@@ -31,11 +31,22 @@ const FLIGHTS = {
 const list = (page: Page, name: "Departures" | "Arrivals") => page.getByRole("region", { name: new RegExp(`^${name}`) });
 const rows = (page: Page, name: "Departures" | "Arrivals") => list(page, name).getByRole("button");
 
+/** As the server decides it (FlightStates.java). */
+function stateOf(row: Row): string {
+  if (row.landed) return "LANDED";
+  if (row.onGround) return "ON_GROUND";
+  if (row.due) return "SHOULD_BE_LANDING";
+  return (row.heardAgo as number) > 10 ? "QUIET" : "IN_AIR";
+}
+
 type Answer = { status?: number; json: unknown };
 function served({ status, json }: Answer): Answer {
   if (!json) return { status, json };
   const { departures, arrivals, ...counts } = json as { departures: Row[]; arrivals: Row[] };
-  const stamp = ({ heardAgo, ...row }: Row): Row => ({ ...row, observedAt: new Date(Date.now() - (heardAgo as number) * 60_000).toISOString() });
+  const stamp = ({ heardAgo, ...row }: Row): Row => {
+    const observedAt = new Date(Date.now() - (heardAgo as number) * 60_000).toISOString();
+    return { ...row, observedAt, flightStatus: { state: stateOf({ heardAgo, ...row }), airport: row.onGround ? (row.atAirport ? "ARN" : "OSD") : null, lastHeardAt: observedAt } };
+  };
   return { status, json: { ...counts, departures: departures.map(stamp), arrivals: arrivals.map(stamp) } };
 }
 
@@ -64,10 +75,10 @@ test("the airport sheet lists arrivals with the minutes to landing, then departu
     /^SAS905 OSD → ARN ETA 3m$/,
     /^SAS904 OSD → ARN ETA 1h 14m$/,
     /^SAS902 OSD → ARN$/,
-    /^SAS903 OSD → ARN On the ground elsewhere$/,
+    /^SAS903 OSD → ARN On the ground at OSD$/,
     /^SAS906 OSD → ARN Landed$/,
   ]);
-  await expect(rows(page, "Departures")).toHaveText([new RegExp(`^${PLANE.callsign} ARN → LHR$`), /^SAS901 ARN → LHR On the ground here$/]);
+  await expect(rows(page, "Departures")).toHaveText([new RegExp(`^${PLANE.callsign} ARN → LHR$`), /^SAS901 ARN → LHR On the ground at ARN$/]);
   await expect(page.locator(".details-panel")).toContainText("Not the airport's timetable");
 
   await rows(page, "Departures").first().click();
@@ -86,11 +97,11 @@ test("an arrival not heard from for a while says so instead of a plain ETA", asy
   await expect(rows(page, "Arrivals")).toHaveText([
     /^SAS911 OSD → ARN Should be landing, last heard 4m ago$/,
     /^SAS912 OSD → ARN ETA 3m$/,
-    /^SAS913 OSD → ARN about 9m, last heard 30m ago$/,
+    /^SAS913 OSD → ARN In the air, last heard 30m ago · ETA about 9m$/,
     /^SAS914 OSD → ARN Should be landing, last heard 25m ago$/,
   ]);
   const colour = (text: string) => rows(page, "Arrivals").getByText(text).evaluate((el) => getComputedStyle(el).color);
-  expect(await colour("about 9m, last heard 30m ago")).not.toBe(await colour("ETA 3m"));
+  expect(await colour("In the air, last heard 30m ago · ETA about 9m")).not.toBe(await colour("ETA 3m"));
 });
 
 const A = flight("4aad91", "SAS911", { ...FROM_OSD, ...TO_ARN, etaMinutes: 5 });
@@ -124,6 +135,38 @@ test("the rows keep their places while the mouse is on them, and for two seconds
   await expect(rows(page, "Arrivals")).toHaveText([/^SAS911/, /^SAS912/]);
   await page.locator("#airport-details-panel-heading").hover();
   await page.clock.runFor(2_100);
+  await expect(rows(page, "Arrivals")).toHaveText(IN_NEW_ORDER);
+});
+
+test("the rows keep their places while the keyboard is on them, and for two seconds after", async ({ page }) => {
+  let answer = BEFORE;
+  await page.clock.install();
+  const asked = await openArlanda(page, () => answer);
+  await expect(rows(page, "Arrivals")).toHaveCount(2);
+  await freezeClock(page);
+  const first = rows(page, "Arrivals").filter({ hasText: "SAS911" });
+  await expect(async () => {
+    await page.keyboard.press("Tab");
+    await expect(first).toBeFocused({ timeout: 100 });
+  }).toPass();
+
+  answer = AFTER;
+  // Twice: the first refresh redraws the row that has focus.
+  for (const refreshes of [2, 3]) {
+    await page.clock.runFor(61_000);
+    await expect.poll(() => asked.length).toBe(refreshes);
+    await expect(rows(page, "Arrivals")).toHaveText([/^SAS911 .*ETA 6m$/, /^SAS912 .*ETA 3m$/]);
+    await expect(first).toBeFocused();
+  }
+  // So the next row is the one that was shown there.
+  await page.keyboard.press("Tab");
+  await expect(rows(page, "Arrivals").filter({ hasText: "SAS912" })).toBeFocused();
+
+  await page.keyboard.press("Tab");
+  await expect(rows(page, "Arrivals").filter({ hasText: "SAS912" })).not.toBeFocused();
+  await page.clock.runFor(1_500);
+  await expect(rows(page, "Arrivals")).toHaveText([/^SAS911/, /^SAS912/]);
+  await page.clock.runFor(600);
   await expect(rows(page, "Arrivals")).toHaveText(IN_NEW_ORDER);
 });
 

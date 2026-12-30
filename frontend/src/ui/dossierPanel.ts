@@ -2,6 +2,7 @@ import type { AppStore } from "../state/appState";
 import type { AircraftDossier, AirportFlight, SelectedPosition } from "../types/flight";
 import { isAircraftFavorited, isRouteFavorited } from "../favorites";
 import { h, clear, type Child } from "./h";
+import { flightStateText } from "./flightStateText";
 import { airportLink, flightLink } from "../selection/link";
 import { shareButton } from "./share";
 import { routeCodes } from "./routeText";
@@ -11,7 +12,7 @@ import {
   field,
   fieldContext,
   formatDurationMinutes,
-  formatAgo,
+  isLongSilent,
   isStale,
   statusLine,
   writeUpdatedLine,
@@ -33,6 +34,8 @@ export function mount(root: HTMLElement, store: AppStore): () => void {
   // every other change (a new selection, dossier arriving, favorites,
   // expand/collapse, …) rebuilds the panel outright.
   let updatedLineEl: HTMLElement | null = null;
+  let stateLineEl: HTMLElement | null = null;
+  let renderedAge = "";
 
   // A polite live region that exists from mount and only ever changes its
   // text (#421): one inserted together with its message is not reliably
@@ -52,11 +55,14 @@ export function mount(root: HTMLElement, store: AppStore): () => void {
     const scrollTop = scroller(host)?.scrollTop ?? 0;
     clear(host);
     updatedLineEl = null;
+    stateLineEl = null;
     const selectedPos = store.get("selectedPos");
     const airportDossier = store.get("airportDossier");
     if (selectedPos) {
       const built = renderAircraftPanel(store);
       updatedLineEl = built.updatedLine;
+      stateLineEl = built.stateLine;
+      renderedAge = ageClass(store.get("selectedPos")!, store.get("nowMs"));
       host.appendChild(built.panel);
     } else if (airportDossier) {
       host.appendChild(renderAirportPanel(store));
@@ -98,13 +104,17 @@ export function mount(root: HTMLElement, store: AppStore): () => void {
     const selectedPos = store.get("selectedPos");
     if (!selectedPos) return;
     const nowMs = store.get("nowMs");
-    const stale = isStale(selectedPos.observedAt, nowMs);
-    // Going stale changes how speed, climb and ETA read, not just this line.
-    if (stale !== updatedLineEl.classList.contains("details-panel-updated--stale")) {
+    // Going stale changes how speed, climb and ETA read, not just this line; hours of silence hides them.
+    if (ageClass(selectedPos, nowMs) !== renderedAge) {
       renderAll();
       return;
     }
     writeUpdatedLine(updatedLineEl, updatedLineInput(store, selectedPos));
+    const line = aircraftStatusLine(store, selectedPos);
+    if (stateLineEl && line && line.textContent !== stateLineEl.textContent) {
+      stateLineEl.replaceWith(line);
+      stateLineEl = line;
+    }
   }
 
   // Escape closes the open dossier. Skips while a modal overlay is open (the
@@ -128,6 +138,12 @@ export function mount(root: HTMLElement, store: AppStore): () => void {
     detachEscape();
     clear(root);
   };
+}
+
+/** Which way the panel's values read for a report this old. */
+function ageClass({ observedAt }: SelectedPosition, nowMs: number): string {
+  if (isLongSilent(observedAt, nowMs)) return "long-silent";
+  return isStale(observedAt, nowMs) ? "stale" : "fresh";
 }
 
 /** The part of the panel that scrolls. */
@@ -199,6 +215,11 @@ function restoreFocus(container: HTMLElement, focus: PanelFocus): void {
   const same = focus.flight ? matches.find((el) => el.dataset.flight === focus.flight) : (matches[focus.index] ?? matches[0]);
   const target = (same ?? container.querySelector(".details-panel-title")) as HTMLElement | null;
   target?.focus({ preventScroll: true });
+}
+
+function aircraftStatusLine(store: AppStore, { observedAt }: SelectedPosition): HTMLElement | null {
+  const nowMs = store.get("nowMs");
+  return statusLine(store.get("trackStatus"), { approximate: store.get("gateApproximate") === true, longSilent: isLongSilent(observedAt, nowMs), nowMs });
 }
 
 function updatedLineInput(store: AppStore, selectedPos: SelectedPosition): UpdatedLineInput {
@@ -322,16 +343,17 @@ function favoriteToggles(store: AppStore, selectedPos: SelectedPosition, route: 
   return h("div", { className: "details-panel-favorite-toggles" }, aircraftToggle, routeToggle, share);
 }
 
-function renderAircraftPanel(store: AppStore): { panel: HTMLElement; updatedLine: HTMLElement } {
+function renderAircraftPanel(store: AppStore): { panel: HTMLElement; updatedLine: HTMLElement; stateLine: HTMLElement | null } {
   const selectedPos = store.get("selectedPos")!;
   const dossier = store.get("dossier");
   const status = store.get("trackStatus");
   const route = routeInfo(store, dossier);
-  const stale = isStale(selectedPos.observedAt, store.get("nowMs"));
+  const nowMs = store.get("nowMs");
 
   const focusButton = store.get("planeOffScreen")
     ? h("button", { type: "button", className: "details-panel-focus-toggle", onClick: () => store.get("requestFocusPlane")() }, "⌖ Focus Plane")
     : null;
+  const stateLine = aircraftStatusLine(store, selectedPos);
   const updatedLine = h("p");
   writeUpdatedLine(updatedLine, updatedLineInput(store, selectedPos));
 
@@ -348,11 +370,11 @@ function renderAircraftPanel(store: AppStore): { panel: HTMLElement; updatedLine
       h("p", { className: "details-panel-favorite-hint" }, favoriteHint(route, store.get("profileState") === "signedOut")),
       h("p", { className: "details-panel-meta details-panel-meta--secondary" }, `ICAO24 ${selectedPos.icao24.toUpperCase()} · last leg traced above`),
       updatedLine,
-      statusLine(status, store.get("gateApproximate") === true),
-      aircraftFields(fieldContext(selectedPos, dossier, status, stale, store.get("units"))),
+      stateLine,
+      aircraftFields(fieldContext(selectedPos, dossier, status, nowMs, store.get("units"))),
     ],
   });
-  return { panel, updatedLine };
+  return { panel, updatedLine, stateLine };
 }
 
 function renderAirportPanel(store: AppStore): HTMLElement {
@@ -406,13 +428,11 @@ function airportFlightList(store: AppStore, title: "Departures" | "Arrivals", fl
   );
 }
 
-/** The line under a flight that has no plain ETA: where it stands, or when it was last heard from; null when there is nothing to say. */
+/** The line under a flight; null for one in the air as usual, whose ETA says enough. */
 function flightNote(f: AirportFlight, nowMs: number): string | null {
-  if (f.onGround) return f.atAirport ? "On the ground here" : "On the ground elsewhere";
-  if (f.landed) return "Landed";
-  const lastHeard = `last heard ${formatAgo(f.observedAt, nowMs)}`;
-  if (f.due) return `Should be landing, ${lastHeard}`;
-  return f.etaMinutes != null && isStale(f.observedAt, nowMs) ? `about ${formatDurationMinutes(f.etaMinutes)}, ${lastHeard}` : null;
+  if (f.flightStatus?.state === "IN_AIR") return null;
+  const state = flightStateText(f.flightStatus, nowMs);
+  return state && f.etaMinutes != null ? `${state} · ETA about ${formatDurationMinutes(f.etaMinutes)}` : state;
 }
 
 function airportFlightRow(store: AppStore, f: AirportFlight): HTMLElement {

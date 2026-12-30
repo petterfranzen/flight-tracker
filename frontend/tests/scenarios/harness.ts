@@ -141,7 +141,7 @@ function flightSearch(u: URL, now: number, { world }: ApiState): ApiReply {
   if (airport) hits = world.searchByAirport(airport);
   else if (q) hits = world.aircraft.filter((a) => a.callsign.startsWith(q));
   hits = [...hits].sort((x, y) => x.callsign.localeCompare(y.callsign)).slice(0, 8);
-  return ok(hits.map((a) => ({ ...world.flightPosition(a, now), ...world.route(a) })));
+  return ok(hits.map((a) => ({ ...world.flightPosition(a, now), flightStatus: world.flightStatus(now), ...world.route(a) })));
 }
 
 const API_BY_PATH: Record<string, ApiHandler> = {

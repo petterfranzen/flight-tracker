@@ -5,6 +5,7 @@ import { watchDetail } from "../watchStatus";
 import { NOTIFY_ENABLED, notificationPermission, showOsNotification } from "../notify/notifier";
 import { notifyStateFor, setFlightEnabled } from "../notify/state";
 import { aircraftText } from "./searchBox";
+import { flightStateText, scheduledFlightText } from "./flightStateText";
 import { h } from "./h";
 
 /** Builders for flightSearch.ts: pure DOM fragments, no panel state. */
@@ -43,20 +44,21 @@ function endLine(label: string, end: FlightEnd | null): string {
 }
 
 /** The aircraft line: "B738 · EI-ABC · Scheduled" — each part only when known. */
-function aircraftLine(d: FlightDetails): string {
+function aircraftLine(d: FlightDetails, flight: ScheduledFlight | null): string {
   const parts: string[] = [];
   if (d.aircraftModel) parts.push(d.aircraftModel);
   if (d.registration) parts.push(d.registration);
-  if (d.status) parts.push(d.status);
+  const status = scheduledFlightText(flight, d.status, Date.now());
+  if (status) parts.push(status);
   return parts.join(" · ");
 }
 
 /** Build the detail lines DOM for a watched flight from its FlightDetails. */
-function detailsDom(d: FlightDetails): DocumentFragment {
+function detailsDom(d: FlightDetails, flight: ScheduledFlight | null): DocumentFragment {
   const f = document.createDocumentFragment();
   const dep = endLine("dep", d.departure);
   const arr = endLine("arr", d.arrival);
-  const ac = aircraftLine(d);
+  const ac = aircraftLine(d, flight);
   if (dep) f.appendChild(h("span", { className: "flight-search-detail-data" }, dep));
   if (arr) f.appendChild(h("span", { className: "flight-search-detail-data" }, arr));
   if (ac) f.appendChild(h("span", { className: "flight-search-detail-ac" }, ac));
@@ -66,7 +68,7 @@ function detailsDom(d: FlightDetails): DocumentFragment {
 export function describe(f: ScheduledFlight): string {
   const est = f.estimated && f.estimated !== f.scheduled ? ` → est ${timeOf(f.estimated)}` : "";
   const gate = f.gate ? ` · gate ${f.gate}` : "";
-  return `${f.direction === "arrivals" ? "arr" : "dep"} ${timeOf(f.scheduled)}${est}${gate} · ${f.status ?? "no status"}`;
+  return `${f.direction === "arrivals" ? "arr" : "dep"} ${timeOf(f.scheduled)}${est}${gate} · ${scheduledFlightText(f, f.status, Date.now()) ?? "no status"}`;
 }
 
 export const routeOf = (f: ScheduledFlight): string => `${f.departureIata ?? "?"} → ${f.arrivalIata ?? "?"}`;
@@ -75,7 +77,7 @@ const BELL_SVG =
   '<svg viewBox="0 0 24 24"><path d="M12 22a2.2 2.2 0 0 0 2.2-2.2h-4.4A2.2 2.2 0 0 0 12 22zm7-5.2V11a7 7 0 0 0-5.2-6.8V3.5a1.8 1.8 0 0 0-3.6 0v.7A7 7 0 0 0 5 11v5.8L3.5 18v1h17v-1z"/></svg>';
 
 export interface HitsOptions {
-  /** Schedule rows (the Swedavia boards), each with Watch and, once airborne, Go to. */
+  /** Schedule rows (the Swedavia boards), each with Watch and, once its plane is known, Go to. */
   rows: ScheduledFlight[];
   /** Live aircraft that matched and that no schedule row already lists. */
   live: LiveFlight[];
@@ -91,8 +93,8 @@ export interface HitsOptions {
 const gotoButton = (flight: string, onClick: () => void): HTMLElement =>
   h("button", { type: "button", className: "flight-search-goto", "aria-label": `Go to ${flight}`, onClick }, "Go to");
 
-/** A schedule row is in the air on a known aircraft, so Go to can find it. */
-const isAirborne = (f: ScheduledFlight | null): boolean => !!(f?.airborne && f.icao24);
+/** Its plane is known, so Go to can find it, in the air or on the ground. */
+const hasPlane = (f: ScheduledFlight | null): boolean => !!f?.icao24;
 
 function scheduleHit(f: ScheduledFlight, watching: boolean, o: HitsOptions): HTMLElement {
   return h("li", { className: "flight-search-hit" },
@@ -100,7 +102,7 @@ function scheduleHit(f: ScheduledFlight, watching: boolean, o: HitsOptions): HTM
     h("span", { className: "flight-search-detail" }, describe(f)),
     h("div", { className: "flight-search-actions" },
       h("button", { type: "button", className: "flight-search-watch", disabled: watching, onClick: () => o.onWatch(f) }, watching ? "Watching" : "Watch"),
-      isAirborne(f) ? gotoButton(f.flightNumber, () => o.onGotoRow(f)) : null,
+      hasPlane(f) ? gotoButton(f.flightNumber, () => o.onGotoRow(f)) : null,
     ),
   );
 }
@@ -109,7 +111,7 @@ function liveHit(p: LiveFlight, o: HitsOptions): HTMLElement {
   const name = p.callsign?.trim() || p.icao24.toUpperCase();
   return h("li", { className: "flight-search-hit flight-search-hit--live" },
     h("span", { className: "flight-search-name" }, name),
-    h("span", { className: "flight-search-detail" }, `${p.onGround ? "on the ground now" : "in the air now"} · ${aircraftText(p.model, p.registration) || p.icao24.toUpperCase()}`),
+    h("span", { className: "flight-search-detail" }, [flightStateText(p.flightStatus, Date.now()), aircraftText(p.model, p.registration) || p.icao24.toUpperCase()].filter(Boolean).join(" · ")),
     h("div", { className: "flight-search-actions" }, gotoButton(name, () => o.onGotoLive(p))),
   );
 }
@@ -161,7 +163,7 @@ function bellButton(o: WatchedRowOptions): HTMLElement | null {
 }
 
 function gotoOrGround(o: WatchedRowOptions): HTMLElement {
-  if (isAirborne(o.flight)) return gotoButton(o.w.flightNumber, o.onGoto);
+  if (hasPlane(o.flight) && (o.flight!.airborne || !o.finished)) return gotoButton(o.w.flightNumber, o.onGoto);
   const text = o.finished ? "finished" : watchDetail(o.flight);
   return h("span", { className: `flight-search-ground${o.finished ? " flight-search-ground--finished" : ""}` }, text);
 }
@@ -171,7 +173,7 @@ export function watchedRow(o: WatchedRowOptions): HTMLElement {
   const { w, flight } = o;
   return h("li", { className: `flight-search-item${o.finished ? " flight-search-item--finished" : ""}` },
     h("span", { className: "flight-search-name" }, `${w.flightNumber} ${w.label} - ${w.date}`),
-    o.details ? detailsDom(o.details) : h("span", { className: "flight-search-detail" }, flight ? describe(flight) : "no data yet"),
+    o.details ? detailsDom(o.details, flight) : h("span", { className: "flight-search-detail" }, flight ? describe(flight) : "no data yet"),
     h("div", { className: "flight-search-actions" },
       gotoOrGround(o),
       bellButton(o),

@@ -1,4 +1,4 @@
-import type { AircraftDossier, AirportFlights, AirportInfo, AirportSelection, AircraftUsage, Bounds, ClusterPoint, FlightPosition, LiveFlight, LiveMarker, LiveOverview, PollingStatus, TrackStatus } from "../types/flight";
+import type { AircraftDossier, AirportFlights, AirportInfo, AirportSelection, AircraftUsage, Bounds, ClusterPoint, FlightPosition, FlightStatus, LiveFlight, LiveMarker, LiveOverview, PollingStatus, TrackStatus } from "../types/flight";
 import { clusterMockFleet, filterByBounds, getMockFleet, getMockPlaneCount } from "./mockFleet";
 import { request } from "./reachability";
 
@@ -243,8 +243,10 @@ export interface ScheduledFlight {
   terminal: string | null;
   statusCode: string | null;
   status: string | null;
+  /** The live aircraft that flies it, once one is known; it may be on the ground. */
   icao24: string | null;
   airborne: boolean;
+  flightStatus?: FlightStatus | null;
 }
 
 /** The board's own health for one search, from the X-Schedule-Status header. */
