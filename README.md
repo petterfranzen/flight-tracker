@@ -259,7 +259,7 @@ flowchart LR
   U -->|no| K[Keep the current routes]
   U -->|yes| F[vrs-routes.csv.gz<br>next to the database]
   F -->|also at every start| R[RouteBook in memory]
-  R --> P{Does the route fit<br>where the aircraft is?}
+  R --> P{Does the route fit where the<br>aircraft is, or has it fitted<br>earlier on this flight?}
   P -->|yes| S[Route shown]
   P -->|no, or unclear| N[No route]
 ```
@@ -268,14 +268,27 @@ flowchart LR
   when the file has changed. A new file must be complete, have the expected
   header, at least 300,000 callsigns, at most 1% unreadable lines and at least
   80% as many callsigns as the current one; otherwise the current routes stay.
-  When the mirror can't be reached the app carries on with what it has and asks
-  again in an hour. A restart reads the saved copy and needs no network.
+  When the mirror can't be reached, or a download is cut off, the app carries on
+  with what it has and asks again in an hour; with no routes at all yet it asks
+  again after 2 minutes, then 4, 8, 16 and 32. A restart reads the saved copy and needs no network.
   `FLIGHTTRACKER_ROUTES_DOWNLOAD=false` stops the requests.
 - **Checking** (`RouteFit`). A leg fits when flying via the aircraft's position
-  is at most 1.2 times the direct distance plus 100 km. If several legs of one
-  callsign fit (a stop on the way, or out and back), the heading decides; on the
-  ground or without a heading there is then no route. An airport that isn't in
+  is at most 1.2 times the direct distance plus 100 km, or 1.5 times on a leg
+  of 5,000 km or more, as flights between Europe and East Asia go far round. On
+  the ground it must be within 100 km of one of the leg's airports. If several
+  legs of one callsign fit (a stop on the way, or out and back), climbing or
+  descending beside the stop decides, otherwise the heading; if neither can,
+  there is no route. An airport that isn't in
   `airports.tsv` never fits.
+- **Remembering** (`FlightLegs`, in memory). A leg that has fitted holds for the
+  rest of the flight, also on the ground after landing. It ends with a new
+  callsign, the next take-off, a landing somewhere else, 30 minutes of flying
+  somewhere else, or a silence long enough to have landed and left again. After
+  a restart the first report decides alone.
+- **No route in the file.** Opening such an aircraft may ask OpenSky about that
+  one aircraft, at most 60 times per UTC day
+  (`flighttracker.agents.opensky.route-lookups-per-day`), so that landing checks
+  always have credits left.
 - **Removing the earlier routes** (`SavedAdsbdbRouteCleanup`). Routes saved
   before this file was used are no longer read, but stay in the database until
   the app is started with `FLIGHTTRACKER_DELETE_SAVED_ROUTES=true`. That empties
@@ -631,7 +644,7 @@ these are ordinary, fairly useful log lines.
 - `backend/.../service/agent/` — the agent interface + orchestrator + the OpenSky implementation. Add a new source by adding one `@Component`.
 - `backend/.../service/live/LiveStateStore.java` — in-memory live aircraft state (upserts, landed-streak logic, estimate clearing).
 - `backend/.../service/UsageService.java` — turns historic positions into distance/airtime figures.
-- `backend/.../service/enrichment/CallsignRouteService.java` — origin/destination per *callsign* (what a flight is), given only when it fits the aircraft's position (`RouteFit`); backs the dossier's route and the airport search. `RouteFileUpdater` keeps its data current. See [Where routes come from](#where-routes-come-from).
+- `backend/.../service/enrichment/CallsignRouteService.java` — origin/destination per *callsign* (what a flight is), given only when it fits the aircraft's flight (`RouteFit`, `FlightLegs`); backs the dossier's route and the airport search. `RouteFileUpdater` keeps its data current. See [Where routes come from](#where-routes-come-from).
 - `frontend/src/main.ts` — boot/wiring; `frontend/src/map/` — the MapLibre map and its adapter (`map.ts`, app zoom units, click hit-testing), planes as symbol layers (`planes.ts`), overlap hiding (`declutter.ts`: where planes overlap, only the first discovered is drawn; there are no clusters), route; `frontend/src/ui/` — one module per UI component (`panelHistory.ts` makes the browser's Back close the topmost dialog, drawer or panel; and keeps the address naming the open flight or airport; `openLink.ts` opens such an address, `share.ts` hands it on, `selection/link.ts` is its format, `selection/sharedFlight.ts` decides which flight a link means, from the hour it was shared in, and `selection/linkedFlight.ts` what became of that flight; `offlineBanner.ts` says when the server can't be reached; `bootScreen.ts` lifts the loading screen as soon as the first data and the basemap are in; `flightResume.ts` offers the flight that was open at the last visit, remembered by `selection/lastFlight.ts`); `frontend/src/units.ts` — metric or aviation units, chosen in the legend; design tokens are at the top of each component's adjacent `.css`.
 - `frontend/public/sw.js` — the service worker: keeps the built app files (never API answers) so the app opens without a network; how it is updated and switched off is in [`docs/agents/pwa-install.md`](docs/agents/pwa-install.md).
 - `frontend/src/map/gateIndex.ts` + `gateIndexData.ts` — the build-time OSM airport layout index (gates and remote/cargo stands per airport, generated by `scripts/build-gate-index.mjs` and fetched as its own chunk), so a provider-confirmed gate is placed at any zoom; the data is ODbL, © OpenStreetMap contributors.

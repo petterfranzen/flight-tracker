@@ -57,8 +57,9 @@ The short list; [`CLAUDE.md`](CLAUDE.md) has the reasoning and the details.
 - A new position source is a `FlightDataAgent` `@Component`; don't wire it in
   by hand.
 - Live state is in memory (`LiveStateStore`), not a table.
-- Routes are keyed by callsign (`callsign_route`); the `aircraft` table's
-  `origin_*`/`destination_*` columns are legacy.
+- Routes are keyed by callsign and checked against the aircraft's flight: ask
+  `CallsignRouteService.routeFor`. The `callsign_route` table and the
+  `aircraft` table's `origin_*`/`destination_*` columns are legacy.
 - The WebSocket sends one `LiveFrame` JSON per frame, marker fields only.
 - `/api/health` `version` is the git SHA; the deploy script waits for it.
 - One theme (cyberpunk): use the `var(--...)` tokens in

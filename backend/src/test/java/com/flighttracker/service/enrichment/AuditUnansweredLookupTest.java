@@ -82,7 +82,7 @@ class AuditUnansweredLookupTest {
             OpenSkyOAuthTokenProvider tokenProvider = mock(OpenSkyOAuthTokenProvider.class);
             when(tokenProvider.getAccessToken()).thenReturn(Optional.of("t"));
             OpenSkyFlightsClient flights = new OpenSkyFlightsClient(
-                    stub.baseUrl(), tokenProvider, Clock.fixed(NOW, ZoneOffset.UTC));
+                    stub.baseUrl(), tokenProvider, Clock.fixed(NOW, ZoneOffset.UTC), 100);
 
             AircraftRepository repo = mock(AircraftRepository.class);
             when(repo.findById("4ac9e5")).thenReturn(Optional.of(

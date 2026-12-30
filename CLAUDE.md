@@ -30,8 +30,8 @@ into the same jar. `README.md` covers the architecture.
   `LiveFeedBroadcaster`).
 - **Routes are keyed by callsign and checked against the position:** always
   ask `CallsignRouteService.routeFor(icao24, callsign)`, which gives a route
-  only when the live aircraft is somewhere that route could take it
-  (`RouteFit`). They come from the VRS standing-data file that
+  only when the live aircraft is, or earlier on this flight has been, somewhere
+  that route could take it (`RouteFit`, and `FlightLegs` for the memory). They come from the VRS standing-data file that
   `RouteFileUpdater` keeps next to the database, in memory as a `RouteBook`.
   The `callsign_route` table is no longer read or written. The `aircraft`
   table's `origin_*`/`destination_*` columns are legacy.

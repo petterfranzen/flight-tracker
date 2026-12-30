@@ -40,6 +40,8 @@ class RouteFileUpdaterTest {
     private HttpServer server;
     private volatile int status = 200;
     private volatile byte[] body = TEN;
+    /** Bytes sent before the connection drops, or -1 for all of them. */
+    private volatile int cutAt = -1;
 
     @BeforeEach
     void setUp() throws IOException {
@@ -51,7 +53,7 @@ class RouteFileUpdaterTest {
             exchange.getResponseHeaders().set("Last-Modified", MODIFIED);
             if (status == 200) {
                 exchange.sendResponseHeaders(200, body.length);
-                exchange.getResponseBody().write(body);
+                exchange.getResponseBody().write(body, 0, cutAt < 0 ? body.length : cutAt);
             } else {
                 exchange.sendResponseHeaders(status, -1);
             }
@@ -144,11 +146,70 @@ class RouteFileUpdaterTest {
     }
 
     @Test
+    void aCutOffDownload_isAskedForAgainInAnHour() throws IOException {
+        RouteFileUpdater updater = updater(true);
+        updater.tick();
+        body = file(12);
+        cutAt = body.length / 2;
+
+        tickAt(updater, Duration.ofHours(24));
+        assertThat(routes.size()).isEqualTo(10);
+        assertThat(Files.readAllBytes(saved())).isEqualTo(TEN);
+        tickAt(updater, Duration.ofHours(24).plusMinutes(59));
+        assertThat(requests).hasSize(2);
+
+        cutAt = -1;
+        tickAt(updater, Duration.ofHours(25));
+        assertThat(routes.size()).isEqualTo(12);
+    }
+
+    @Test
+    void aFileThatEndsTooSoon_isAskedForAgainInAnHour() {
+        RouteFileUpdater updater = updater(true);
+        updater.tick();
+        body = Arrays.copyOf(TEN, TEN.length - 9);   // the whole answer, but cut short at the source
+
+        tickAt(updater, Duration.ofHours(24));
+        assertThat(routes.size()).isEqualTo(10);
+        tickAt(updater, Duration.ofHours(25));
+        assertThat(requests).hasSize(3);
+    }
+
+    @Test
+    void withNoRoutesAtAll_retriesComeSoonerAndThenSlowDownToTheHour() {
+        cutAt = TEN.length / 2;
+        RouteFileUpdater updater = updater(true);
+        List<Integer> askedAtMinute = new ArrayList<>();
+        for (int minute = 0; minute <= 190; minute++) {
+            int before = requests.size();
+            tickAt(updater, Duration.ofMinutes(minute));
+            if (requests.size() > before) askedAtMinute.add(minute);
+        }
+        assertThat(askedAtMinute).containsExactly(0, 2, 6, 14, 30, 62, 122, 182);
+
+        cutAt = -1;
+        tickAt(updater, Duration.ofMinutes(242));
+        assertThat(routes.size()).isEqualTo(10);
+    }
+
+    @Test
+    void withNoRoutesAtAll_anUnusableFileIsAskedForAgainInAnHour() {
+        body = file(4);
+        RouteFileUpdater updater = updater(true);
+        updater.tick();
+        body = TEN;
+
+        tickAt(updater, Duration.ofMinutes(59));
+        assertThat(requests).hasSize(1);
+        tickAt(updater, Duration.ofMinutes(60));
+        assertThat(routes.size()).isEqualTo(10);
+    }
+
+    @Test
     void aBrokenOrShrunkenFile_isNotTakenIntoUseOrAskedForAgainSoon() throws IOException {
         RouteFileUpdater updater = updater(true);
         updater.tick();
         byte[][] bad = {
-                Arrays.copyOf(TEN, TEN.length - 9),                              // cut short
                 RouteFiles.gzip("something else"),                               // not a routes file
                 file(4),                                                         // under the minimum
                 file(7),                                                         // under 80% of the current ten

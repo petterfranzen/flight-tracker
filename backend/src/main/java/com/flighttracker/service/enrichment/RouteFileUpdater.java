@@ -7,6 +7,7 @@ import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 
 import java.io.ByteArrayInputStream;
+import java.io.EOFException;
 import java.io.IOException;
 import java.io.InputStream;
 import java.net.HttpURLConnection;
@@ -38,6 +39,8 @@ public class RouteFileUpdater {
     static final String FILE_NAME = "vrs-routes.csv.gz";
     static final Duration CHECK_EVERY = Duration.ofHours(24);
     static final Duration RETRY_AFTER_FAILURE = Duration.ofHours(1);
+    /** With no routes at all the first retry comes this soon, and each one after waits twice as long, up to the hour. */
+    static final Duration FIRST_RETRY_WITHOUT_ROUTES = Duration.ofMinutes(2);
     /** The packed file is about 4.6 MB. */
     static final int MAX_DOWNLOAD_BYTES = 20_000_000;
     /** A new file with fewer than this share of the current routes is taken for a broken one. */
@@ -61,6 +64,7 @@ public class RouteFileUpdater {
 
     private boolean savedCopyTried;
     private Instant nextCheck = Instant.EPOCH;
+    private Duration retryWithoutRoutes = FIRST_RETRY_WITHOUT_ROUTES;
 
     public RouteFileUpdater(CallsignRouteService routeService, Clock clock,
                             @Value("${flighttracker.db-path:./data/flighttracker.db}") String dbPath,
@@ -118,11 +122,19 @@ public class RouteFileUpdater {
             }
         } catch (UnusableFileException e) {
             log.warn("New routes file rejected, keeping the current {} routes: {}", routeService.size(), e.getMessage());
-            return CHECK_EVERY;
+            return routeService.size() == 0 ? RETRY_AFTER_FAILURE : CHECK_EVERY;
         } catch (IOException | RuntimeException e) {
             log.warn("Could not update the routes file, keeping the current {} routes: {}", routeService.size(), e.toString());
-            return RETRY_AFTER_FAILURE;
+            return retryAfterFailure();
         }
+    }
+
+    private Duration retryAfterFailure() {
+        if (routeService.size() > 0) return RETRY_AFTER_FAILURE;
+        Duration wait = retryWithoutRoutes;
+        Duration twice = wait.multipliedBy(2);
+        retryWithoutRoutes = twice.compareTo(RETRY_AFTER_FAILURE) < 0 ? twice : RETRY_AFTER_FAILURE;
+        return wait;
     }
 
     // HttpURLConnection rather than HttpClient: its read timeout also covers a
@@ -145,6 +157,11 @@ public class RouteFileUpdater {
             if (data.length > MAX_DOWNLOAD_BYTES) {
                 throw new UnusableFileException("larger than " + MAX_DOWNLOAD_BYTES + " bytes");
             }
+            // The stream just ends when the connection is lost halfway.
+            long announced = connection.getContentLengthLong();
+            if (announced >= 0 && data.length < announced) {
+                throw new EOFException("download cut off after " + data.length + " of " + announced + " bytes");
+            }
             return data;
         }
     }
@@ -162,6 +179,8 @@ public class RouteFileUpdater {
         RouteBook book;
         try {
             book = RouteBook.read(in);
+        } catch (EOFException e) {
+            throw e;    // cut short on the way, so worth fetching again
         } catch (IOException e) {
             throw new UnusableFileException(e.toString());
         }

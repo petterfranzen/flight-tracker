@@ -56,7 +56,7 @@ class OpenSkyFlightsClientTest {
     private OpenSkyFlightsClient client(Optional<String> token, Clock clock) {
         OpenSkyOAuthTokenProvider tokenProvider = mock(OpenSkyOAuthTokenProvider.class);
         when(tokenProvider.getAccessToken()).thenReturn(token);
-        return new OpenSkyFlightsClient(opensky.baseUrl(), tokenProvider, clock);
+        return new OpenSkyFlightsClient(opensky.baseUrl(), tokenProvider, clock, 100);
     }
 
     /** One /flights/aircraft element; each airport is a JSON literal (quoted string or {@code null}). */

@@ -116,8 +116,8 @@ public class FlightPositionRepository {
     //  - a silence of LEG_GAP_MINUTES or more that began at low altitude:
     //    went quiet on approach, reappeared later. A gap at cruise altitude
     //    (an ocean crossing out of receiver range) never splits a leg.
-    static final long LEG_GAP_MINUTES = 20;
-    static final double LEG_GAP_MAX_ALTITUDE_M = 3000;
+    public static final long LEG_GAP_MINUTES = 20;
+    public static final double LEG_GAP_MAX_ALTITUDE_M = 3000;
 
     public Optional<Instant> findCurrentLegTakeoffTime(String icao24) {
         return jdbcClient.sql("""
