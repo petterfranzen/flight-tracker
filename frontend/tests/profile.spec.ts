@@ -145,7 +145,7 @@ test("first sign-in: this browser's own lists are set aside, and join the accoun
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   expect(await page.evaluate(() => (window as any).__t.profile.leftoverCounts())).toEqual({ aircraft: 1, routes: 0, watched: 1 });
 
-  expect(await takeLeftovers(page, true)).toBe(true);
+  expect(await takeLeftovers(page, true)).toBe("done");
   expect(mergeBody).toEqual({
     favorites: [{ kind: "aircraft", itemKey: "4aad15", data: LOCAL_AIRCRAFT }],
     watched: [{ flightNumber: "SK528", flightDate: "2026-12-01", airport: "ARN", label: "LHR → ARN" }],
@@ -200,7 +200,7 @@ test("signed in: adds and removes are written through in order, coalesced, with 
 });
 
 /** The signed-in person's answer about what is set aside. */
-function takeLeftovers(page: Page, add: boolean): Promise<boolean> {
+function takeLeftovers(page: Page, add: boolean): Promise<string> {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   return page.evaluate((yes) => (window as any).__t.profile.takeLeftovers(yes), add);
 }
@@ -432,7 +432,7 @@ for (const [name, call] of [["signing out", "signOutRemote"], ["deleting the acc
     await page.route(/\/api\/(profile\/favorite|auth\/logout)/, (route) => route.fulfill({ status: 200 }));
     await openModules(page, { [AIRCRAFT_KEY]: [LOCAL_AIRCRAFT] });
     expect(await initProfile(page)).toBe(true);
-    expect(await takeLeftovers(page, true)).toBe(false);
+    expect(await takeLeftovers(page, true)).toBe("failed");
     await toggleRoute(page); // saved to the account
     await expect.poll(() => stored(page, QUEUE_KEY)).toBeNull();
 
@@ -467,18 +467,145 @@ for (const status of [400, 404, 409, 413, 429, 503]) {
     await openModules(page, { [AIRCRAFT_KEY]: [LOCAL_AIRCRAFT] });
     expect(await initProfile(page)).toBe(true);
 
-    expect(await takeLeftovers(page, true)).toBe(false);
+    expect(await takeLeftovers(page, true)).toBe("failed");
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     expect(await page.evaluate(() => (window as any).__t.profile.isSignedIn())).toBe(true);
     expect(await stored(page, AIRCRAFT_KEY)).toEqual([SERVER_AIRCRAFT]);
     expect(await stored(page, LEFT_KEY)).toEqual(LOCAL_LEFT);
 
     mergeStatus = 200;
-    expect(await takeLeftovers(page, true)).toBe(true);
+    expect(await takeLeftovers(page, true)).toBe("done");
     expect(await stored(page, AIRCRAFT_KEY)).toEqual([SERVER_AIRCRAFT, LOCAL_AIRCRAFT]);
     expect(await stored(page, LEFT_KEY)).toBeNull();
   });
 }
+
+const plane = (n: number, prefix = "a") => ({ icao24: `${prefix}${n.toString(16).padStart(5, "0")}`, registration: `R${n}`, callsign: `CS${n}` });
+const planes = (count: number, prefix = "a") => Array.from({ length: count }, (_, i) => plane(i, prefix));
+const asFavorite = (a: { icao24: string }) => ({ kind: "aircraft", itemKey: a.icao24, data: a });
+
+/** /api/profile and its merge, with the server's caps: over them it refuses the whole merge. */
+async function serveProfile(page: Page, account: { favorites: { itemKey: string }[]; watched: unknown[] }): Promise<void> {
+  const answer = () => ({ json: { provider: "google", ...account } });
+  await page.route("**/api/profile", (route) => route.fulfill(answer()));
+  await page.route("**/api/profile/merge", (route) => {
+    const body = route.request().postDataJSON();
+    const has = new Set(account.favorites.map((f) => f.itemKey));
+    const favorites = [...account.favorites, ...body.favorites.filter((f: { itemKey: string }) => !has.has(f.itemKey))];
+    const watched = [...account.watched, ...body.watched];
+    if (body.favorites.length > 200 || body.watched.length > 50) return route.fulfill({ status: 400 });
+    if (favorites.length > 200 || watched.length > 50) return route.fulfill({ status: 409 });
+    Object.assign(account, { favorites, watched });
+    return route.fulfill(answer());
+  });
+}
+
+test("more leftovers than an account holds: the newest go in, and the rest stays set aside until it is removed", async ({ page }) => {
+  const flights = Array.from({ length: 53 }, (_, i) => ({ ...LOCAL_WATCHED, flightNumber: `SK${i}` }));
+  const account = { favorites: [], watched: [] };
+  await serveProfile(page, account);
+  await openModules(page, { [AIRCRAFT_KEY]: planes(230), [ROUTES_KEY]: [ROUTE], [WATCHED_KEY]: flights });
+  expect(await initProfile(page)).toBe(true);
+
+  expect(await takeLeftovers(page, true)).toBe("part");
+  // The route and the last 199 aircraft; the last 50 flights.
+  expect(await stored(page, ROUTES_KEY)).toEqual([ROUTE]);
+  expect(await stored(page, AIRCRAFT_KEY)).toEqual(planes(230).slice(31));
+  expect(((await stored(page, WATCHED_KEY)) as { flightNumber: string }[]).map((w) => w.flightNumber)).toEqual(flights.slice(3).map((w) => w.flightNumber));
+  const rest = (await stored(page, LEFT_KEY)) as { favorites: unknown[]; watched: { flightNumber: string }[] };
+  expect(rest.favorites).toEqual(planes(31).map(asFavorite));
+  expect(rest.watched.map((w) => w.flightNumber)).toEqual(["SK0", "SK1", "SK2"]);
+
+  // Still no room: nothing changes.
+  expect(await takeLeftovers(page, true)).toBe("full");
+  expect(await stored(page, LEFT_KEY)).toEqual(rest);
+  expect(account.favorites).toHaveLength(200);
+
+  expect(await takeLeftovers(page, false)).toBe("done");
+  expect(await stored(page, LEFT_KEY)).toBeNull();
+  expect(account.favorites).toHaveLength(200);
+});
+
+test("leftovers the account has already take no room, and leave the browser", async ({ page }) => {
+  const account = { favorites: planes(199, "b").map(asFavorite), watched: [] };
+  await serveProfile(page, account);
+  await openModules(page, { [AIRCRAFT_KEY]: [plane(1, "b"), plane(1), plane(2, "b"), plane(2)] });
+  expect(await initProfile(page)).toBe(true);
+  expect(await takeLeftovers(page, true)).toBe("part");
+  expect(account.favorites.at(-1)).toEqual(asFavorite(plane(2)));
+  expect(await stored(page, LEFT_KEY)).toEqual({ favorites: [asFavorite(plane(1))], watched: [] });
+});
+
+/** From now on the browser refuses to store `keys`, as when its storage is full; none: it takes everything again. */
+async function refuseStorage(page: Page, keys: string[]): Promise<void> {
+  await page.evaluate((refused) => {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const w = window as any;
+    w.__setItem ??= Storage.prototype.setItem;
+    Storage.prototype.setItem = function (key: string, value: string) {
+      if (refused.includes(key)) throw new DOMException("full", "QuotaExceededError");
+      w.__setItem.call(this, key, value);
+    };
+  }, keys);
+}
+
+function isStorageFull(page: Page): Promise<boolean> {
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  return page.evaluate(() => (window as any).__t.profile.isStorageFull());
+}
+
+test("first sign-in while the browser cannot store the copy: the lists stay, and the account opens once it can", async ({ page }) => {
+  await serveProfile(page, { favorites: [asFavorite(SERVER_AIRCRAFT)], watched: [] });
+  await openModules(page, { [AIRCRAFT_KEY]: [LOCAL_AIRCRAFT], [WATCHED_KEY]: [LOCAL_WATCHED] });
+  await refuseStorage(page, [LEFT_KEY]);
+  expect(await initProfile(page)).toBe(false);
+  expect(await isStorageFull(page)).toBe(true);
+  expect(await stored(page, AIRCRAFT_KEY)).toEqual([LOCAL_AIRCRAFT]);
+  expect(await stored(page, WATCHED_KEY)).toEqual([LOCAL_WATCHED]);
+  expect(await page.evaluate((key) => localStorage.getItem(key), SESSION_KEY)).toBeNull();
+
+  await refuseStorage(page, []);
+  expect(await initProfile(page)).toBe(true);
+  expect(await isStorageFull(page)).toBe(false);
+  expect(await stored(page, AIRCRAFT_KEY)).toEqual([SERVER_AIRCRAFT]);
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  expect(await page.evaluate(() => (window as any).__t.profile.leftoverCounts())).toEqual({ aircraft: 1, routes: 0, watched: 1 });
+});
+
+test("first sign-in while the browser cannot store the account's lists: none passes for the account's, and nothing is lost", async ({ page }) => {
+  await serveProfile(page, { favorites: [asFavorite(SERVER_AIRCRAFT)], watched: [] });
+  await openModules(page, { [AIRCRAFT_KEY]: [LOCAL_AIRCRAFT] });
+  await refuseStorage(page, [WATCHED_KEY]);
+  expect(await initProfile(page)).toBe(false);
+  expect(await isStorageFull(page)).toBe(true);
+  expect(await stored(page, AIRCRAFT_KEY)).toEqual([]);
+  expect(await stored(page, LEFT_KEY)).toEqual(LOCAL_LEFT);
+
+  await refuseStorage(page, []);
+  expect(await initProfile(page)).toBe(true);
+  expect(await stored(page, AIRCRAFT_KEY)).toEqual([SERVER_AIRCRAFT]);
+  expect(await stored(page, LEFT_KEY)).toEqual(LOCAL_LEFT);
+});
+
+test("a session that ends while the browser cannot set unsent changes aside keeps them waiting", async ({ page }) => {
+  let status = 503;
+  await page.route("**/api/profile**", (route) => route.fulfill({ status }));
+  await openModules(page, { [SESSION_KEY]: "google" });
+  expect(await initProfile(page)).toBe(true);
+  await toggleAircraft(page, LOCAL_AIRCRAFT);
+  await expect.poll(async () => ((await stored(page, QUEUE_KEY)) as unknown[] | null)?.length).toBe(1);
+
+  await refuseStorage(page, [LEFT_KEY]);
+  status = 401;
+  expect(await initProfile(page)).toBe(false);
+  expect(await stored(page, AIRCRAFT_KEY)).toEqual([]);
+  expect(await stored(page, QUEUE_KEY)).toHaveLength(1);
+
+  await refuseStorage(page, []);
+  await initProfile(page);
+  expect(await stored(page, QUEUE_KEY)).toBeNull();
+  expect(await stored(page, LEFT_KEY)).toEqual(LOCAL_LEFT);
+});
 
 test("a reload with writes still queued keeps them over the server's lists until replayed", async ({ page }) => {
   let status = 503;

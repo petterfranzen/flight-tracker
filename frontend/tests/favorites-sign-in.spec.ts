@@ -362,6 +362,96 @@ test("sign-in switched off while signed in: the lists stay, and changes wait unt
   await expect(page.locator("#profile-menu")).toBeHidden();
 });
 
+for (const signedOut of [true, false]) {
+  test(`sign-in switched off with the question unanswered, ${signedOut ? "signed out" : "still signed in"}: the earlier lists are shown, and asked about when it is on again`, async ({ page }) => {
+    const profile = await mockSignIn(page, { ...LISTS, routes: [ROUTE] }, false);
+    profile.offered = [];
+    await boot(page, DESKTOP);
+    Object.assign(profile, { offered: ["google"], signedIn: true });
+    await page.reload();
+    await ready(page);
+    const menu = page.getByRole("dialog", { name: "Signed in with Google" });
+    const question = "not in any account: 1 aircraft, 1 route, 1 watched flight.";
+    await expect(menu).toContainText(question);
+    await page.keyboard.press("Escape");
+    await expect(favoritesButton(page)).toHaveText("★ Favorites ▼");
+    if (signedOut) await signOut(page);
+
+    profile.offered = [];
+    await page.reload();
+    await ready(page);
+    await expect(favoritesButton(page)).toHaveText("★ Favorites (2) ▼");
+    await expect(accountButton(page)).toHaveCount(0);
+    await openSearch(page);
+    await expect(page.locator(".flight-search-item")).toHaveCount(1);
+    // Theirs like any other: one removed now stays removed.
+    await favoritesButton(page).click();
+    await page.locator(".favorites-panel-item", { hasText: "KRN" }).locator(".favorites-panel-item-remove").click();
+    await expect(page.locator(".favorites-panel-item")).toHaveCount(1);
+    await page.reload();
+    await ready(page);
+    await expect(favoritesButton(page)).toHaveText("★ Favorites (1) ▼");
+
+    Object.assign(profile, { offered: ["google"], signedIn: true });
+    await page.reload();
+    await ready(page);
+    await expect(menu).toContainText("not in any account: 1 aircraft, 1 watched flight.");
+    expect([profile.favorites.size, profile.watched.size]).toEqual([0, 0]);
+    await menu.getByRole("button", { name: "Add to this account" }).click();
+    await expect.poll(() => [profile.favorites.size, profile.watched.size]).toEqual([1, 1]);
+  });
+}
+
+for (const viewport of [DESKTOP, PHONE]) {
+  test(`more earlier favorites than an account holds at ${viewport.width}px: the newest are added, and the menu says what stays`, async ({ page }) => {
+    const many = Array.from({ length: 203 }, (_, i) => ({ ...AIRCRAFT, icao24: `a${String(i).padStart(5, "0")}` }));
+    const profile = await mockSignIn(page, { aircraft: many }, false);
+    profile.offered = [];
+    await boot(page, viewport);
+    Object.assign(profile, { offered: ["google"], signedIn: true });
+    await page.reload();
+    await ready(page);
+    const menu = page.getByRole("dialog", { name: "Signed in with Google" });
+    await expect(menu).toContainText("not in any account: 203 aircraft.");
+    await menu.getByRole("button", { name: "Add to this account" }).click();
+    await expect(menu.getByRole("status")).toHaveText(
+      "Your account is full: it holds 200 favorites and 50 watched flights. The newest were added. The rest stays in this browser until you remove it.",
+    );
+    await expect(menu).toContainText("not in any account: 3 aircraft.");
+    await page.screenshot({ path: test.info().outputPath(`account-full-${viewport.width}px.png`) });
+    expect([...profile.favorites.keys()].sort()).toEqual(many.slice(3).map((a) => `aircraft|${a.icao24}`));
+    await menu.getByRole("button", { name: "No, remove from this browser" }).click();
+    await expect.poll(async () => (await storedLists(page))[LEFT_KEY]).toBeUndefined();
+    expect(profile.favorites.size).toBe(200);
+  });
+
+  test(`the browser's storage full at the first sign-in at ${viewport.width}px: nothing changes, the menu says so, and signing out works`, async ({ page }) => {
+    const profile = await mockSignIn(page, LISTS, false);
+    profile.offered = [];
+    await boot(page, viewport);
+    await page.addInitScript((key) => {
+      const setItem = Storage.prototype.setItem;
+      Storage.prototype.setItem = function (k: string, value: string) {
+        if (k === key) throw new DOMException("full", "QuotaExceededError");
+        setItem.call(this, k, value);
+      };
+    }, LEFT_KEY);
+    Object.assign(profile, { offered: ["google"], signedIn: true });
+    const before = await storedLists(page);
+    await page.reload();
+    await ready(page);
+    const menu = page.locator("#profile-menu");
+    await expect(menu).toContainText("This browser's storage is full, so your account could not be opened here. Nothing was changed");
+    await page.screenshot({ path: test.info().outputPath(`storage-full-${viewport.width}px.png`) });
+    expect(await storedLists(page)).toEqual(before);
+    expect(profile.favorites.size).toBe(0);
+    await menu.getByRole("button", { name: "Sign out" }).click();
+    await expect.poll(() => profile.signedIn).toBe(false);
+    await expect(menu).toBeHidden();
+    expect(await storedLists(page)).toEqual(before);
+  });
+}
+
 test("another tab hearing that sign-in is on changes this one too", async ({ page, context }) => {
   const profile = await mockSignIn(page, LISTS, false);
   profile.offered = [];
