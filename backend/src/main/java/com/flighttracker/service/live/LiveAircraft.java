@@ -66,6 +66,12 @@ public record LiveAircraft(
                 estimatedAt, gap, null);
     }
 
+    /** The same aircraft where it was last heard from; what the estimator inferred about it stays. */
+    LiveAircraft withoutEstimatedPosition() {
+        return new LiveAircraft(id, icao24, callsign, observedAt, latitude, longitude, altitudeM, velocityMs, headingDeg,
+                verticalRateMs, onGround, agentSource, landedSince, null, null, null, gap, category);
+    }
+
     public double displayLatitude() {
         return estimatedLatitude != null ? estimatedLatitude : latitude;
     }
