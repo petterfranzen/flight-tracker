@@ -91,6 +91,17 @@ public class PlaneOfFlight {
             return down.isAfter(when.minus(f.isArrival() ? BEFORE_ARRIVAL : BEFORE_DEPARTURE));
         }
         return a.observedAt().isAfter(now.minus(LiveVisibilityWindows.ACTIVE_TRAFFIC_WINDOW))
-                || a.observedAt().isAfter(when.minus(f.isArrival() ? MATCH_WINDOW : BEFORE_DEPARTURE));
+                || a.observedAt().isAfter(when.minus(longestSilence(f, a, airport)));
+    }
+
+    /**
+     * An arrival can have been silent for hours: under way, still where it leaves from, or diverted. One
+     * that stands at any other airport has to have been there around the flight's time.
+     */
+    private static Duration longestSilence(ScheduledFlight f, LiveAircraft a, String airport) {
+        if (!f.isArrival()) return BEFORE_DEPARTURE;
+        boolean elsewhere = a.onGround() && airport != null && f.departureIata() != null && !airport.equals(f.departureIata());
+        boolean rerouted = "DIV".equals(f.statusCode()) || "RER".equals(f.statusCode());
+        return elsewhere && !rerouted ? BEFORE_ARRIVAL : MATCH_WINDOW;
     }
 }
