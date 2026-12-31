@@ -105,4 +105,31 @@ class RouteBookTest {
                 .isInstanceOf(IOException.class).hasMessageContaining("header");
         assertThatThrownBy(() -> read(Arrays.copyOf(whole, whole.length - 10))).isInstanceOf(IOException.class);
     }
+
+    @Test
+    void aLineIsReadUpToItsLimit() throws IOException {
+        String start = RouteBook.HEADER + "\nSAS1,SAS,1,SAS,ESSA-EGLL\n";
+        String longest = "SAS2," + "x".repeat(RouteBook.MAX_LINE_LENGTH - 19) + ",2,S,ESSA-EGLL";
+        assertThat(longest).hasSize(RouteBook.MAX_LINE_LENGTH);
+
+        assertThat(read(RouteFiles.gzip(start + longest)).size()).isEqualTo(2);
+        assertThatThrownBy(() -> read(RouteFiles.gzip(start + "x" + longest)))
+                .isInstanceOf(IOException.class).hasMessageContaining("too long a line");
+        assertThatThrownBy(() -> read(RouteFiles.gzip("x".repeat(RouteBook.MAX_LINE_LENGTH + 1))))
+                .isInstanceOf(IOException.class).hasMessageContaining("too long a line");
+    }
+
+    @Test
+    void theAirportsOfAllLinesHaveALimit() throws IOException {
+        int perLine = 190;
+        String airports = ",,,," + "A-".repeat(perLine - 1) + "B\n";
+        StringBuilder file = new StringBuilder(RouteBook.HEADER + "\n");
+        int lines = RouteBook.MAX_CALLS / perLine;
+        for (int i = 0; i < lines; i++) file.append("SAS").append(i).append(airports);
+
+        assertThat(read(RouteFiles.gzip(file.toString())).size()).isEqualTo(lines);
+        file.append("SAS").append(lines).append(airports);
+        assertThatThrownBy(() -> read(RouteFiles.gzip(file.toString())))
+                .isInstanceOf(IOException.class).hasMessageContaining("too many calls");
+    }
 }

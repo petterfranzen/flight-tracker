@@ -290,11 +290,14 @@ flowchart LR
 
 - **Fetching** (`RouteFileUpdater`). One conditional request a day, about 5 MB
   when the file has changed. A new file must be complete, have the expected
-  header, at least 300,000 callsigns, at most 1% unreadable lines and at least
+  header, at least 300,000 callsigns, at most 1% unreadable lines, no line
+  over 400 characters, at most 50 million characters and 5 million airports in all, and at least
   80% as many callsigns as the current one; otherwise the current routes stay.
   When the mirror can't be reached, or a download is cut off, the app carries on
   with what it has and asks again in an hour; with no routes at all yet it asks
   again after 2 minutes, then 4, 8, 16 and 32. A restart reads the saved copy and needs no network.
+  If the app stopped while reading a new file (`vrs-routes.csv.gz.reading` is
+  there), it asks again a day after that, or an hour when it has no routes.
   `FLIGHTTRACKER_ROUTES_DOWNLOAD=false` stops the requests.
 - **Looking up** (`RouteBook`). By the callsign as sent. Iberia, Korean Air and
   others pad the number with zeros (`IBE0265`) where the file has none
