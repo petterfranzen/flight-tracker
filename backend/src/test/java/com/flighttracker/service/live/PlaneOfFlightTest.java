@@ -2,7 +2,6 @@ package com.flighttracker.service.live;
 
 import com.flighttracker.dto.FlightStatus;
 import com.flighttracker.dto.FlightStatus.State;
-import com.flighttracker.model.FlightPosition;
 import com.flighttracker.service.schedule.ScheduledFlight;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -15,12 +14,9 @@ import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.anyInt;
-import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
@@ -33,11 +29,11 @@ class PlaneOfFlightTest {
     private final LiveStateStore live = mock(LiveStateStore.class);
     private final FlightStates states = mock(FlightStates.class);
     private final PlaneOfFlight planes = new PlaneOfFlight(live, states, Clock.fixed(NOW, ZoneOffset.UTC));
-    private final List<FlightPosition> found = new ArrayList<>();
+    private final List<LiveAircraft> found = new ArrayList<>();
 
     @BeforeEach
     void setUp() {
-        when(live.searchByCallsign(eq("BAW778"), any(), any(), anyInt())).thenReturn(found);
+        when(live.liveAircraft(any(), any())).thenReturn(found);
     }
 
     // Minutes from now: dueMin the flight's time, heardMin the last report, downMin when it came down (-: in the air).
@@ -90,6 +86,24 @@ class PlaneOfFlightTest {
         assertThat(planes.addTo(flight("BAW778", "arrivals", 0, null)).icao24()).isEqualTo("cccccc");
     }
 
+    /** The timetable has IBE265 where the plane sends IBE0265, or the other way round. */
+    @ParameterizedTest
+    @CsvSource(nullValues = "-", value = {"IBE265,IBE0265,true", "IBE0265,IBE265,true", "ibe265,ibe0265,true", "KAL82,KAL082,true",
+            "IBE5SA,IBE05SA,true", "IBE265,IBE2650,false", "IBE265,IBE1265,false", "IBE265,IBS0265,false", "IBE0,IBE000,false",
+            "N17,N017,false", "IBE265,-,false"})
+    void zerosThatPadTheNumberDoNotMatter(String timetable, String sent, boolean linked) {
+        plane("aaaaaa", sent, -1, null, null, State.IN_AIR);
+        assertThat(planes.addTo(flight(timetable, "arrivals", 60, "SCH")).icao24()).isEqualTo(linked ? "aaaaaa" : null);
+    }
+
+    @Test
+    void thePlaneWithTheTimetablesOwnSpellingComesFirst() {
+        plane("aaaaaa", "IBE0265", -1, null, null, State.IN_AIR);
+        plane("bbbbbb", "IBE265", -5, null, null, State.IN_AIR);
+        assertThat(planes.addTo(flight("IBE265", "arrivals", 60, "SCH")).icao24()).isEqualTo("bbbbbb");
+        assertThat(planes.addTo(flight("IBE0265", "arrivals", 60, "SCH")).icao24()).isEqualTo("aaaaaa");
+    }
+
     @Test
     void noAircraftIsLookedForFarFromTheFlightsTime_orWithoutACallsign() {
         int far = (int) PlaneOfFlight.MATCH_WINDOW.toMinutes() + 60;
@@ -103,8 +117,7 @@ class PlaneOfFlightTest {
         LiveAircraft a = new LiveAircraft(1L, icao24, callsign, heard, 59.6, 17.9, null, 100.0, null, null, downMin != null,
                 "opensky", downMin == null ? null : NOW.plus(Duration.ofMinutes(downMin)), null, null, null, null);
         FlightStatus status = new FlightStatus(state, airport, heard);
-        found.add(LiveStateStore.toFlightPosition(a));
-        when(live.get(icao24)).thenReturn(Optional.of(a));
+        found.add(a);
         when(states.of(a)).thenReturn(status);
         return status;
     }

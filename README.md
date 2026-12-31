@@ -300,7 +300,9 @@ flowchart LR
   others pad the number with zeros (`IBE0265`) where the file has none
   (`IBE265`), so a callsign that isn't found is looked up without them, also with
   letters after the number (`IBE05SA`, `IBE5SA`).
-  The search follows the same rule. The file lacks many of Jet2's and Transavia
+  The search, the timetable's and watched flights' planes (`PlaneOfFlight`) and
+  the arrivals boards (`BoardEntryMatcher`) follow the same rule, the exact
+  callsign first. The file lacks many of Jet2's and Transavia
   France's routes, so many of their flights show none.
 - **Checking** (`RouteFit`). A leg fits when flying via the aircraft's position
   is at most 1.2 times the direct distance plus 100 km, or 1.5 times on a leg
