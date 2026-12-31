@@ -1,7 +1,8 @@
 import type { LiveMarker } from "../types/flight";
 import { observedAtMs } from "./reportOrder";
 
-// The server keeps landed aircraft visible for 24 h and silent airborne ones for 12 h (LiveVisibilityWindows),
+// The server keeps landed aircraft visible for 24 h, and silent airborne ones for 2 h, or up to 12 h
+// while they should still be on their way (LiveVisibilityWindows, FlightStates.onMap),
 // and a parked plane often stops reporting. So the map can show positions that
 // are hours old, or a plane that has since left a stand under whatever parked
 // there next. Two rules keep that from looking like live traffic:

@@ -30,6 +30,7 @@ import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Predicate;
 
 /**
  * In-memory replacement for the aircraft_latest_position table (cloud
@@ -343,12 +344,14 @@ public class LiveStateStore {
         return out;
     }
 
-    /** Trimmed marker view for the map's bulk /live fetch, mirroring findLiveMarkers/findLiveMarkersInBounds. bounds null = worldwide. */
-    public List<LiveMarker> liveMarkers(Instant staleAirborneCutoff, Instant landedCutoff, Bounds bounds) {
+    /** Trimmed marker view for the map's bulk /live fetch, mirroring findLiveMarkers/findLiveMarkersInBounds. bounds null = worldwide; onMap is FlightStates.onMap. */
+    public List<LiveMarker> liveMarkers(Instant staleAirborneCutoff, Instant landedCutoff, Bounds bounds,
+                                        Predicate<LiveAircraft> onMap) {
         List<LiveMarker> out = new ArrayList<>();
         for (LiveAircraft a : byIcao24.values()) {
             if (!isLive(a, staleAirborneCutoff, landedCutoff)) continue;
             if (bounds != null && !bounds.contains(a.displayLatitude(), a.displayLongitude())) continue;
+            if (!onMap.test(a)) continue;
             out.add(marker(a));
         }
         return out;
@@ -384,11 +387,11 @@ public class LiveStateStore {
         return count;
     }
 
-    /** Mirrors FlightPositionRepository.countLive. */
-    public long countLive(Instant staleAirborneCutoff, Instant landedCutoff) {
+    /** How many liveMarkers returns worldwide. */
+    public long countLive(Instant staleAirborneCutoff, Instant landedCutoff, Predicate<LiveAircraft> onMap) {
         long count = 0;
         for (LiveAircraft a : byIcao24.values()) {
-            if (isLive(a, staleAirborneCutoff, landedCutoff)) count++;
+            if (isLive(a, staleAirborneCutoff, landedCutoff) && onMap.test(a)) count++;
         }
         return count;
     }
@@ -458,29 +461,6 @@ public class LiveStateStore {
      */
     public LiveOverview discovered(ActiveTrafficQuery query, double cellDeg, int maxPlanes) {
         return LiveOverviews.discovered(activeInBounds(query), cellDeg, maxPlanes, this::marker);
-    }
-
-    /**
-     * Callsign search, mirroring FlightPositionRepository.searchLive:
-     * live aircraft whose callsign contains query (case-insensitive),
-     * prefix matches ranked first, then alphabetical, limited. query is
-     * matched as a plain substring — no LIKE-style escaping needed any
-     * more now this isn't a SQL pattern (see FlightController.search).
-     */
-    public List<FlightPosition> searchByCallsign(String query, Instant staleAirborneCutoff, Instant landedCutoff, int limit) {
-        String needle = query.toLowerCase();
-        return byIcao24.values().stream()
-                .filter(a -> isLive(a, staleAirborneCutoff, landedCutoff))
-                .filter(a -> a.callsign() != null && a.callsign().toLowerCase().contains(needle))
-                .sorted((a, b) -> {
-                    boolean aPrefix = a.callsign().toLowerCase().startsWith(needle);
-                    boolean bPrefix = b.callsign().toLowerCase().startsWith(needle);
-                    if (aPrefix != bPrefix) return aPrefix ? -1 : 1;
-                    return a.callsign().compareTo(b.callsign());
-                })
-                .limit(limit)
-                .map(LiveStateStore::toFlightPosition)
-                .toList();
     }
 
     /**

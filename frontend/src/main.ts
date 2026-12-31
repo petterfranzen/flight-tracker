@@ -206,11 +206,7 @@ function buildShell(): Shell {
   const appShell = h("div", { className: "app-shell" });
   const bootScreenRoot = h("div");
   const leftOverlayStack = h("div", { className: "left-overlay-stack" });
-  // A stable polite live region for the Active/Seen counts: aria-live lives on
-  // this wrapper (created once) rather than on .tracked-chip, which
-  // renderTrackedChip rebuilds on every change — a live region that is itself
-  // replaced each tick is not reliably announced.
-  const trackedChipRoot = h("div", { "aria-live": "polite", "aria-atomic": "true" });
+  const trackedChipRoot = h("div");
   const resumeDialogRoot = h("div");
   const watchToastRoot = h("div");
   const linkNoticeRoot = h("div", { className: "link-notice-anchor" }); // between the map and the phone sheet, so it stays above that

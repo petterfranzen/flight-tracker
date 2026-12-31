@@ -192,7 +192,8 @@ known per callsign, so it never calls a provider:
 - Each flight has its position, `onGround`, `atAirport` (within 10 km of the
   airport), `landed` (down according to a provider or our estimate, though last
   heard from in the air) and the ICAO code, IATA code and name of both ends.
-- Only aircraft heard from in the last 2 hours count, and a departure that is on
+- Only aircraft heard from in the last 2 hours count, or for longer while they are
+  still on their way (see `QUIET` below), and a departure that is on
   the ground somewhere else has landed and is left out. So is a flight
   back to the airport it left.
 - One airport's answer is reused for 15 s, and a client gets 300 requests an
@@ -218,6 +219,20 @@ flight uses it too, to tell whether the flight is still in the air:
 | `LANDED` | Landed | a provider or our estimate says it is down |
 | `UNKNOWN` | Last seen at ARN 4h ago | silent for over 2 hours, and due or with no ETA |
 
+**When a silent plane leaves the map** follows from the same states
+(`FlightStates.onMap`), for the map, the count of planes and the airport lists
+alike. For 2 hours after its last report every plane stays. After that one last
+heard in the air stays only as `QUIET`: its route is known and it should not have
+landed yet. 12 hours without a report is the limit for all of them (24 hours on
+the ground). When a plane leaves the map, the estimate of where it is goes too:
+the search still finds it ("Last seen 3h ago"), and it opens, like a favourite, a
+shared link with the flight's time in it or a panel left open, where it was last
+heard from. (A link without a time says that an overdue flight isn't being tracked
+now.) A watched
+flight's plane is drawn there too. The next report puts it back, and the time
+without reports is a dashed line in its trail. Zoomed out, where planes are
+grouped, every plane silent for 2 hours is left out.
+
 The timetable's status is shown alone only for `NOT_LEFT`; for the others it adds
 what the plane can't tell, such as "Boarding", "Cancelled" or the landing time.
 A landing time that comes while we still count the plane as in the air is given as
@@ -241,6 +256,15 @@ customer's code in them (`737 8JP`); those rules are in `AircraftTypes`. The ver
 flight or callsign typed comes first. Airline names and codes are in
 `backend/src/main/resources/airlines.tsv`: add a missing one there. Text that
 can't be a flight number doesn't read the schedule boards.
+
+## Where positions come from
+
+Aircraft positions come from [The OpenSky Network](https://opensky-network.org),
+whose terms ask to be named. Visitors see that, as a link, on the loading screen
+("Aircraft positions: The OpenSky Network") and under the counts at the top right
+("Data: OpenSky"). Both are part of the page itself (`ui/openSkyCredit.ts`), so
+they are there in the installed app and without a connection too. Keep them when
+changing either.
 
 ## Where routes come from
 
@@ -279,7 +303,9 @@ flowchart LR
   others pad the number with zeros (`IBE0265`) where the file has none
   (`IBE265`), so a callsign that isn't found is looked up without them, also with
   letters after the number (`IBE05SA`, `IBE5SA`).
-  The search follows the same rule. The file lacks many of Jet2's and Transavia
+  The search, the timetable's and watched flights' planes (`PlaneOfFlight`) and
+  the arrivals boards (`BoardEntryMatcher`) follow the same rule, the exact
+  callsign first. The file lacks many of Jet2's and Transavia
   France's routes, so many of their flights show none.
 - **Checking** (`RouteFit`). A leg fits when flying via the aircraft's position
   is at most 1.2 times the direct distance plus 100 km, or 1.5 times on a leg
