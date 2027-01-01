@@ -4,6 +4,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.core.io.ClassPathResource;
+import org.springframework.dao.DataAccessException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
@@ -12,6 +13,9 @@ import java.io.BufferedReader;
 import java.io.IOException;
 import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
+import java.time.Clock;
+import java.time.Duration;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -41,6 +45,10 @@ import java.util.List;
  * @Scheduled method share one process/pool: icao_code is the primary key,
  * so even an overlapping run just serializes at the DB level, not a
  * conflict.
+ *
+ * Another write transaction can hold SQLite's single writer lock for longer
+ * than busy_timeout (a very large position poll does), and then the sync fails.
+ * It is tried again a minute later, not the next day.
  */
 @Component
 public class AirportSeedService {
@@ -48,21 +56,33 @@ public class AirportSeedService {
     private static final Logger log = LoggerFactory.getLogger(AirportSeedService.class);
     private static final String CSV_RESOURCE = "airports.tsv";
 
-    // 24h, as a literal (not Duration.ofHours(24).toMillis()) — @Scheduled's
-    // fixedRate needs a compile-time constant expression, which a method
-    // call, even assigned to a static final field, doesn't qualify as.
-    private static final long RESYNC_INTERVAL_MS = 24 * 60 * 60 * 1000L;
+    private static final Duration RESYNC_INTERVAL = Duration.ofHours(24);
+    private static final long CHECK_INTERVAL_MS = 60_000;
 
     private final JdbcTemplate jdbcTemplate;
     private final ApplicationEventPublisher events;
+    private final Clock clock;
+    /** Volatile: the runs never overlap, but may be on different scheduler threads. */
+    private volatile Instant nextSync = Instant.MIN;
 
-    public AirportSeedService(JdbcTemplate jdbcTemplate, ApplicationEventPublisher events) {
+    public AirportSeedService(JdbcTemplate jdbcTemplate, ApplicationEventPublisher events, Clock clock) {
         this.jdbcTemplate = jdbcTemplate;
         this.events = events;
+        this.clock = clock;
     }
 
-    @Scheduled(initialDelay = 0, fixedRate = RESYNC_INTERVAL_MS)
-    void sync() {
+    @Scheduled(initialDelay = 0, fixedDelay = CHECK_INTERVAL_MS)
+    void syncWhenDue() {
+        if (clock.instant().isBefore(nextSync)) return;
+        try {
+            sync();
+            nextSync = clock.instant().plus(RESYNC_INTERVAL);
+        } catch (DataAccessException e) {
+            log.warn("Airport table sync failed, trying again in a minute: {}", e.toString());
+        }
+    }
+
+    private void sync() {
         List<Object[]> rows = readTsv();
         if (rows.isEmpty()) {
             log.warn("Airport reference file had no usable rows — skipping this sync");
