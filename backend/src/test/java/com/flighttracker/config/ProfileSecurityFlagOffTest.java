@@ -2,6 +2,7 @@ package com.flighttracker.config;
 
 import com.flighttracker.controller.HealthController;
 import com.flighttracker.controller.ProfileController;
+import com.flighttracker.ops.BackupStatusReader;
 import com.flighttracker.profile.ProfileProperties;
 import com.flighttracker.service.agent.SweepHealthTracker;
 import org.junit.jupiter.api.Test;
@@ -65,7 +66,7 @@ class ProfileSecurityFlagOffTest {
     @EnableAutoConfiguration(exclude = DataSourceAutoConfiguration.class)
     @EnableConfigurationProperties(ProfileProperties.class)
     @Import({ProfileSecurityConfig.class, SecurityHeadersFilter.class,
-            ProfileController.class, HealthController.class, ClockConfig.class})
+            ProfileController.class, HealthController.class, BackupStatusReader.class, ClockConfig.class})
     static class MinimalApp {
 
         /** A throwaway SQLite file: enough for HealthController's SELECT 1, nothing else. */

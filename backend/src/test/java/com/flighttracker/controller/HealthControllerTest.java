@@ -1,6 +1,8 @@
 package com.flighttracker.controller;
 
+import com.flighttracker.dto.BackupTimes;
 import com.flighttracker.dto.HealthStatus;
+import com.flighttracker.ops.BackupStatusReader;
 import com.flighttracker.service.agent.SweepHealthTracker;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -37,12 +39,15 @@ class HealthControllerTest {
     @Mock
     private ObjectProvider<org.springframework.boot.info.BuildProperties> buildProperties;
 
+    @Mock
+    private BackupStatusReader backupStatus; // answers Optional.empty() unless told otherwise
+
     private final SweepHealthTracker sweepHealthTracker = new SweepHealthTracker();
 
     private HealthController controller(long globalSweepIntervalSeconds) {
         // The production clock (ClockConfig's bean); the tests that need a pinned
         // "now" build their own controller with a fixed one below.
-        return new HealthController(jdbcTemplate, sweepHealthTracker, buildProperties,
+        return new HealthController(jdbcTemplate, sweepHealthTracker, buildProperties, backupStatus,
                 globalSweepIntervalSeconds, Clock.systemUTC());
     }
 
@@ -69,6 +74,16 @@ class HealthControllerTest {
         assertThat(response.getStatusCode().value()).isEqualTo(503);
         assertThat(response.getBody().status()).isEqualTo("DOWN");
         assertThat(response.getBody().db()).isEqualTo("DOWN");
+    }
+
+    @Test
+    void health_carriesTheBackupTimesOnlyWhenThereAreAny() {
+        BackupTimes times = new BackupTimes(Instant.parse("2027-01-02T03:10:00Z"), null);
+        when(jdbcTemplate.queryForObject("SELECT 1", Integer.class)).thenReturn(1);
+        when(backupStatus.times()).thenReturn(Optional.empty(), Optional.of(times));
+
+        assertThat(controller(360).health().getBody().backups()).isNull();
+        assertThat(controller(360).health().getBody().backups()).isEqualTo(times);
     }
 
     @Test
@@ -145,7 +160,7 @@ class HealthControllerTest {
     private HealthController controllerWithLastSweep(Instant lastSweepAt, long intervalSeconds) {
         SweepHealthTracker tracker = mock(SweepHealthTracker.class);
         when(tracker.lastSweepAt()).thenReturn(Optional.ofNullable(lastSweepAt));
-        return new HealthController(jdbcTemplate, tracker, buildProperties, intervalSeconds, CLOCK_AT_NOW);
+        return new HealthController(jdbcTemplate, tracker, buildProperties, backupStatus, intervalSeconds, CLOCK_AT_NOW);
     }
 
     // 60s interval => the 3x threshold is exactly 180s; each case sits one second
