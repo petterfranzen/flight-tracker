@@ -29,7 +29,8 @@ import java.time.Instant;
  * <p>One request a day, and only a changed file is sent (about 5 MB). A new
  * file replaces the old one only after it has been read whole and looks
  * right; whatever goes wrong before that, the routes already in use stay. A
- * restart reads the saved copy, so it needs no network.
+ * restart reads the saved copy, so it needs no network. If the app stopped
+ * while it was reading a new file, the next start waits before it asks again.
  */
 @Component
 public class RouteFileUpdater {
@@ -58,6 +59,8 @@ public class RouteFileUpdater {
     private final CallsignRouteService routeService;
     private final Clock clock;
     private final Path file;
+    /** There while a new file is being read, so a start can tell that the last one didn't get through it. */
+    private final Path reading;
     private final URI url;
     private final boolean downloadEnabled;
     private final int minRoutes;
@@ -74,6 +77,7 @@ public class RouteFileUpdater {
         this.routeService = routeService;
         this.clock = clock;
         this.file = Path.of(dbPath).toAbsolutePath().resolveSibling(FILE_NAME);
+        this.reading = file.resolveSibling(FILE_NAME + ".reading");
         this.url = URI.create(url);
         this.downloadEnabled = downloadEnabled;
         this.minRoutes = minRoutes;
@@ -85,9 +89,32 @@ public class RouteFileUpdater {
         if (!savedCopyTried) {
             savedCopyTried = true;
             readSavedCopy();
+            nextCheck = firstCheck();
         }
         Instant now = clock.instant();
-        if (downloadEnabled && !now.isBefore(nextCheck)) nextCheck = now.plus(check());
+        if (!downloadEnabled || now.isBefore(nextCheck)) return;
+        nextCheck = now.plus(CHECK_EVERY);  // holds if check() ends in an Error
+        nextCheck = now.plus(check());
+    }
+
+    /** At once, unless the app stopped in the middle of a new file: that one would be sent again. */
+    private Instant firstCheck() {
+        try {
+            if (!Files.exists(reading)) return Instant.EPOCH;
+            Instant now = clock.instant();
+            Instant stopped = Files.getLastModifiedTime(reading).toInstant();
+            Instant next = (stopped.isBefore(now) ? stopped : now).plus(waitAfterUnusableFile());
+            if (next.isAfter(now)) {
+                log.warn("The app stopped while reading a new routes file; not asking again before {}", next);
+            }
+            return next;
+        } catch (IOException e) {
+            return Instant.EPOCH;
+        }
+    }
+
+    private Duration waitAfterUnusableFile() {
+        return routeService.size() == 0 ? RETRY_AFTER_FAILURE : CHECK_EVERY;
     }
 
     private void readSavedCopy() {
@@ -108,7 +135,7 @@ public class RouteFileUpdater {
                 if (status == HttpURLConnection.HTTP_NOT_MODIFIED) return CHECK_EVERY;
                 if (status != HttpURLConnection.HTTP_OK) throw new IOException("HTTP " + status);
                 byte[] data = download(connection);
-                RouteBook book = readChecked(new ByteArrayInputStream(data));
+                RouteBook book = readNew(data);
                 if (book.size() < routeService.size() * MIN_SHARE_OF_CURRENT) {
                     throw new UnusableFileException(book.size() + " routes, where the current file has " + routeService.size());
                 }
@@ -122,7 +149,7 @@ public class RouteFileUpdater {
             }
         } catch (UnusableFileException e) {
             log.warn("New routes file rejected, keeping the current {} routes: {}", routeService.size(), e.getMessage());
-            return routeService.size() == 0 ? RETRY_AFTER_FAILURE : CHECK_EVERY;
+            return waitAfterUnusableFile();
         } catch (IOException | RuntimeException e) {
             log.warn("Could not update the routes file, keeping the current {} routes: {}", routeService.size(), e.toString());
             return retryAfterFailure();
@@ -175,10 +202,29 @@ public class RouteFileUpdater {
         Files.move(part, file, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
     }
 
+    private RouteBook readNew(byte[] data) throws IOException {
+        Files.createDirectories(file.getParent());
+        Files.writeString(reading, "");
+        Files.setLastModifiedTime(reading, FileTime.fromMillis(clock.millis()));
+        try {
+            RouteBook book = readChecked(new ByteArrayInputStream(data));
+            Files.delete(reading);
+            return book;
+        } catch (IOException | RuntimeException e) {    // not an Error: then the mark stays for the next start
+            Files.deleteIfExists(reading);
+            throw e;
+        }
+    }
+
+    /** Not private: a test replaces it. */
+    RouteBook read(InputStream in) throws IOException {
+        return RouteBook.read(in);
+    }
+
     private RouteBook readChecked(InputStream in) throws IOException {
         RouteBook book;
         try {
-            book = RouteBook.read(in);
+            book = read(in);
         } catch (EOFException e) {
             throw e;    // cut short on the way, so worth fetching again
         } catch (IOException e) {

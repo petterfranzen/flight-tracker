@@ -1,3 +1,4 @@
+import { flightStateText } from "./flightStateText";
 import type { AirportSelection, LiveFlight } from "../types/flight";
 import { routeCodes, routeNames } from "./routeText";
 import { h, clear, type Attrs } from "./h";
@@ -309,10 +310,13 @@ export class SearchBox {
   private flightCells(p: LiveFlight): (HTMLElement | null)[] {
     const route = routeCodes(p);
     const details = (this.config.airportNames && routeNames(p)) || (this.config.aircraft && aircraftText(p.operator, p.model, route && p.registration)) || null;
+    // One the map no longer draws: choosing it shows where it was last heard from.
+    const lastSeen = p.flightStatus?.state === "UNKNOWN" ? flightStateText(p.flightStatus, Date.now()) : null;
+    const more = [details, lastSeen].filter(Boolean).join(" · ");
     return [
       h("span", { className: "flight-search-callsign" }, resultLabel(p)),
       route ? h("span", { className: "flight-search-route" }, route) : h("span", { className: "flight-search-icao" }, ((this.config.aircraft && p.registration) || p.icao24).toUpperCase()),
-      details ? h("span", { className: "flight-search-airports" }, details) : null,
+      more ? h("span", { className: "flight-search-airports" }, more) : null,
     ];
   }
 }

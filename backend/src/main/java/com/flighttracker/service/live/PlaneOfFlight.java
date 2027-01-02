@@ -1,8 +1,9 @@
 package com.flighttracker.service.live;
 
 import com.flighttracker.dto.FlightStatus;
-import com.flighttracker.model.FlightPosition;
 import com.flighttracker.service.LiveVisibilityWindows;
+import com.flighttracker.service.confirmation.BoardEntry;
+import com.flighttracker.service.enrichment.PaddedCallsign;
 import com.flighttracker.service.schedule.ScheduledFlight;
 import org.springframework.stereotype.Component;
 
@@ -15,7 +16,8 @@ import java.util.Set;
 
 /**
  * Finds the live aircraft that flies a timetable's flight, and says what the flight is doing. The
- * timetable speaks only for a flight without one: once we have seen it fly, FlightStates does.
+ * timetable speaks only for a flight without one: once we have seen it fly, FlightStates does. A plane
+ * may pad the flight number with zeros (PaddedCallsign); one with the timetable's own spelling comes first.
  */
 @Component
 public class PlaneOfFlight {
@@ -32,9 +34,10 @@ public class PlaneOfFlight {
     /** Swedavia's codes for a flight still at the gate (scheduled, plan filed, sequenced), or no code at all. */
     private static final Set<String> NOT_LEFT = Set.of("", "SCH", "FPL", "SEQ");
 
-    private record Match(LiveAircraft aircraft, FlightStatus status) { }
+    private record Match(LiveAircraft aircraft, FlightStatus status, boolean exact) { }
 
-    private static final Comparator<Match> BEST_FIRST = Comparator.comparing((Match m) -> !m.status().airborne())
+    private static final Comparator<Match> BEST_FIRST = Comparator.comparing((Match m) -> !m.exact())
+            .thenComparing(m -> !m.status().airborne())
             .thenComparing(m -> m.aircraft().observedAt(), Comparator.reverseOrder());
 
     private final LiveStateStore liveStateStore;
@@ -60,11 +63,11 @@ public class PlaneOfFlight {
         if (f.callsign() == null || when == null || Duration.between(when, now).abs().compareTo(MATCH_WINDOW) > 0) {
             return Optional.empty();
         }
-        return liveStateStore.searchByCallsign(f.callsign(), now.minus(LiveVisibilityWindows.STALE_AIRBORNE_BOUND),
-                        now.minus(LiveVisibilityWindows.LANDED_VISIBILITY), 10).stream()
-                .filter(p -> f.callsign().equalsIgnoreCase(p.callsign()))
-                .map(FlightPosition::icao24).map(liveStateStore::get).flatMap(Optional::stream)
-                .map(a -> new Match(a, flightStates.of(a)))
+        String callsign = BoardEntry.normalizeCallsign(f.callsign());
+        return liveStateStore.liveAircraft(now.minus(LiveVisibilityWindows.STALE_AIRBORNE_BOUND),
+                        now.minus(LiveVisibilityWindows.LANDED_VISIBILITY)).stream()
+                .filter(a -> PaddedCallsign.sameFlight(callsign, BoardEntry.normalizeCallsign(a.callsign())))
+                .map(a -> new Match(a, flightStates.of(a), callsign.equals(BoardEntry.normalizeCallsign(a.callsign()))))
                 .filter(m -> isThatDays(f, m, now))
                 .min(BEST_FIRST);
     }
@@ -88,6 +91,17 @@ public class PlaneOfFlight {
             return down.isAfter(when.minus(f.isArrival() ? BEFORE_ARRIVAL : BEFORE_DEPARTURE));
         }
         return a.observedAt().isAfter(now.minus(LiveVisibilityWindows.ACTIVE_TRAFFIC_WINDOW))
-                || a.observedAt().isAfter(when.minus(f.isArrival() ? MATCH_WINDOW : BEFORE_DEPARTURE));
+                || a.observedAt().isAfter(when.minus(longestSilence(f, a, airport)));
+    }
+
+    /**
+     * An arrival can have been silent for hours: under way, still where it leaves from, or diverted. One
+     * that stands at any other airport has to have been there around the flight's time.
+     */
+    private static Duration longestSilence(ScheduledFlight f, LiveAircraft a, String airport) {
+        if (!f.isArrival()) return BEFORE_DEPARTURE;
+        boolean elsewhere = a.onGround() && airport != null && f.departureIata() != null && !airport.equals(f.departureIata());
+        boolean rerouted = "DIV".equals(f.statusCode()) || "RER".equals(f.statusCode());
+        return elsewhere && !rerouted ? BEFORE_ARRIVAL : MATCH_WINDOW;
     }
 }

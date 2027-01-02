@@ -7,10 +7,12 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 import java.io.IOException;
+import java.io.InputStream;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.attribute.FileTime;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
@@ -21,6 +23,7 @@ import java.util.stream.IntStream;
 import java.util.stream.Stream;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
@@ -79,6 +82,20 @@ class RouteFileUpdaterTest {
     private RouteFileUpdater updater(boolean download) {
         return new RouteFileUpdater(routes, clock, dir.resolve("ft.db").toString(),
                 "http://127.0.0.1:" + server.getAddress().getPort() + "/routes.csv.gz", download, 5);
+    }
+
+    private interface Reader {
+        RouteBook read(InputStream in) throws IOException;
+    }
+
+    private RouteFileUpdater updater(boolean download, Reader reader) {
+        return new RouteFileUpdater(routes, clock, dir.resolve("ft.db").toString(),
+                "http://127.0.0.1:" + server.getAddress().getPort() + "/routes.csv.gz", download, 5) {
+            @Override
+            RouteBook read(InputStream in) throws IOException {
+                return reader.read(in);
+            }
+        };
     }
 
     private Path saved() {
@@ -243,5 +260,69 @@ class RouteFileUpdaterTest {
         assertThat(requests).containsExactly("none");
         assertThat(routes.size()).isEqualTo(10);
         assertThat(Files.readAllBytes(saved())).isEqualTo(TEN);
+    }
+
+    private void stoppedWhileReading(Duration sinceStart) throws IOException {
+        Path mark = Files.createFile(dir.resolve(RouteFileUpdater.FILE_NAME + ".reading"));
+        Files.setLastModifiedTime(mark, FileTime.from(NOW.plus(sinceStart)));
+    }
+
+    @Test
+    void whileANewFileIsRead_aMarkIsThere_andItIsGoneAfterwards() throws IOException {
+        Path mark = dir.resolve(RouteFileUpdater.FILE_NAME + ".reading");
+        List<Boolean> marked = new ArrayList<>();
+        RouteFileUpdater updater = updater(true, in -> {
+            marked.add(Files.exists(mark));
+            return RouteBook.read(in);
+        });
+        updater.tick();
+        body = RouteFiles.gzip("something else");
+        tickAt(updater, Duration.ofDays(1));
+
+        assertThat(marked).containsExactly(true, true);
+        assertThat(mark).doesNotExist();
+    }
+
+    @Test
+    void anErrorWhileReading_leavesTheMark_andTheFileIsNotAskedForAgainThatDay() throws IOException {
+        Files.write(saved(), TEN);
+        boolean[] saved = {true};
+        RouteFileUpdater updater = updater(true, in -> {
+            if (!saved[0]) throw new OutOfMemoryError("test");
+            saved[0] = false;
+            return RouteBook.read(in);
+        });
+        assertThatThrownBy(updater::tick).isInstanceOf(OutOfMemoryError.class);
+        assertThat(requests).hasSize(1);
+
+        tickAt(updater, Duration.ofHours(1));
+        tickAt(updater(true), Duration.ofHours(2));     // a restart
+        assertThat(requests).hasSize(1);
+        assertThat(routes.size()).isEqualTo(10);
+
+        tickAt(updater(true), Duration.ofHours(24));    // and another, a day after the error
+        assertThat(requests).hasSize(2);
+        tickAt(updater(true), Duration.ofHours(25));    // that one went well: a start asks at once
+        assertThat(requests).hasSize(3);
+    }
+
+    @Test
+    void stoppedWhileReadingTheFirstFile_theNextStartAsksWithinTheHour() throws IOException {
+        stoppedWhileReading(Duration.ofMinutes(-10));
+        RouteFileUpdater updater = updater(true);
+        updater.tick();
+        tickAt(updater, Duration.ofMinutes(49));
+        assertThat(requests).isEmpty();
+        tickAt(updater, Duration.ofMinutes(50));
+        assertThat(routes.size()).isEqualTo(10);
+    }
+
+    @Test
+    void aMarkFromTheFuture_doesNotStretchTheWait() throws IOException {
+        stoppedWhileReading(Duration.ofDays(900));
+        RouteFileUpdater updater = updater(true);
+        updater.tick();
+        tickAt(updater, Duration.ofHours(1));
+        assertThat(requests).hasSize(1);
     }
 }

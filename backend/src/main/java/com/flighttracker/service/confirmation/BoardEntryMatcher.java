@@ -2,6 +2,7 @@ package com.flighttracker.service.confirmation;
 
 import com.flighttracker.model.Aircraft;
 import com.flighttracker.repository.AircraftRepository;
+import com.flighttracker.service.enrichment.PaddedCallsign;
 
 import java.time.Duration;
 import java.time.Instant;
@@ -10,7 +11,8 @@ import java.util.List;
 import java.util.function.Predicate;
 
 /**
- * The board entry for a candidate: by normalised callsign, else by
+ * The board entry for a candidate: by normalised callsign, else by the
+ * callsign without zeros that only pad the number (PaddedCallsign), else by
  * registration when both sides have one (the aircraft table's, from adsbdb).
  * Several entries with the same callsign (a flight that runs twice a day)
  * resolve to the one whose landing is nearest the expected touchdown.
@@ -27,6 +29,9 @@ final class BoardEntryMatcher {
         String callsign = BoardEntry.normalizeCallsign(c.aircraft().callsign());
         BoardEntry best = callsign.isEmpty() ? null
                 : nearest(board, e -> callsign.equals(BoardEntry.normalizeCallsign(e.callsign())), c);
+        if (best == null && !callsign.isEmpty()) {
+            best = nearest(board, e -> PaddedCallsign.sameFlight(callsign, BoardEntry.normalizeCallsign(e.callsign())), c);
+        }
         if (best != null) return best;
         if (board.entries().stream().allMatch(e -> registrationOf(e).isEmpty())) return null;
         String registration = BoardEntry.normalizeRegistration(
