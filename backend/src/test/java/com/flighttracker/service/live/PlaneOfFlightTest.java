@@ -50,6 +50,14 @@ class PlaneOfFlightTest {
             the day before's arrival parked here since             , arrivals  , SCH , 660   , -1      , -700   , ARN    , ON_GROUND        , false
             the day before's arrival inferred landed               , arrivals  , SCH , 660   , -500    , -      , ARN    , LANDED           , false
             the day before's arrival silent since                  , arrivals  , SCH , 660   , -300    , -      , -      , UNKNOWN          , false
+            an arrival silent since it left the gate               , arrivals  , SCH , 60    , -200    , -205   , LHR    , ON_GROUND        , true
+            an arrival silent on the ground at an unknown place    , arrivals  , SCH , 60    , -200    , -205   , -      , ON_GROUND        , true
+            an arrival on the ground at a stop on the way          , arrivals  , SCH , 240   , -1      , -20    , CPH    , ON_GROUND        , true
+            an arrival that came down elsewhere and is silent since, arrivals  , SCH , -180  , -170    , -175   , CPH    , ON_GROUND        , true
+            an arrival parked since last night where it leaves from, arrivals  , SCH , 120   , -500    , -505   , LHR    , ON_GROUND        , true
+            a long arrival that diverted early and is silent since , arrivals  , DIV , 60    , -400    , -405   , CPH    , ON_GROUND        , true
+            a long arrival rerouted early and silent since         , arrivals  , RER , 60    , -400    , -405   , CPH    , ON_GROUND        , true
+            the day before's plane silent at an airport elsewhere  , arrivals  , LAN , -135  , -825    , -830   , OSL    , ON_GROUND        , false
             a departure at the gate                                , departures, SCH , 20    , -5      , -400   , ARN    , ON_GROUND        , true
             a departure in the air while the board says scheduled  , departures, SCH , -10   , -1      , -      , -      , IN_AIR           , true
             a departure silent for hours that has left             , departures, DEP , -240  , -200    , -      , -      , QUIET            , true
