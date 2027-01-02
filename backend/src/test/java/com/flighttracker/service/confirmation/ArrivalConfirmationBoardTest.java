@@ -330,6 +330,22 @@ class ArrivalConfirmationBoardTest {
     }
 
     @Test
+    void aCallsignPaddedWithZeros_isMatched_andTheBoardsOwnSpellingComesFirst() {
+        Instant td = now.minus(Duration.ofMinutes(10));
+        addInferred(new Plane("a1", "IBE0265"), td);
+        addInferred(new Plane("a2", "KAL082"), td);
+        addInferred(new Plane("a3", "IBE0266"), td);
+        boards.boards.put("ESSA", List.of(entry("IBE265", td, null, "A1"), entry("KAL82", td, null, "B1"),
+                entry("KAL082", td.minusSeconds(60), null, "B2"), entry("IBE2660", td, null, "C1")));
+
+        service(boards).tick();
+
+        assertThat(store.forAircraft(aircraft.get("a1")).orElseThrow().info().gate()).isEqualTo("A1");
+        assertThat(store.forAircraft(aircraft.get("a2")).orElseThrow().info().gate()).isEqualTo("B2");
+        assertThat(store.size()).isEqualTo(2);
+    }
+
+    @Test
     void whenTheCallsignDoesNotMatch_theRegistrationIsTheFallback() {
         Instant td = now.minus(Duration.ofMinutes(10));
         Plane a1 = new Plane("a1", "SAS1");

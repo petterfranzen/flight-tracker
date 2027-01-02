@@ -567,8 +567,9 @@ function signOut(): void {
   }
   // What cannot be set aside stays queued: it goes to nobody but the account it is for.
   setAside(loadQueue());
-  write(TAG_KEY, null);
+  // The session first: another tab that finds one here, with or without a tag, takes it up again.
   write(SESSION_KEY, null);
+  write(TAG_KEY, null);
   onChange();
 }
 
