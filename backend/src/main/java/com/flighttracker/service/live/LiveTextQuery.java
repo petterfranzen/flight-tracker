@@ -7,7 +7,6 @@ import com.flighttracker.service.enrichment.PaddedCallsign;
 import java.util.HashMap;
 import java.util.Locale;
 import java.util.Map;
-import java.util.Optional;
 import java.util.OptionalInt;
 import java.util.Set;
 import java.util.function.Predicate;
@@ -38,7 +37,6 @@ final class LiveTextQuery {
     private static final int MIN_NAME_LENGTH = 3;
 
     private static final Pattern FLIGHT = Pattern.compile("([A-Z0-9]{2})0*(\\d+[A-Z]?)");
-    private static final Pattern AIRLINE_CALLSIGN = Pattern.compile("([A-Z]{3})\\d.*");
 
     private final String text;
     private final String compact;
@@ -78,16 +76,6 @@ final class LiveTextQuery {
         return cs.contains(text) ? OptionalInt.of(CALLSIGN_PART) : OptionalInt.empty();
     }
 
-    /** The name of the airline whose callsign this is, if we know it. */
-    static Optional<String> airlineOf(String callsign) {
-        return airlineCode(callsign == null ? "" : callsign.trim()).flatMap(Airlines::nameOf);
-    }
-
-    private static Optional<String> airlineCode(String callsign) {
-        Matcher m = AIRLINE_CALLSIGN.matcher(callsign);
-        return m.matches() ? Optional.of(m.group(1)) : Optional.empty();
-    }
-
     private static Set<String> flightCallsigns(String compact) {
         Matcher m = FLIGHT.matcher(compact);
         if (!m.matches()) return Set.of();
@@ -107,7 +95,7 @@ final class LiveTextQuery {
 
     private boolean isAirline(String callsign, AircraftInfo info) {
         if (compact.length() < MIN_NAME_LENGTH) return false;
-        if (!airlineCodes.isEmpty() && airlineCode(callsign).filter(airlineCodes::contains).isPresent()) return true;
+        if (!airlineCodes.isEmpty() && Airlines.codeIn(callsign).filter(airlineCodes::contains).isPresent()) return true;
         String operator = info == null ? null : info.operator();
         return operator != null && operators.computeIfAbsent(operator, o -> Airlines.hasWords(o, text));
     }

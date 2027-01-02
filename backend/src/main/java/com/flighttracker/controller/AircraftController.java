@@ -6,8 +6,10 @@ import com.flighttracker.model.Aircraft;
 import com.flighttracker.model.Airport;
 import com.flighttracker.model.FlightPosition;
 import com.flighttracker.repository.AircraftRepository;
+import com.flighttracker.repository.Airlines;
 import com.flighttracker.repository.FlightPositionRepository;
 import com.flighttracker.service.FlightPhaseClassifier;
+import com.flighttracker.service.FlightPhases;
 import com.flighttracker.service.LiveVisibilityWindows;
 import com.flighttracker.service.confirmation.ConfirmationStore;
 import com.flighttracker.service.enrichment.AircraftEnrichmentService;
@@ -40,6 +42,7 @@ public class AircraftController {
     private final AircraftEnrichmentService enrichmentService;
     private final AirportLookupService airportLookupService;
     private final ConfirmationStore confirmationStore;
+    private final FlightPhases flightPhases;
     private final Clock clock;
 
     public AircraftController(AircraftRepository aircraftRepository,
@@ -48,6 +51,7 @@ public class AircraftController {
                                AircraftEnrichmentService enrichmentService,
                                AirportLookupService airportLookupService,
                                ConfirmationStore confirmationStore,
+                               FlightPhases flightPhases,
                                Clock clock) {
         this.aircraftRepository = aircraftRepository;
         this.positionRepository = positionRepository;
@@ -55,6 +59,7 @@ public class AircraftController {
         this.enrichmentService = enrichmentService;
         this.airportLookupService = airportLookupService;
         this.confirmationStore = confirmationStore;
+        this.flightPhases = flightPhases;
         this.clock = clock;
     }
 
@@ -90,12 +95,12 @@ public class AircraftController {
         return icao24.trim().toLowerCase(Locale.ROOT);
     }
 
-    // How far back FlightPhaseClassifier's "earlier" altitude reference
+    // How far back LandingAssessment's "earlier" altitude reference
     // point looks — long enough that normal report-to-report jitter
     // averages out (a single ~18s hot-poll tick isn't representative of a
     // real trend), short enough to still reflect what the aircraft is
     // doing *right now*, not a stale phase from many minutes ago.
-    private static final Duration PHASE_TREND_WINDOW = Duration.ofMinutes(3);
+    private static final Duration LANDING_TREND_WINDOW = Duration.ofMinutes(3);
 
     // findCurrentLegTakeoffTime's honest answer for "when did the current
     // leg start" is "the earliest airborne report since this aircraft was
@@ -135,8 +140,8 @@ public class AircraftController {
         TrackStatus status = liveStateStore.get(a.icao24())
                 .map(live -> TrackStatus.from(live, confirmationStore.forAircraft(live)))
                 .orElse(null);
-        FlightPhaseClassifier.FlightPhase phase = classifyPhase(a.icao24(), current, legStart);
-        LandingAssessment landing = LandingAssessment.assess(current, status, phase, now);
+        LandingAssessment landing = LandingAssessment.assess(current, status,
+                altitudeTrend(a.icao24(), current, legStart), now);
         Long flightMinutes = legStart.map(takeoff -> Duration.between(takeoff, landing.flightEnd()).toMinutes())
                 .filter(minutes -> minutes <= MAX_PLAUSIBLE_FLIGHT_MINUTES)
                 .orElse(null);
@@ -155,10 +160,11 @@ public class AircraftController {
         AirportDisplay destination = resolveAirport(a.destinationAirport(), a.destinationAirportName());
 
         return new AircraftDossier(
-                a.icao24(), a.registration(), a.model(), a.operator(),
+                a.icao24(), a.registration(), a.model(),
+                Airlines.operatorOf(current == null ? null : current.callsign(), a.operator()),
                 a.originAirport(), origin.name(), origin.iataCode(),
                 a.destinationAirport(), destination.name(), destination.iataCode(),
-                flightMinutes, EtaEstimate.minutes(current, a.destinationAirportLat(), a.destinationAirportLon()), cruisingAltitudeM, phase == null ? null : phase.name(),
+                flightMinutes, EtaEstimate.minutes(current, a.destinationAirportLat(), a.destinationAirportLon()), cruisingAltitudeM, current == null ? null : flightPhases.of(current).map(Enum::name).orElse(null),
                 staleExplanation, legStart.orElse(null));
     }
 
@@ -171,6 +177,7 @@ public class AircraftController {
     }
 
     /**
+     * The phase by altitude alone, for LandingAssessment; the panel shows FlightPhases.
      * Skips the earlier-altitude lookup entirely when on the ground —
      * FlightPhaseClassifier only needs that reference to distinguish
      * climbing/descending/level, none of which matter once on_ground makes
@@ -184,12 +191,12 @@ public class AircraftController {
      * always reads LEVEL). Anchoring to when the data actually is makes the
      * window relative to the aircraft's own timeline instead of the server's.
      */
-    private FlightPhaseClassifier.FlightPhase classifyPhase(String icao24, FlightPosition current,
+    private FlightPhaseClassifier.FlightPhase altitudeTrend(String icao24, FlightPosition current,
                                                             Optional<Instant> legStart) {
         if (current == null) return null;
         Double earlierAltitude = current.onGround() ? null
                 : legStart.flatMap(ls -> positionRepository.findAltitudeAtOrBefore(
-                        icao24, ls, current.observedAt().minus(PHASE_TREND_WINDOW))).orElse(null);
+                        icao24, ls, current.observedAt().minus(LANDING_TREND_WINDOW))).orElse(null);
         return FlightPhaseClassifier.classify(current.onGround(), current.altitudeM(), earlierAltitude);
     }
 

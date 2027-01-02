@@ -2,20 +2,19 @@ package com.flighttracker.controller;
 
 import com.flighttracker.dto.LiveFlight;
 import com.flighttracker.dto.LiveOverview;
+import com.flighttracker.dto.TrackStatus;
+import com.flighttracker.model.Airport;
 import tools.jackson.databind.json.JsonMapper;
 import tools.jackson.databind.cfg.DateTimeFeature;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
-import com.flighttracker.dto.TrackStatus;
-import com.flighttracker.model.Airport;
 import com.flighttracker.model.FlightPosition;
-import com.flighttracker.service.coverage.LastSeenAirport;
-import com.flighttracker.service.coverage.GapEstimate;
-import com.flighttracker.service.coverage.TrackState;
-import org.springframework.http.ResponseEntity;
 import com.flighttracker.repository.AirportRepository;
 import com.flighttracker.repository.FlightPositionRepository;
+import com.flighttracker.service.FlightPhaseClassifier.FlightPhase;
+import com.flighttracker.service.FlightPhases;
 import com.flighttracker.service.ViewportService;
+import org.springframework.http.ResponseEntity;
 import com.flighttracker.service.enrichment.AircraftEnrichmentService;
 import com.flighttracker.service.enrichment.AircraftInfo;
 import com.flighttracker.service.enrichment.Route;
@@ -24,6 +23,12 @@ import com.flighttracker.service.agent.RawPositionReport;
 import com.flighttracker.service.confirmation.ArrivalInfo;
 import com.flighttracker.service.confirmation.Confirmation;
 import com.flighttracker.service.confirmation.ConfirmationStore;
+import com.flighttracker.service.coverage.GapEstimate;
+import com.flighttracker.service.coverage.LastSeenAirport;
+import com.flighttracker.service.coverage.TrackState;
+import com.flighttracker.service.enrichment.AircraftEnrichmentService;
+import com.flighttracker.service.enrichment.AircraftInfo;
+import com.flighttracker.service.enrichment.Route;
 import com.flighttracker.service.live.FlightStates;
 import com.flighttracker.service.live.LiveAircraft;
 import com.flighttracker.service.live.LiveAircraftInfo;
@@ -86,13 +91,15 @@ class FlightControllerTest {
     private LastSeenAirport lastSeenAirport;
     @Mock
     private LiveAircraftInfo aircraftInfo;
+    @Mock
+    private FlightPhases flightPhases;
     private Clock clock = Clock.systemUTC();
     private final ConfirmationStore confirmationStore = new ConfirmationStore(120, 100);
 
     private FlightController controller() {
         return new FlightController(liveStateStore, positionRepository, viewportService, confirmationStore,
                 new LiveFlightSearch(liveStateStore, enrichmentService, airportRepository, aircraftInfo, flightStates()),
-                flightStates());
+                flightStates(), flightPhases);
     }
 
     private FlightStates flightStates() {
@@ -339,7 +346,7 @@ class FlightControllerTest {
         LiveAircraft a = store.get("4ca123").orElseThrow();
         when(liveStateStore.get("4ca123")).thenReturn(Optional.of(a));
         when(liveStateStore.liveAircraft(any(), any())).thenReturn(List.of(a));
-        assertThat(controller().liveOne("4ca123").getBody()).extracting(FlightPosition::latitude, FlightPosition::observedAt)
+        assertThat(controller().liveOne("4ca123").getBody().position()).extracting(FlightPosition::latitude, FlightPosition::observedAt)
                 .containsExactly(59.60, heard);
         assertThat(controller().search("SAS123", null)).singleElement().satisfies(f -> {
             assertThat(f.position().latitude()).isEqualTo(59.60);
@@ -358,6 +365,21 @@ class FlightControllerTest {
     private static List<Tuple> onMap(LiveStateStore store, FlightStates states) {
         return store.liveMarkers(Instant.EPOCH, Instant.EPOCH, null, states::onMap).stream()
                 .map(m -> tuple(m.getIcao24(), m.getLatitude())).toList();
+    }
+
+    @Test
+    void liveOne_carriesThePhaseOfTheReportItAnswersWith() throws Exception {
+        LiveAircraft a = new LiveAircraft(1L, "4ca536", "SAS532", Instant.now(), 56.6, 8.2,
+                11437.62, 256.3, 53.4, 0.0, false, "opensky", null, null, null, null, null);
+        when(liveStateStore.get("4ca536")).thenReturn(Optional.of(a));
+        when(flightPhases.of(any(FlightPosition.class))).thenReturn(Optional.of(FlightPhase.CRUISING));
+
+        JsonNode json = new ObjectMapper().valueToTree(controller().liveOne("4ca536").getBody());
+
+        assertThat(json.path("flightPhase").asText()).isEqualTo("CRUISING");
+        assertThat(json.path("verticalRateMs").asDouble()).isZero();
+        assertThat(json.path("icao24").asText()).isEqualTo("4ca536");
+        assertThat(json.has("position")).isFalse();
     }
 
     // ---- GET /{icao24}/status

@@ -46,4 +46,15 @@ class AirlinesTest {
         assertThat(Airlines.nameOf("UAE")).contains("Emirates");
         assertThat(Airlines.nameOf("ZZZ")).isEmpty();
     }
+
+    @Test
+    void theOperatorIsTheCallsignsAirlineAndOtherwiseTheRegisteredOne() {
+        String sas = Airlines.nameOf("SAS").orElseThrow();
+        assertThat(Airlines.operatorOf("SAS532 ", null)).isEqualTo(sas);
+        assertThat(Airlines.operatorOf("SAS532", "A leasing company")).isEqualTo(sas);
+        assertThat(Airlines.operatorOf("ZZZ1", "A leasing company")).isEqualTo("A leasing company");
+        assertThat(Airlines.operatorOf("SEKPC", "A flying club")).isEqualTo("A flying club");
+        assertThat(Airlines.operatorOf(null, "A flying club")).isEqualTo("A flying club");
+        assertThat(Airlines.operatorOf(null, null)).isNull();
+    }
 }
